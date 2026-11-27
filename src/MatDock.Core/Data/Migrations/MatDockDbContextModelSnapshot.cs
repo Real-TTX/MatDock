@@ -254,6 +254,12 @@ namespace MatDock.Core.Data.Migrations
                     b.Property<string>("EncryptedResticPassword")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("EncryptedSftpPassword")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EncryptedSftpPrivateKey")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("EncryptedSmbPassword")
                         .HasColumnType("TEXT");
 
@@ -263,6 +269,9 @@ namespace MatDock.Core.Data.Migrations
                     b.Property<bool>("IsDefault")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ManagedBy")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -270,6 +279,21 @@ namespace MatDock.Core.Data.Migrations
 
                     b.Property<string>("ResticRepository")
                         .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SftpDirectory")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SftpHost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SftpHostKeyFingerprint")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("SftpPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SftpUsername")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SmbDirectory")

@@ -182,5 +182,8 @@ public enum BackupTargetType
     Restic = 2,
 
     /// <summary>A folder on a WebDAV server (Nextcloud, ownCloud, a NAS, Apache or nginx with WebDAV).</summary>
-    WebDav = 3
+    WebDav = 3,
+
+    /// <summary>A folder on an SSH server over SFTP (a NAS, a Linux box, a hosting account).</summary>
+    Sftp = 4
 }

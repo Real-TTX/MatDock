@@ -75,7 +75,32 @@ public class BackupTargetEditModel : PageModel
         [DataType(DataType.Password)]
         [Display(Name = "Password")]
         public string? WebDavPassword { get; set; }
+
+        [Display(Name = "Host")]
+        public string? SftpHost { get; set; }
+
+        [Range(1, 65535, ErrorMessage = "The port must be between 1 and 65535.")]
+        [Display(Name = "Port")]
+        public int? SftpPort { get; set; }
+
+        [Display(Name = "Folder")]
+        public string? SftpDirectory { get; set; }
+
+        [Display(Name = "User")]
+        public string? SftpUsername { get; set; }
+
+        [DataType(DataType.Password)]
+        [Display(Name = "Password")]
+        public string? SftpPassword { get; set; }
+
+        [Display(Name = "Private key")]
+        public string? SftpPrivateKey { get; set; }
+
+        public bool ResetSftpHostKey { get; set; }
     }
+
+    /// <summary>The saved host key of an SFTP target (shown, never editable).</summary>
+    public string? SftpHostKey { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(long? id)
     {
@@ -92,7 +117,7 @@ public class BackupTargetEditModel : PageModel
                 Id = t.Id,
                 Name = t.Name,
                 IsDefault = t.IsDefault,
-                Type = t.Type is BackupTargetType.Restic or BackupTargetType.WebDav ? t.Type : BackupTargetType.Smb,
+                Type = t.Type is BackupTargetType.Restic or BackupTargetType.WebDav or BackupTargetType.Sftp ? t.Type : BackupTargetType.Smb,
                 SmbHost = t.SmbHost,
                 SmbShare = t.SmbShare,
                 SmbDirectory = t.SmbDirectory,
@@ -102,7 +127,12 @@ public class BackupTargetEditModel : PageModel
                 ResticRepository = t.ResticRepository,
                 WebDavUrl = t.WebDavUrl,
                 WebDavUsername = t.WebDavUsername,
+                SftpHost = t.SftpHost,
+                SftpPort = t.SftpPort,
+                SftpDirectory = t.SftpDirectory,
+                SftpUsername = t.SftpUsername,
             };
+            SftpHostKey = t.SftpHostKeyFingerprint;
         }
 
         return Page();
@@ -156,7 +186,7 @@ public class BackupTargetEditModel : PageModel
     /// <summary>The attributes first, then what depends on the type (host/share for SMB, repository/password/keys for restic).</summary>
     private async Task<bool> IsValidAsync()
     {
-        if (Input.Type is not (BackupTargetType.Smb or BackupTargetType.Restic or BackupTargetType.WebDav))
+        if (Input.Type is not (BackupTargetType.Smb or BackupTargetType.Restic or BackupTargetType.WebDav or BackupTargetType.Sftp))
         {
             ModelState.AddModelError(string.Empty, "Choose a target type.");
         }
@@ -165,11 +195,13 @@ public class BackupTargetEditModel : PageModel
         {
             // An existing target keeps its type and, for restic, may leave the password blank.
             var stored = IsEdit ? await _targetService.GetAsync(Input.Id!.Value, HttpContext.RequestAborted) : null;
+            SftpHostKey = stored?.SftpHostKeyFingerprint;
             if (stored is not null && stored.Type != Input.Type)
             {
                 ModelState.AddModelError(string.Empty, "The type of a target cannot be changed; create a new target.");
             }
-            else if (BackupTargetService.ValidateInput(ToInput(), stored?.EncryptedResticPassword is not null) is { } problem)
+            else if (BackupTargetService.ValidateInput(ToInput(), stored?.EncryptedResticPassword is not null,
+                         stored is not null && (stored.EncryptedSftpPassword is not null || stored.EncryptedSftpPrivateKey is not null)) is { } problem)
             {
                 ModelState.AddModelError(string.Empty, problem);
             }
@@ -195,5 +227,12 @@ public class BackupTargetEditModel : PageModel
         WebDavUrl = Input.WebDavUrl,
         WebDavUsername = Input.WebDavUsername,
         WebDavPassword = Input.WebDavPassword,
+        SftpHost = Input.SftpHost,
+        SftpPort = Input.SftpPort,
+        SftpDirectory = Input.SftpDirectory,
+        SftpUsername = Input.SftpUsername,
+        SftpPassword = Input.SftpPassword,
+        SftpPrivateKey = Input.SftpPrivateKey,
+        ResetSftpHostKey = Input.ResetSftpHostKey,
     };
 }

@@ -31,4 +31,22 @@ public sealed class BackupTargetInput
 
     /// <summary>Plaintext here; kept as stored when blank on edit.</summary>
     public string? WebDavPassword { get; set; }
+
+    // SFTP
+    public string? SftpHost { get; set; }
+    public int? SftpPort { get; set; }
+    public string? SftpDirectory { get; set; }
+    public string? SftpUsername { get; set; }
+
+    /// <summary>Plaintext here; kept as stored when blank on edit.</summary>
+    public string? SftpPassword { get; set; }
+
+    /// <summary>Plaintext here; kept as stored when blank on edit.</summary>
+    public string? SftpPrivateKey { get; set; }
+
+    /// <summary>Forget the saved host key (the server was set up again on purpose); the next connection saves the new one.</summary>
+    public bool ResetSftpHostKey { get; set; }
+
+    /// <summary>Who creates it over the API (e.g. <c>matos</c>); ignored on MatDock's own pages.</summary>
+    public string? ManagedBy { get; set; }
 }
