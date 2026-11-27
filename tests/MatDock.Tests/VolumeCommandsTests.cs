@@ -86,6 +86,20 @@ public class VolumeCommandsTests
         => Assert.Contains("docker volume create 'data'", VolumeCommands.Create("data"));
 
     [Fact]
+    public void A_volume_of_a_stack_is_created_with_the_labels_of_compose_only_when_it_is_missing()
+    {
+        var cmd = VolumeCommands.CreateForStack("matos-wiki_data", "matos-wiki");
+        Assert.Contains("docker volume inspect 'matos-wiki_data' >/dev/null 2>&1 || docker volume create", cmd);
+        Assert.Contains("--label 'com.docker.compose.project=matos-wiki' --label 'com.docker.compose.volume=data' 'matos-wiki_data'", cmd);
+
+        // Not a volume of that stack, no stack, or a name compose would not give: the plain create.
+        Assert.Equal(VolumeCommands.Create("other_data"), VolumeCommands.CreateForStack("other_data", "matos-wiki"));
+        Assert.Equal(VolumeCommands.Create("data"), VolumeCommands.CreateForStack("data", null));
+        Assert.Equal(VolumeCommands.Create("x_data"), VolumeCommands.CreateForStack("x_data", "X';rm -rf /"));
+        Assert.Equal(VolumeCommands.Create("matos-wiki_"), VolumeCommands.CreateForStack("matos-wiki_", "matos-wiki"));
+    }
+
+    [Fact]
     public void CreateWithOptions_builds_nfs_command_with_driver_and_quoted_opts()
     {
         var cmd = VolumeCommands.CreateWithOptions("nfsvol", "local", new List<(string, string)>

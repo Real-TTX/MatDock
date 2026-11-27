@@ -433,7 +433,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `GET /api/v1/stacks/{name}/logs?service=&tail=300` | `{text}` |
 | `POST /api/v1/stacks/{name}/backups` | bundle backup `{stopContainers, note, targetId}` → `202`, result `{backupId}` |
 | `GET /api/v1/backups?stack=` | the stack bundles, newest first |
-| `POST /api/v1/backups/{id}/restore` | `{backupCurrentFirst, environment, volumesOnly}`; re-creates the stack when it is gone → `202`. `environment` (id or name) restores into another host (a stack moves there), `volumesOnly` restores only the volumes and leaves the stack to the caller |
+| `POST /api/v1/backups/{id}/restore` | `{backupCurrentFirst, environment, volumesOnly}`; re-creates the stack when it is gone → `202`. `environment` (id or name) restores into another host (a stack moves there), `volumesOnly` restores only the volumes and leaves the stack to the caller. A volume that is not there yet comes back with the compose labels of its stack, so `DELETE /stacks/{name}?volumes=true` removes it later |
 | `DELETE /api/v1/backups/{id}` | `204` |
 | `GET /api/v1/backups/{id}/download` | the bundle (manifest + volume archives) as one `.tar` |
 | `GET /api/v1/backup-schedules`, `PUT`/`DELETE /api/v1/backup-schedules/{name}` | bundle schedules `{stack, managedBy, frequency, time, weekday, retention, stopContainers, enabled}`; `time` is UTC |

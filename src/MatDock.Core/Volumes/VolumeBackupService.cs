@@ -242,10 +242,13 @@ public sealed class VolumeBackupService
     /// Restores an archive that is present at a target by FILE NAME (not a DB record) — used to restore
     /// backups created by an older/other MatDock instance that wrote to the same target.
     /// </summary>
-    public Task<RestoreResult> RestoreFromFileAsync(BackupTarget? storageTarget, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers = false, CancellationToken ct = default)
-        => RestoreCoreAsync(_storageFactory.Create(storageTarget), Path.GetFileName(fileName), target, targetVolume, overwrite, stopContainers, ct);
+    public Task<RestoreResult> RestoreFromFileAsync(BackupTarget? storageTarget, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers = false, CancellationToken ct = default,
+        string? composeProject = null)
+        => RestoreCoreAsync(_storageFactory.Create(storageTarget), Path.GetFileName(fileName), target, targetVolume, overwrite, stopContainers, ct, composeProject);
 
-    private async Task<RestoreResult> RestoreCoreAsync(IBackupStorage storage, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers, CancellationToken ct)
+    /// <param name="composeProject">The stack the volume belongs to (a bundle): a volume that is not there yet is created with its compose labels.</param>
+    private async Task<RestoreResult> RestoreCoreAsync(IBackupStorage storage, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers, CancellationToken ct,
+        string? composeProject = null)
     {
         if (!VolumeCommands.IsValidVolumeName(targetVolume))
         {
@@ -267,7 +270,7 @@ public sealed class VolumeBackupService
             // aborts the restore before the target volume is wiped.
             await using var source = await storage.OpenReadAsync(fileName, cts.Token);
 
-            var create = RunCommand(client, VolumeCommands.Create(targetVolume, head));
+            var create = RunCommand(client, VolumeCommands.CreateForStack(targetVolume, composeProject, head));
             if (create.ExitStatus != 0)
             {
                 return RestoreResult.Fail($"Target volume could not be created: {FirstLine(create.StdErr)}");

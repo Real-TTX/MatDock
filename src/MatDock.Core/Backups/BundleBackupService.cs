@@ -320,7 +320,8 @@ public sealed class BundleBackupService
                 continue;
             }
 
-            var res = await _volumeBackupService.RestoreFromFileAsync(target, v.File, targetEnv, v.Name, overwriteVolumes, stopContainers: false, ct);
+            // A volume that is not there yet comes back as compose made it (the labels of its stack), so the stack's "down --volumes" removes it later.
+            var res = await _volumeBackupService.RestoreFromFileAsync(target, v.File, targetEnv, v.Name, overwriteVolumes, stopContainers: false, ct, manifest.Name);
             if (res.Success) { ok++; } else { fail++; }
         }
 

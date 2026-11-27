@@ -86,6 +86,34 @@ public static partial class VolumeCommands
         return PathPrefix + $"{dockerHead} volume create '{volume}'";
     }
 
+    /// <summary>
+    /// Creates <paramref name="volume"/> when it does not exist yet, as compose would for the stack <paramref name="composeProject"/>: with its labels
+    /// <c>com.docker.compose.project</c> and <c>com.docker.compose.volume</c>, so <c>compose up</c> adopts it without a warning and <c>compose down --volumes</c>
+    /// removes it (a restored stack, a stack moved to another host). An existing volume is left as it is. Without a project (or a volume that is not
+    /// <c>&lt;project&gt;_&lt;name&gt;</c>) it is <see cref="Create(string, string)"/>.
+    /// </summary>
+    public static string CreateForStack(string volume, string? composeProject, string dockerHead = "docker")
+    {
+        if (string.IsNullOrEmpty(composeProject) || !ComposeProjectRegex().IsMatch(composeProject)
+            || !volume.StartsWith(composeProject + "_", StringComparison.Ordinal) || volume.Length == composeProject.Length + 1)
+        {
+            return Create(volume, dockerHead);
+        }
+
+        if (!IsValidVolumeName(volume))
+        {
+            throw new ArgumentException($"Invalid volume name: '{volume}'.", nameof(volume));
+        }
+
+        var logical = volume[(composeProject.Length + 1)..];
+        return PathPrefix + $"{dockerHead} volume inspect '{volume}' >/dev/null 2>&1 || {dockerHead} volume create"
+            + $" --label 'com.docker.compose.project={composeProject}' --label 'com.docker.compose.volume={logical}' '{volume}'";
+    }
+
+    // A compose project name: lowercase letters, digits, dashes and underscores, starting with a letter or digit.
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]*\z")]
+    private static partial Regex ComposeProjectRegex();
+
     // Driver and --opt keys: letters, digits, underscore, dot, hyphen (no shell metacharacters).
     [GeneratedRegex(@"^[a-zA-Z0-9_.-]+\z")]
     private static partial Regex OptKeyRegex();
