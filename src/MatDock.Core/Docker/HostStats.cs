@@ -13,6 +13,9 @@ public sealed class HostStats
     public long? DiskUsedBytes { get; init; }
     public int? RunningContainers { get; init; }
 
+    /// <summary>How long the host (the machine or VM Docker runs on) has been up, from <c>/proc/uptime</c>.</summary>
+    public long? UptimeSeconds { get; init; }
+
     /// <summary>How busy the CPUs were, measured from <c>/proc/stat</c> over half a second (null when the host did not say).</summary>
     public double? CpuBusy { get; init; }
 
@@ -33,6 +36,7 @@ public sealed class HostStats
         CpuSample +
         "echo CORES=$(nproc 2>/dev/null); " +
         "echo LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null); " +
+        "echo UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); " +
         "echo MEMTOTAL=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null); " +
         "echo MEMAVAIL=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null); " +
         "echo DISKTOTAL=$(df -kP / 2>/dev/null | awk 'NR==2{print $2}'); " +
@@ -49,6 +53,7 @@ public sealed class HostStats
             CpuSample +
             "echo CORES=$(nproc 2>/dev/null); " +
             "echo LOAD1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null); " +
+            "echo UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); " +
             "echo MEMTOTAL=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null); " +
             "echo MEMAVAIL=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null); " +
             "echo DISKTOTAL=$(df -kP / 2>/dev/null | awk 'NR==2{print $2}'); " +
@@ -114,7 +119,8 @@ public sealed class HostStats
             MemUsedBytes = memTotalKb is { } t && memAvailKb is { } a ? (t - a) * 1024 : null,
             DiskTotalBytes = diskTotalKb * 1024,
             DiskUsedBytes = diskUsedKb * 1024,
-            RunningContainers = TryInt(map, "CONTAINERS")
+            RunningContainers = TryInt(map, "CONTAINERS"),
+            UptimeSeconds = TryDouble(map, "UPTIME") is { } up and >= 0 ? (long)up : null,
         };
     }
 

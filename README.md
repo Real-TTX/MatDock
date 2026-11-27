@@ -401,7 +401,8 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 |---|---|
 | `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (4), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, status, Docker version and its last reading (CPU, memory, disk, running containers) |
-| `GET /api/v1/containers` | the containers with state, stack, service, ports, CPU and memory |
+| `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
+| `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
 | `GET /api/v1/containers/{name}` | the inspect: state, restart policy, environment (secrets masked), labels, networks, mounts |
 | `POST /api/v1/containers/{name}/actions/{action}` | `start`, `stop`, `restart`, `pause`, `unpause`, `kill` |
 | `DELETE /api/v1/containers/{name}?force=&volumes=` | remove (a running one only with `force`) |

@@ -33,6 +33,26 @@ public sealed class HostReadings(IServiceScopeFactory scopes, IMemoryCache cache
             return stats;
         }, logger, ct) ?? new HostStats();
 
+    /// <summary>
+    /// A reading of <paramref name="env"/> at most <paramref name="fresh"/> old (the live Task Manager of MatOS, <c>GET /api/v1/host</c>), with the time it was
+    /// taken; the last one is answered at once while the next is read. Empty, with no time, while the first is on its way or the host does not answer.
+    /// </summary>
+    public async Task<(HostStats Stats, DateTime? AtUtc)> LiveStatsAsync(DockerEnvironment env, TimeSpan fresh, CancellationToken ct)
+    {
+        var reading = await StaleCache.GetAsync(cache, "hostlive:" + env.Id, fresh, Keep, FirstWait, async loadCt =>
+        {
+            using var scope = scopes.CreateScope();
+            var services = scope.ServiceProvider;
+            var stats = await services.GetRequiredService<IEnvironmentConnectionService>()
+                .GetHostStatsAsync(services.GetRequiredService<EnvironmentService>().BuildSettings(env), loadCt);
+            history.Add(env.Id, stats);
+            return new LiveReading(stats, DateTime.UtcNow);
+        }, logger, ct, retryAfter: TimeSpan.FromSeconds(5));
+        return reading is null ? (new HostStats(), null) : (reading.Stats, reading.AtUtc);
+    }
+
+    private sealed record LiveReading(HostStats Stats, DateTime AtUtc);
+
     /// <summary>How long a page waits for the first container list of a host (after a change by MatDock it is a first one again).</summary>
     public static readonly TimeSpan ContainersWait = TimeSpan.FromSeconds(8);
 

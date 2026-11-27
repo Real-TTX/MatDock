@@ -84,7 +84,8 @@ public sealed class ContainerService
         }
     }
 
-    public async Task<IReadOnlyList<DockerContainer>> ListAsync(DockerEnvironment environment, CancellationToken ct = default, bool includeStats = true)
+    /// <param name="statsFresh">How old the shared <c>docker stats</c> may be (default <see cref="StatsFor"/>); the Task Manager of MatOS asks for a few seconds.</param>
+    public async Task<IReadOnlyList<DockerContainer>> ListAsync(DockerEnvironment environment, CancellationToken ct = default, bool includeStats = true, TimeSpan? statsFresh = null)
     {
         var settings = _environmentService.BuildSettings(environment);
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
@@ -107,7 +108,7 @@ public sealed class ContainerService
             return containers;
         }
 
-        await AddStatsAsync(environment, settings, head, client, containers, ct);
+        await AddStatsAsync(environment, settings, head, client, containers, ct, statsFresh);
         return containers;
     }
 
@@ -117,7 +118,7 @@ public sealed class ContainerService
     /// background, so a host whose Docker answers <c>docker stats</c> slowly (seconds with many containers) does not hold up each of these pages.
     /// </summary>
     private async Task AddStatsAsync(DockerEnvironment environment, SshConnectionSettings settings, string head, IHostSession client,
-        IReadOnlyList<DockerContainer> containers, CancellationToken ct)
+        IReadOnlyList<DockerContainer> containers, CancellationToken ct, TimeSpan? statsFresh = null)
     {
         if (_cache is null)
         {
@@ -137,7 +138,7 @@ public sealed class ContainerService
             return;
         }
 
-        var stats = await StaleCache.GetAsync(_cache, "docker-stats:" + environment.Id, StatsFor, StatsKeep, StatsWait,
+        var stats = await StaleCache.GetAsync(_cache, "docker-stats:" + environment.Id, statsFresh ?? StatsFor, StatsKeep, StatsWait,
             loadCt => ReadStatsAsync(settings, head, loadCt), _logger, ct);
         if (stats is not null)
         {
@@ -948,7 +949,7 @@ public sealed class ContainerService
         }
     }
 
-    private sealed record StatsEntry(double? Cpu, double? Mem, string? Usage);
+    private sealed record StatsEntry(double? Cpu, double? Mem, string? Usage, string? NetIo, string? BlockIo);
 
     private static Dictionary<string, StatsEntry> ParseStats(string output)
     {
@@ -979,7 +980,7 @@ public sealed class ContainerService
                 {
                     // `docker stats` may report the full 64-char id while `docker ps` reports the 12-char
                     // short id — normalize both to the short form so the merge matches across versions.
-                    map[ShortId(id)] = new StatsEntry(ParsePercent(Get("CPUPerc")), ParsePercent(Get("MemPerc")), Get("MemUsage"));
+                    map[ShortId(id)] = new StatsEntry(ParsePercent(Get("CPUPerc")), ParsePercent(Get("MemPerc")), Get("MemUsage"), Get("NetIO"), Get("BlockIO"));
                 }
             }
             catch (JsonException)
@@ -1000,6 +1001,8 @@ public sealed class ContainerService
                 c.CpuPercent = s.Cpu;
                 c.MemPercent = s.Mem;
                 c.MemUsage = s.Usage;
+                (c.NetRxBytes, c.NetTxBytes) = MemoryText.PairBytes(s.NetIo);
+                (c.BlockReadBytes, c.BlockWriteBytes) = MemoryText.PairBytes(s.BlockIo);
             }
         }
     }
