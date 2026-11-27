@@ -56,10 +56,11 @@ else
                                 MatDock.Core.Entities.BackupTargetType.Smb => $"\\\\{t.SmbHost}\\{t.SmbShare}\\{t.SmbDirectory}",
                                 MatDock.Core.Entities.BackupTargetType.Restic => MatDock.Core.Backups.ResticSettings.Redact(t.ResticRepository),
                                 MatDock.Core.Entities.BackupTargetType.WebDav => t.WebDavUrl ?? "",
+                                MatDock.Core.Entities.BackupTargetType.Sftp => $"sftp://{t.SftpUsername}@{t.SftpHost}{(t.SftpPort is { } p ? ":" + p : "")}/{(t.SftpDirectory ?? "").TrimStart('/')}",
                                 _ => "",
                             };
                             <tr>
-                                <td data-label="Name"><a href="/Settings/BackupTargetEdit?id=@t.Id"><strong>@t.Name</strong></a></td>
+                                <td data-label="Name"><a href="/Settings/BackupTargetEdit?id=@t.Id"><strong>@t.Name</strong></a> <managed-badge value="@t.ManagedBy" /></td>
                                 <td data-label="Type">@t.Type</td>
                                 <td class="mat-mono mat-text-break" data-label="Details">@details</td>
                                 <td data-label="Default">

@@ -31,7 +31,7 @@
             {
                 @* The type is fixed: the backups at this target were written that way. *@
                 <input type="hidden" asp-for="Input.Type" id="Input_Type" />
-                <dl class="mat-kv"><dt>Type</dt><dd>@(Model.Input.Type switch { MatDock.Core.Entities.BackupTargetType.Restic => "restic repository", MatDock.Core.Entities.BackupTargetType.WebDav => "WebDAV folder", _ => "NAS (SMB/CIFS share)" })</dd></dl>
+                <dl class="mat-kv"><dt>Type</dt><dd>@(Model.Input.Type switch { MatDock.Core.Entities.BackupTargetType.Restic => "restic repository", MatDock.Core.Entities.BackupTargetType.WebDav => "WebDAV folder", MatDock.Core.Entities.BackupTargetType.Sftp => "SFTP folder", _ => "NAS (SMB/CIFS share)" })</dd></dl>
             }
             else
             {
@@ -40,6 +40,7 @@
                         <option value="Smb">NAS (SMB/CIFS share)</option>
                         <option value="Restic">restic repository (encrypted, deduplicated)</option>
                         <option value="WebDav">WebDAV folder (Nextcloud, ownCloud, NAS)</option>
+                        <option value="Sftp">SFTP folder (SSH server, NAS)</option>
                     </select>
                 </mat-field>
             }
@@ -91,6 +92,39 @@
                         <input asp-for="Input.WebDavPassword" type="password" class="mat-input" autocomplete="new-password" />
                     </mat-field>
                 </div>
+            </div>
+
+            <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Sftp">
+                <div class="mat-form__grid">
+                    <mat-field label="Host" asp-for="Input.SftpHost">
+                        <input asp-for="Input.SftpHost" class="mat-input" placeholder="nas.local or 192.168.1.20" autocomplete="off" />
+                    </mat-field>
+                    <mat-field label="Port" asp-for="Input.SftpPort" hint="Optional, 22 when empty">
+                        <input asp-for="Input.SftpPort" type="number" min="1" max="65535" class="mat-input" placeholder="22" />
+                    </mat-field>
+                </div>
+                <mat-field label="Folder" asp-for="Input.SftpDirectory" hint="Created when missing. Empty = the user's home folder.">
+                    <input asp-for="Input.SftpDirectory" class="mat-input mat-mono" placeholder="/backups/matdock" autocomplete="off" />
+                </mat-field>
+                <div class="mat-form__grid">
+                    <mat-field label="User" asp-for="Input.SftpUsername">
+                        <input asp-for="Input.SftpUsername" class="mat-input" autocomplete="off" />
+                    </mat-field>
+                    <mat-field label="Password" asp-for="Input.SftpPassword" hint="@(Model.IsEdit ? "Leave blank to keep the stored one." : "Or a private key below.")">
+                        <input asp-for="Input.SftpPassword" type="password" class="mat-input" autocomplete="new-password" />
+                    </mat-field>
+                </div>
+                <mat-field label="Private key" asp-for="Input.SftpPrivateKey" hint="@(Model.IsEdit ? "Leave blank to keep the stored key." : "Optional: OpenSSH or PEM, without a passphrase.")">
+                    <textarea asp-for="Input.SftpPrivateKey" class="mat-textarea mat-mono" rows="4" spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+                </mat-field>
+                @if (Model.IsEdit && Model.SftpHostKey is { } hostKey)
+                {
+                    <dl class="mat-kv"><dt>Host key</dt><dd class="mat-mono mat-text-break">@hostKey</dd></dl>
+                    <label class="mat-check">
+                        <input asp-for="Input.ResetSftpHostKey" type="checkbox" />
+                        <span>Forget the saved host key (the server was set up again)</span>
+                    </label>
+                }
             </div>
 
             <label class="mat-check">
