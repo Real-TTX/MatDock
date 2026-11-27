@@ -14,9 +14,11 @@ public static class MatDockApi
 {
     /// <summary>Version of the API; raised when endpoints are added, so Mattiverse knows what it may call (2: environments, containers, images, volumes,
     /// networks, events, update rules; named keys. 3: SSH environments created and tested by the API. 4: the update overview, looking for updates in
-    /// all stacks and updating all of them; update of a stack MatDock did not deploy. 5: the updates of the host: /host/updates, its check, the upgrade
-    /// of every package, a run read from the host, /host/reboot).</summary>
-    public const int ApiVersion = 5;
+    /// all stacks and updating all of them; update of a stack MatDock did not deploy. 5: backup targets (SMB, WebDAV, SFTP, restic) created, tested and
+    /// deleted by the API. 6: a live reading of the host, GET /host, and the network and disk I/O and the share of the host of
+    /// every container, GET /containers?maxAge=, for the Task Manager of MatOS. 7: the updates of the host: /host/updates, its check, the upgrade of
+    /// every package, a run read from the host, /host/reboot).</summary>
+    public const int ApiVersion = 7;
 
     public const string BasePath = "/api/v1";
 
@@ -37,6 +39,7 @@ public static class MatDockApi
         UpdatesApi.Map(api);
         HostUpdatesApi.Map(api);
         EnvironmentsApi.Map(api);
+        BackupTargetsApi.Map(api);
 
     }
 

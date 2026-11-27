@@ -32,8 +32,9 @@ public sealed class BackupTargetService
     /// <summary>
     /// What is wrong with the input of a target, or null. <paramref name="hasStoredResticPassword"/>: an edit may leave the password blank to keep
     /// the stored one (the same goes for the keys, which are optional anyway).
+    /// <paramref name="hasStoredSftpSecret"/>: the same for the password or key of an SFTP target.
     /// </summary>
-    public static string? ValidateInput(BackupTargetInput input, bool hasStoredResticPassword = false)
+    public static string? ValidateInput(BackupTargetInput input, bool hasStoredResticPassword = false, bool hasStoredSftpSecret = false)
     {
         if (string.IsNullOrWhiteSpace(input.Name))
         {
@@ -54,6 +55,9 @@ public sealed class BackupTargetService
 
             case BackupTargetType.WebDav:
                 return WebDavBackupStorage.Problem(input.WebDavUrl);
+
+            case BackupTargetType.Sftp:
+                return SftpBackupStorage.Problem(input.SftpHost, input.SftpPort, input.SftpUsername, input.SftpPassword, input.SftpPrivateKey, hasStoredSftpSecret);
 
             default:
                 return null;
@@ -93,7 +97,7 @@ public sealed class BackupTargetService
             throw new ArgumentException("The type of a target cannot be changed; create a new target.", nameof(input));
         }
 
-        if (ValidateInput(input, hasStoredResticPassword: target.EncryptedResticPassword is not null) is { } problem)
+        if (ValidateInput(input, hasStoredResticPassword: target.EncryptedResticPassword is not null, hasStoredSftpSecret: HasSftpSecret(target)) is { } problem)
         {
             throw new ArgumentException(problem, nameof(input));
         }
@@ -118,15 +122,32 @@ public sealed class BackupTargetService
 
         // Do not orphan backups: a target that still holds archives must not be removed, otherwise those
         // backups become unrestorable (the historical target row would be gone).
-        var referencing = await _db.VolumeBackups.CountAsync(b => b.BackupTargetId == id, ct);
-        if (referencing > 0)
+        var (backups, schedules) = await UsageAsync(id, ct);
+        if (backups > 0)
         {
-            return (false, $"Target is still used by {referencing} backup(s) - delete those first.");
+            return (false, $"Target is still used by {backups} backup(s) - delete those first.");
+        }
+
+        if (schedules.Count > 0)
+        {
+            return (false, $"Target is still used by the schedule(s) {string.Join(", ", schedules)} - choose another target there first.");
         }
 
         _db.BackupTargets.Remove(target);
         await _db.SaveChangesAsync(ct);
         return (true, "Target deleted.");
+    }
+
+    /// <summary>How many backups (volume archives and stack bundles) a target holds, and the names of the schedules that write to it.</summary>
+    public async Task<(int Backups, IReadOnlyList<string> Schedules)> UsageAsync(long id, CancellationToken ct = default)
+    {
+        var backups = await _db.VolumeBackups.CountAsync(b => b.BackupTargetId == id, ct)
+            + await _db.StackBackups.CountAsync(b => b.BackupTargetId == id, ct);
+        var schedules = (await _db.ScheduledTasks.AsNoTracking().Where(t => t.OptionsJson != null).Select(t => new { t.Name, t.OptionsJson }).ToListAsync(ct))
+            .Where(t => Schedules.ScheduleOptions.Parse(t.OptionsJson).BackupTargetId == id)
+            .Select(t => t.Name)
+            .ToList();
+        return (backups, schedules);
     }
 
     /// <summary>Marks a target as default (<paramref name="id"/> null = local is default, clears all).</summary>
@@ -141,16 +162,28 @@ public sealed class BackupTargetService
         await _db.SaveChangesAsync(ct);
     }
 
-    public async Task<(bool Success, string Message)> TestAsync(BackupTarget target, CancellationToken ct = default)
+    /// <summary>Tests a saved target (an SFTP target without a saved host key saves the one it sees now: trust on first use).</summary>
+    public Task<(bool Success, string Message)> TestAsync(BackupTarget target, CancellationToken ct = default)
+        => TestCoreAsync(target, target.Id > 0 ? target.Id : null, ct);
+
+    private async Task<(bool Success, string Message)> TestCoreAsync(BackupTarget target, long? pinId, CancellationToken ct)
     {
         try
         {
-            await _storageFactory.Create(target).TestAsync(ct);
+            var storage = _storageFactory.Create(target);
+            await storage.TestAsync(ct);
+            var hostKey = (storage as SftpBackupStorage)?.HostKey.Seen;
+            if (hostKey is not null && pinId is { } id && string.IsNullOrEmpty(target.SftpHostKeyFingerprint))
+            {
+                await PinHostKeyAsync(id, target, hostKey, ct);
+            }
+
             return (true, target.Type switch
             {
                 BackupTargetType.Smb => $"Connected to \\\\{target.SmbHost}\\{target.SmbShare}.",
                 BackupTargetType.Restic => "The restic repository is reachable and the password is right.",
                 BackupTargetType.WebDav => $"The WebDAV folder {target.WebDavUrl} is writable.",
+                BackupTargetType.Sftp => $"The folder {SftpBackupStorage.NormalizeDirectory(target.SftpDirectory)} on {target.SftpHost} is writable (host key {hostKey}).",
                 _ => "Local storage is writable.",
             });
         }
@@ -159,6 +192,22 @@ public sealed class BackupTargetService
             return (false, ex.Message);
         }
     }
+
+    /// <summary>Saves the host key an SFTP target showed, when the saved target still points at the same server and has none yet.</summary>
+    private async Task PinHostKeyAsync(long id, BackupTarget tested, string hostKey, CancellationToken ct)
+    {
+        var row = await _db.BackupTargets.FirstOrDefaultAsync(t => t.Id == id, ct);
+        if (row is { Type: BackupTargetType.Sftp, SftpHostKeyFingerprint: null }
+            && string.Equals(row.SftpHost, tested.SftpHost, StringComparison.OrdinalIgnoreCase)
+            && (row.SftpPort ?? SftpBackupStorage.DefaultPort) == (tested.SftpPort ?? SftpBackupStorage.DefaultPort))
+        {
+            row.SftpHostKeyFingerprint = hostKey;
+            await _db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static bool HasSftpSecret(BackupTarget target)
+        => target.EncryptedSftpPassword is not null || target.EncryptedSftpPrivateKey is not null;
 
     /// <summary>Tests unsaved form input; falls back to the stored password when left blank on edit.</summary>
     public async Task<(bool Success, string Message)> TestInputAsync(BackupTargetInput input, long? existingId, CancellationToken ct = default)
@@ -175,11 +224,34 @@ public sealed class BackupTargetService
             ResticRepository = input.ResticRepository?.Trim(),
             WebDavUrl = input.WebDavUrl?.Trim(),
             WebDavUsername = input.WebDavUsername?.Trim(),
+            SftpHost = input.SftpHost?.Trim(),
+            SftpPort = input.SftpPort,
+            SftpDirectory = input.SftpDirectory?.Trim(),
+            SftpUsername = input.SftpUsername?.Trim(),
         };
 
+        BackupTarget? stored;
         try
         {
-            var stored = existingId is { } id ? await GetAsync(id, ct) : null;
+            stored = existingId is { } id ? await GetAsync(id, ct) : null;
+
+            // SFTP: blank password and key use the stored ones; the saved host key is checked unless it is being reset
+            // or the server is another one.
+            if (input.Type == BackupTargetType.Sftp)
+            {
+                var sftpPassword = string.IsNullOrEmpty(input.SftpPassword) && stored is not null
+                    ? _secrets.UnprotectNullable(stored.EncryptedSftpPassword)
+                    : input.SftpPassword;
+                probe.EncryptedSftpPassword = string.IsNullOrEmpty(sftpPassword) ? null : _secrets.Protect(sftpPassword);
+                var sftpKey = string.IsNullOrWhiteSpace(input.SftpPrivateKey) && stored is not null
+                    ? _secrets.UnprotectNullable(stored.EncryptedSftpPrivateKey)
+                    : input.SftpPrivateKey;
+                probe.EncryptedSftpPrivateKey = string.IsNullOrWhiteSpace(sftpKey) ? null : _secrets.Protect(sftpKey);
+                if (stored is not null && !input.ResetSftpHostKey && SameSftpServer(stored, probe))
+                {
+                    probe.SftpHostKeyFingerprint = stored.SftpHostKeyFingerprint;
+                }
+            }
 
             var webDavPassword = string.IsNullOrEmpty(input.WebDavPassword) && stored is not null
                 ? _secrets.UnprotectNullable(stored.EncryptedWebDavPassword)
@@ -210,8 +282,14 @@ public sealed class BackupTargetService
             return (false, $"Credentials could not be read: {ex.Message}");
         }
 
-        return await TestAsync(probe, ct);
+        // A reset key is only forgotten when the target is saved; the test does not pin it then.
+        var pin = stored is not null && !input.ResetSftpHostKey && SameSftpServer(stored, probe) ? existingId : null;
+        return await TestCoreAsync(probe, pin, ct);
     }
+
+    private static bool SameSftpServer(BackupTarget a, BackupTarget b)
+        => string.Equals(a.SftpHost?.Trim(), b.SftpHost?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && (a.SftpPort ?? SftpBackupStorage.DefaultPort) == (b.SftpPort ?? SftpBackupStorage.DefaultPort);
 
     /// <summary>File extension that marks a full stack/container bundle manifest at a target.</summary>
     public const string BundleExtension = ".mdbundle.json";
@@ -376,6 +454,51 @@ public sealed class BackupTargetService
         else
         {
             target.WebDavUrl = target.WebDavUsername = target.EncryptedWebDavPassword = null;
+        }
+
+        if (input.Type == BackupTargetType.Sftp)
+        {
+            var host = input.SftpHost?.Trim();
+            var port = input.SftpPort is null or SftpBackupStorage.DefaultPort ? null : input.SftpPort;
+            // Another server has another key: the saved one goes with the old address (and on an explicit reset).
+            if (input.ResetSftpHostKey || !string.Equals(target.SftpHost, host, StringComparison.OrdinalIgnoreCase) || target.SftpPort != port)
+            {
+                target.SftpHostKeyFingerprint = null;
+            }
+
+            target.SftpHost = host;
+            target.SftpPort = port;
+            target.SftpDirectory = string.IsNullOrWhiteSpace(input.SftpDirectory) ? null : input.SftpDirectory.Trim();
+            target.SftpUsername = input.SftpUsername?.Trim();
+            // Blank keeps what is stored (the form never shows a password or key back).
+            if (!string.IsNullOrEmpty(input.SftpPassword))
+            {
+                target.EncryptedSftpPassword = _secrets.Protect(input.SftpPassword);
+            }
+            else if (isCreate)
+            {
+                target.EncryptedSftpPassword = null;
+            }
+
+            if (!string.IsNullOrWhiteSpace(input.SftpPrivateKey))
+            {
+                target.EncryptedSftpPrivateKey = _secrets.Protect(input.SftpPrivateKey.Trim() + "\n");
+            }
+            else if (isCreate)
+            {
+                target.EncryptedSftpPrivateKey = null;
+            }
+        }
+        else
+        {
+            target.SftpHost = target.SftpDirectory = target.SftpUsername = null;
+            target.SftpPort = null;
+            target.EncryptedSftpPassword = target.EncryptedSftpPrivateKey = target.SftpHostKeyFingerprint = null;
+        }
+
+        if (isCreate)
+        {
+            target.ManagedBy = string.IsNullOrWhiteSpace(input.ManagedBy) ? null : input.ManagedBy.Trim();
         }
     }
 }

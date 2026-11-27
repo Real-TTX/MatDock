@@ -49,4 +49,28 @@ public class BackupTarget : AuditableEntity
 
     /// <summary>The password (or app password) of the WebDAV user, protected at rest.</summary>
     public string? EncryptedWebDavPassword { get; set; }
+
+    // --- SFTP ---
+
+    public string? SftpHost { get; set; }
+
+    /// <summary>The SSH port; null = 22.</summary>
+    public int? SftpPort { get; set; }
+
+    /// <summary>The folder on the server (absolute, or relative to the user's home); created when missing.</summary>
+    public string? SftpDirectory { get; set; }
+
+    public string? SftpUsername { get; set; }
+
+    /// <summary>The password, protected at rest.</summary>
+    public string? EncryptedSftpPassword { get; set; }
+
+    /// <summary>A private key (OpenSSH or PEM, without a passphrase), protected at rest.</summary>
+    public string? EncryptedSftpPrivateKey { get; set; }
+
+    /// <summary>The server's host key ("SHA256:…"), saved on the first successful connection; a different one later is refused.</summary>
+    public string? SftpHostKeyFingerprint { get; set; }
+
+    /// <summary>Who created the target over the API (e.g. <c>matos</c>); null = made on MatDock's own pages. Shown as a badge.</summary>
+    public string? ManagedBy { get; set; }
 }

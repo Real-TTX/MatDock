@@ -47,6 +47,18 @@ public sealed class BackupStorageFactory : IBackupStorageFactory
                 target.WebDavUrl ?? string.Empty, target.WebDavUsername, _secrets.UnprotectNullable(target.EncryptedWebDavPassword)));
         }
 
+        if (target.Type == BackupTargetType.Sftp)
+        {
+            return new SftpBackupStorage(new SftpConnectionInfo(
+                target.SftpHost ?? string.Empty,
+                target.SftpPort ?? SftpBackupStorage.DefaultPort,
+                target.SftpDirectory,
+                target.SftpUsername ?? string.Empty,
+                _secrets.UnprotectNullable(target.EncryptedSftpPassword),
+                _secrets.UnprotectNullable(target.EncryptedSftpPrivateKey),
+                target.SftpHostKeyFingerprint));
+        }
+
         var info = new SmbConnectionInfo(
             target.SmbHost ?? string.Empty,
             target.SmbShare ?? string.Empty,

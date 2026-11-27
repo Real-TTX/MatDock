@@ -104,7 +104,7 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 
 **Backups**
 - **Scheduled jobs** (cron) with retention, plus a full **history**
-- **Targets**: the local data volume, a **NAS via SMB**, a **WebDAV folder** (Nextcloud, ownCloud, a NAS; streamed, the folder is made when missing) or a **restic repository** (encrypted, deduplicated, on S3/B2/Azure/GCS, a REST server or a path) – browse the archives actually present
+- **Targets**: the local data volume, a **NAS via SMB**, a **WebDAV folder** (Nextcloud, ownCloud, a NAS; streamed, the folder is made when missing), an **SFTP folder** (any SSH server; password or key, the host key pinned on first use) or a **restic repository** (encrypted, deduplicated, on S3/B2/Azure/GCS, a REST server or a path) – browse the archives actually present
   at a target and **restore even backups written by another/older MatDock**
 - **Full stack bundles**: all volumes **+ the compose definition + image references** in one
   backup, restored as a running stack (images are pulled again on restore)
@@ -399,9 +399,10 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (5), `environments` |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (7), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, status, Docker version and its last reading (CPU, memory, disk, running containers) |
-| `GET /api/v1/containers` | the containers with state, stack, service, ports, CPU and memory |
+| `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
+| `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
 | `GET /api/v1/containers/{name}` | the inspect: state, restart policy, environment (secrets masked), labels, networks, mounts |
 | `POST /api/v1/containers/{name}/actions/{action}` | `start`, `stop`, `restart`, `pause`, `unpause`, `kill` |
 | `DELETE /api/v1/containers/{name}?force=&volumes=` | remove (a running one only with `force`) |
@@ -435,6 +436,10 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `DELETE /api/v1/backups/{id}` | `204` |
 | `GET /api/v1/backups/{id}/download` | the bundle (manifest + volume archives) as one `.tar` |
 | `GET /api/v1/backup-schedules`, `PUT`/`DELETE /api/v1/backup-schedules/{name}` | bundle schedules `{stack, managedBy, frequency, time, weekday, retention, stopContainers, enabled}`; `time` is UTC |
+| `GET /api/v1/backup-targets`, `GET /api/v1/backup-targets/{id}` | the targets (`type` smb, webdav, sftp or restic) with their settings, `backupCount` and `schedules`; a password or key only as `hasSftpPassword` etc., never its value |
+| `POST /api/v1/backup-targets`, `PUT /api/v1/backup-targets/{id}` | create (`201`) or change a target `{name, type, isDefault, managedBy, smbHost…, webDavUrl…, sftpHost, sftpPort, sftpDirectory, sftpUsername, sftpPassword, sftpPrivateKey, resetSftpHostKey, resticRepository…}`; a blank secret keeps the stored one, the type stays |
+| `DELETE /api/v1/backup-targets/{id}` | `204`; `409` while backups are at the target or a schedule writes to it |
+| `POST /api/v1/backup-targets/{id}/test`, `POST /api/v1/backup-targets/test` | write and delete a test file → `{ok, message}`; the second tests unsaved input (`id` fills blank secrets); SFTP saves the host key on the first success |
 
 A stack bundle holds all volumes of the stack, its compose file, its `.env` and the image references; bundle schedules
 appear on the Schedules page (action *Backup stacks*) and keep the newest scheduled bundles per stack.

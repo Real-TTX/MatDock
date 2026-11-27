@@ -168,7 +168,7 @@ Was die Seite `/Updates` kann, geht auch von außen; alle drei Wege teilen sich 
 
 ## 18. Das Betriebssystem des Hosts über die API (November 2026)
 
-Für einen Launcher, der die Updates des Rechners in seinem eigenen Aussehen zeigt (MatOS: Einstellungen, Updates, „Dieser Computer“), ohne dass man MatDock sieht. `apiVersion` ist 5.
+Für einen Launcher, der die Updates des Rechners in seinem eigenen Aussehen zeigt (MatOS: Einstellungen, Updates, „Dieser Computer“), ohne dass man MatDock sieht. `apiVersion` ist 7.
 
 - **Stand:** `GET /api/v1/host/updates` liefert, was die letzte Prüfung des Hosts fand (aus `HostUpdateCache`, fragt den Host nicht): Betriebssystem, apt ja/nein, Alter der Paketlisten, ausstehende Pakete, davon Sicherheits-Updates, die Docker-Version jetzt und danach, Neustart nötig, die Pakete einzeln, der letzte Lauf und wann zuletzt ein Neustart verlangt wurde. Ohne `?environment=` die lokale Umgebung.
 - **Prüfen:** `POST /api/v1/host/updates/check` ist dieselbe Prüfung wie der Knopf der Updates-Seite (Paketlisten auffrischen, `apt-get -s dist-upgrade`), als Operation.
