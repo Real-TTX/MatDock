@@ -18,8 +18,10 @@ public static class MatDockApi
     /// deleted by the API. 6: a live reading of the host, GET /host, and the network and disk I/O and the share of the host of
     /// every container, GET /containers?maxAge=, for the Task Manager of MatOS. 7: the updates of the host: /host/updates, its check, the upgrade of
     /// every package, a run read from the host, /host/reboot. 8: the nodes of MatOS: managedBy, port, user and public key of an environment in
-    /// GET /environments, DELETE /environments/{id}, and a restore into another environment, only the volumes if asked).</summary>
-    public const int ApiVersion = 8;
+    /// GET /environments, DELETE /environments/{id}, and a restore into another environment, only the volumes if asked. 9: the volumes of MatOS:
+    /// GET /volumes with kind, users, sizes and the settings of a share without its password, local volumes and SMB/NFS shares made, changed, tested and
+    /// removed, and the files of a volume (list, read, download, upload, new folder, move, delete) that never leave it).</summary>
+    public const int ApiVersion = 9;
 
     public const string BasePath = "/api/v1";
 
@@ -41,6 +43,7 @@ public static class MatDockApi
         HostUpdatesApi.Map(api);
         EnvironmentsApi.Map(api);
         BackupTargetsApi.Map(api);
+        VolumesApi.Map(api);
 
     }
 

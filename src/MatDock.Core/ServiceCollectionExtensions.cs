@@ -41,6 +41,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Volumes.VolumeMigrationService>();
         services.AddScoped<Volumes.VolumeBackupService>();
         services.AddScoped<Volumes.VolumeFileService>();
+        services.AddScoped<Volumes.VolumeInventory>();
         services.AddScoped<Backups.BackupTargetService>();
         services.AddScoped<Backups.BundleBackupService>();
         services.AddScoped<Containers.ContainerService>();

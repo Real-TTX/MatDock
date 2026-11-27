@@ -86,20 +86,47 @@ public static class VolumeFileCommands
         return VolumeCommands.PathPrefix + dockerHead + " run --rm " + i + "-v " + mount + " " + ShellQuote(image) + " ";
     }
 
+    // A volume's files must not lead out of /data through a symbolic link (a link to /etc would show the helper's own files). readlink -f resolves
+    // every link of a path; the place itself (list, read) or the nearest folder that exists above it (write, create, delete, move) must lie below /data.
+    // A container is its own root: there is nothing outside to guard.
+    private const string GuardFunctions =
+        "in_root(){ r=$(readlink -f -- \"$1\" 2>/dev/null) || return 1; case \"$r\" in /data|/data/*) return 0;; esac; return 1; }; " +
+        "above(){ p=$(dirname -- \"$1\"); while [ ! -e \"$p\" ] && [ ! -L \"$p\" ]; do p=$(dirname -- \"$p\"); done; in_root \"$p\"; }; ";
+
+    private const string Outside = " || { echo OUTSIDE >&2; exit 13; }; ";
+
+    /// <summary>The check of a path itself (it must exist and resolve below /data).</summary>
+    public const string GuardSelf = GuardFunctions + "in_root \"$1\"" + Outside;
+
+    /// <summary>The check of the folder a path is made in (the nearest one that exists).</summary>
+    public const string GuardAbove = GuardFunctions + "above \"$1\"" + Outside;
+
+    /// <summary>The script with the guard in front for a volume; a container runs it as it is.</summary>
+    private static string Guarded(FileTarget target, string guard, string script)
+        => ShellQuote(target.IsContainer ? script : guard + script);
+
     public static string List(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: true, stdin: false)
-           + "sh -c " + ShellQuote(ListScript) + " sh " + ShellQuote(TargetPath(target, relPath));
+           + "sh -c " + Guarded(target, GuardSelf, ListScript) + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>Reads up to <see cref="MaxReadBytes"/>+1 bytes (the extra byte flags truncation).</summary>
     public static string Read(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: true, stdin: false)
-           + "sh -c " + ShellQuote("[ -f \"$1\" ] || { echo NOTAFILE >&2; exit 9; }; head -c " + (MaxReadBytes + 1) + " -- \"$1\"")
+           + "sh -c " + Guarded(target, GuardSelf, "[ -f \"$1\" ] || { echo NOTAFILE >&2; exit 9; }; head -c " + (MaxReadBytes + 1) + " -- \"$1\"")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>The whole file (downloads): no size cap.</summary>
     public static string ReadAll(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: true, stdin: false)
-           + "sh -c " + ShellQuote("[ -f \"$1\" ] || { echo NOTAFILE >&2; exit 9; }; cat -- \"$1\"")
+           + "sh -c " + Guarded(target, GuardSelf, "[ -f \"$1\" ] || { echo NOTAFILE >&2; exit 9; }; cat -- \"$1\"")
+           + " sh " + ShellQuote(TargetPath(target, relPath));
+
+    /// <summary>
+    /// What a path is: one line <c>d 0</c> (a folder) or <c>f &lt;bytes&gt;</c> (a file), exit 2 when there is nothing (a download sets its length from it).
+    /// </summary>
+    public static string Stat(string dockerHead, string image, FileTarget target, string relPath)
+        => Head(dockerHead, image, target, readOnly: true, stdin: false)
+           + "sh -c " + ShellQuote("{ [ -e \"$1\" ] || [ -L \"$1\" ]; } || exit 2; " + (target.IsContainer ? string.Empty : GuardSelf) + "if [ -d \"$1\" ]; then echo 'd 0'; elif [ -f \"$1\" ]; then echo \"f $(wc -c < \"$1\")\"; else exit 2; fi")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>
@@ -108,31 +135,42 @@ public static class VolumeFileCommands
     /// </summary>
     public static string Write(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: false, stdin: true)
-           + "sh -c " + ShellQuote("tmp=\"$1.$$.matdock.tmp\"; cat > \"$tmp\" && mv -- \"$tmp\" \"$1\"")
+           + "sh -c " + Guarded(target, GuardAbove, "tmp=\"$1.$$.matdock.tmp\"; cat > \"$tmp\" && mv -- \"$tmp\" \"$1\" || { rm -f -- \"$tmp\"; exit 1; }")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     public static string MakeDir(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: false, stdin: false)
-           + "sh -c " + ShellQuote("[ -e \"$1\" ] && { echo EXISTS >&2; exit 17; }; mkdir -p -- \"$1\"")
+           + "sh -c " + Guarded(target, GuardAbove, "[ -e \"$1\" ] && { echo EXISTS >&2; exit 17; }; mkdir -p -- \"$1\"")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>Creates an empty file; fails (exit 17) if it already exists.</summary>
     public static string CreateFile(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: false, stdin: false)
-           + "sh -c " + ShellQuote("[ -e \"$1\" ] && { echo EXISTS >&2; exit 17; }; : > \"$1\"")
+           + "sh -c " + Guarded(target, GuardAbove, "[ -e \"$1\" ] && { echo EXISTS >&2; exit 17; }; : > \"$1\"")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
+    /// <summary>Removes a file or a folder with all it holds; a symbolic link is removed itself, never what it points to.</summary>
     public static string Delete(string dockerHead, string image, FileTarget target, string relPath)
-        => Head(dockerHead, image, target, readOnly: false, stdin: false)
-           + "rm -rf -- " + ShellQuote(TargetPath(target, relPath));
+        => target.IsContainer
+            ? Head(dockerHead, image, target, readOnly: false, stdin: false) + "rm -rf -- " + ShellQuote(TargetPath(target, relPath))
+            : Head(dockerHead, image, target, readOnly: false, stdin: false)
+              + "sh -c " + Guarded(target, GuardAbove, "rm -rf -- \"$1\"") + " sh " + ShellQuote(TargetPath(target, relPath));
 
+    /// <summary>Moves or renames. In a volume both places are guarded and the target must not exist yet (exit 17): nothing is overwritten by accident.</summary>
     public static string Move(string dockerHead, string image, FileTarget target, string srcRel, string dstRel)
-        => Head(dockerHead, image, target, readOnly: false, stdin: false)
-           + "mv -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
+        => target.IsContainer
+            ? Head(dockerHead, image, target, readOnly: false, stdin: false) + "mv -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
+            : Head(dockerHead, image, target, readOnly: false, stdin: false)
+              + "sh -c " + Guarded(target, GuardAbove, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside
+                  + "{ [ -e \"$1\" ] || [ -L \"$1\" ]; } && { echo EXISTS >&2; exit 17; }; mv -- \"$s\" \"$1\"")
+              + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
 
     public static string Copy(string dockerHead, string image, FileTarget target, string srcRel, string dstRel)
-        => Head(dockerHead, image, target, readOnly: false, stdin: false)
-           + "cp -a -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
+        => target.IsContainer
+            ? Head(dockerHead, image, target, readOnly: false, stdin: false) + "cp -a -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
+            : Head(dockerHead, image, target, readOnly: false, stdin: false)
+              + "sh -c " + Guarded(target, GuardSelf, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside + "cp -a -- \"$s\" \"$1\"")
+              + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
 
     // The same for a volume by name.
     public static string List(string dockerHead, string image, string volume, string relPath) => List(dockerHead, image, FileTarget.ForVolume(volume), relPath);
@@ -143,6 +181,7 @@ public static class VolumeFileCommands
     public static string Delete(string dockerHead, string image, string volume, string relPath) => Delete(dockerHead, image, FileTarget.ForVolume(volume), relPath);
     public static string Move(string dockerHead, string image, string volume, string srcRel, string dstRel) => Move(dockerHead, image, FileTarget.ForVolume(volume), srcRel, dstRel);
     public static string Copy(string dockerHead, string image, string volume, string srcRel, string dstRel) => Copy(dockerHead, image, FileTarget.ForVolume(volume), srcRel, dstRel);
+    public static string Stat(string dockerHead, string image, string volume, string relPath) => Stat(dockerHead, image, FileTarget.ForVolume(volume), relPath);
 }
 
 /// <summary>Where the file browser works: the files of a volume, or the file system of a container.</summary>

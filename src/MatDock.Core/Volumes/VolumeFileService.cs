@@ -275,6 +275,50 @@ public sealed partial class VolumeFileService
         }
     }
 
+    /// <summary>
+    /// What a path of a volume is: a folder, a file with its size, or nothing (null with no error). A path that leads out of the volume through a link is an error.
+    /// </summary>
+    public async Task<(VolumeFileEntry? Entry, string? Error)> StatAsync(DockerEnvironment env, FileTarget target, string? relPath, CancellationToken ct = default)
+    {
+        if (!target.IsValid)
+        {
+            return (null, target.InvalidMessage);
+        }
+
+        var rel = VolumeFileCommands.NormalizeRelPath(relPath);
+        if (rel is null)
+        {
+            return (null, "Invalid path.");
+        }
+
+        try
+        {
+            var (head, client) = await ConnectAsync(env, ct);
+            using (client)
+            {
+                var result = await RunAsync(client, VolumeFileCommands.Stat(head, _options.HelperImage, target, rel), ct);
+                if (result.ExitStatus == 2)
+                {
+                    return (null, null);
+                }
+
+                if (result.ExitStatus != 0)
+                {
+                    return (null, result.StdErr.Contains("OUTSIDE") ? "The path leads out of the volume (a link to somewhere else)." : MapError(result));
+                }
+
+                var parts = result.StdOut.Trim().Split(' ', 2);
+                long.TryParse(parts.Length > 1 ? parts[1] : "0", out var size);
+                var name = rel.Contains('/') ? rel[(rel.LastIndexOf('/') + 1)..] : rel;
+                return (new VolumeFileEntry(name, parts[0] == "d", size), null);
+            }
+        }
+        catch (Exception ex)
+        {
+            return (null, Describe(ex));
+        }
+    }
+
     // ---- shared plumbing ----
 
     private async Task<(bool Ok, string Message)> MutateAsync(DockerEnvironment env, FileTarget target, string relPath,
@@ -399,6 +443,7 @@ public sealed partial class VolumeFileService
         var err = r.StdErr;
         if (err.Contains("EXISTS")) return "Already exists.";
         if (err.Contains("NOTAFILE")) return "Not a regular file.";
+        if (err.Contains("OUTSIDE")) return "The path leads out of the volume (a link to somewhere else).";
         return DockerErrorMessages.FirstLine(err) ?? "Action failed.";
     }
 

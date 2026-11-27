@@ -399,7 +399,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (8), `environments` |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (9), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, `port` and `username` (SSH), `description`, `managedBy`, `publicKey` (the public half of a key MatDock generated, to put into `authorized_keys` again; never the private key), status, `message` of the last check, Docker version and its last reading (CPU, memory, disk, running containers) |
 | `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
 | `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
@@ -408,7 +408,10 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `DELETE /api/v1/containers/{name}?force=&volumes=` | remove (a running one only with `force`) |
 | `GET /api/v1/containers/{name}/logs?tail=200` | the last lines as text |
 | `GET /api/v1/images`, `POST /api/v1/images/pull` (`{reference}`), `DELETE /api/v1/images?reference=&force=` | images with the containers that use them |
-| `GET /api/v1/volumes`, `DELETE /api/v1/volumes/{name}` | volumes with `inUse`; one in use is never removed (`409`) |
+| `GET /api/v1/volumes?size=`, `GET /api/v1/volumes/{name}` | volumes with `kind` (local, smb, nfs, other), `managedBy`, `description`, `stack`, `inUse`, the `containers` that mount them, `sizeBytes` (with `size=true`) and the settings of a share (`smbHost`, `smbShare`, `smbPath`, `smbUsername`, `hasSmbPassword`, `nfsServer` …); the options with the password as `***`, never its value (apiVersion 9) |
+| `POST /api/v1/volumes`, `PUT /api/v1/volumes/{name}`, `DELETE /api/v1/volumes/{name}?managedBy=` | make a local volume or a network share `{name, managedBy, kind: local\|smb\|nfs, description, readOnly, options, smbHost, smbShare, smbPath, smbUsername, smbPassword, smbDomain, smbVersion, nfsServer, nfsPath, nfsVersion}` (labels `matdock.managedBy`, `matdock.description`); change a share no container uses (made again with the same name, a blank password kept); remove one no container uses (`409` otherwise, or for another mark) |
+| `POST /api/v1/volumes/test`, `POST /api/v1/volumes/{name}/test` | mount the settings (a throwaway volume) or a saved volume in a helper, list it and write a file → `{ok, message}` |
+| `GET /api/v1/volumes/{name}/files?path=`, `…/files/stat`, `…/files/read`, `…/files/download`, `PUT …/files?path=&overwrite=`, `POST …/files/folder`, `POST …/files/move`, `DELETE …/files?path=` | the files of a volume: list, what a path is, the beginning of a text, a download, an upload, a new folder, move or rename (never over an existing name), delete. A path never leaves the volume: no `..`, and the helper resolves links with `readlink -f` below `/data` (`403` for one that leads out; MatDock's own file browser has the same guard) |
 | `GET /api/v1/networks`, `DELETE /api/v1/networks/{name}` | networks with `predefined` and `inUse` |
 | `GET /api/v1/events?hours=24&type=&container=` | the events of the engine |
 | `GET /api/v1/update-rules`, `GET`/`PUT /api/v1/update-rules/{global/0, environment/{id}, stack/{id}}` | the update rules `{mode, strategy, windowStartHour, windowEndHour, windowTimeZone, checkEveryHours, preBackup, rollback, notifyAvailable, notifyResult, serviceStrategies}`; `null` = as the wider rule says |

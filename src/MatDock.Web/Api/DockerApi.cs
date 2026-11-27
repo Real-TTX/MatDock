@@ -32,8 +32,7 @@ public static class DockerApi
         api.MapPost("/images/pull", PullImageAsync).WithSummary("Pulls an image.");
         api.MapDelete("/images", RemoveImageAsync).WithSummary("Removes an image (?reference=; force: also when a stopped container uses it).");
 
-        api.MapGet("/volumes", ListVolumesAsync).WithSummary("The volumes of an environment and whether a container uses them.");
-        api.MapDelete("/volumes/{name}", RemoveVolumeAsync).WithSummary("Removes a volume no container uses.");
+        // The volumes and their files: VolumesApi.
 
         api.MapGet("/networks", ListNetworksAsync).WithSummary("The networks of an environment.");
         api.MapDelete("/networks/{name}", RemoveNetworkAsync).WithSummary("Removes a network no container uses.");
@@ -250,37 +249,6 @@ public static class DockerApi
 
         var (ok, message) = await connection.RemoveImageAsync(environments.BuildSettings(env), reference.Trim(), force, http.RequestAborted);
         return ok ? ApiResults.Ok(new { ok, message }) : ApiResults.Conflict(message);
-    }
-
-    private static async Task<IResult> ListVolumesAsync(HttpContext http, EnvironmentService environments, IEnvironmentConnectionService connection)
-    {
-        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
-        if (env is null)
-        {
-            return error!;
-        }
-
-        var (volumes, unused) = await connection.ListVolumesWithUsageAsync(environments.BuildSettings(env), http.RequestAborted);
-        return ApiResults.Ok(volumes.Select(v => new { name = v.Name, driver = v.Driver, mountpoint = v.Mountpoint, inUse = !unused.Contains(v.Name) }));
-    }
-
-    private static async Task<IResult> RemoveVolumeAsync(HttpContext http, string name, EnvironmentService environments, IEnvironmentConnectionService connection, ContainerService containers)
-    {
-        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
-        if (env is null)
-        {
-            return error!;
-        }
-
-        // As on the page: a volume a container mounts is never removed (docker would refuse anyway).
-        var users = await containers.ListByVolumeAsync(env, name, http.RequestAborted);
-        if (users.Count > 0)
-        {
-            return ApiResults.Conflict($"Volume '{name}' is used by {string.Join(", ", users.Select(c => c.Name))}.");
-        }
-
-        var result = await connection.RemoveVolumesAsync(environments.BuildSettings(env), [name], http.RequestAborted);
-        return result.Success ? ApiResults.Ok(new { ok = true, message = $"Volume '{name}' removed." }) : ApiResults.Conflict(result.Detail);
     }
 
     private static async Task<IResult> ListNetworksAsync(HttpContext http, EnvironmentService environments, IEnvironmentConnectionService connection)

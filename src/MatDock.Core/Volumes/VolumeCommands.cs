@@ -124,6 +124,11 @@ public static partial class VolumeCommands
     /// single-quoted so they may contain arbitrary characters without breaking the shell line.
     /// </summary>
     public static string CreateWithOptions(string volume, string? driver, IReadOnlyList<(string Key, string Value)> options, string dockerHead = "docker")
+        => CreateWithOptions(volume, driver, options, [], dockerHead);
+
+    /// <summary>The same with labels (<c>--label key=value</c>; keys as option keys, values quoted).</summary>
+    public static string CreateWithOptions(string volume, string? driver, IReadOnlyList<(string Key, string Value)> options,
+        IReadOnlyList<(string Key, string Value)> labels, string dockerHead = "docker")
     {
         if (!IsValidVolumeName(volume))
         {
@@ -155,8 +160,45 @@ public static partial class VolumeCommands
             sb.Append(" --opt ").Append(key).Append('=').Append(VolumeFileCommands.ShellQuote(value ?? string.Empty));
         }
 
+        foreach (var (key, value) in labels)
+        {
+            if (!OptKeyRegex().IsMatch(key ?? string.Empty))
+            {
+                throw new ArgumentException($"Invalid label: '{key}'.", nameof(labels));
+            }
+            sb.Append(" --label ").Append(VolumeFileCommands.ShellQuote(key + "=" + (value ?? string.Empty)));
+        }
+
         sb.Append(" '").Append(volume).Append('\'');
         return sb.ToString();
+    }
+
+    /// <summary>Every volume as <c>docker volume inspect</c> says it (one JSON array: driver, options, labels, created), <c>[]</c> without volumes.</summary>
+    public static string InspectAll(string dockerHead = "docker")
+        => PathPrefix + "names=$(" + dockerHead + " volume ls -q) || exit 1; if [ -z \"$names\" ]; then echo '[]'; else " + dockerHead + " volume inspect $names; fi";
+
+    /// <summary>Every container (running or not) with the names of its mounts: <c>name&lt;TAB&gt;vol1,vol2,/host/path</c> per line.</summary>
+    public static string ContainerMounts(string dockerHead = "docker")
+        => PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Mounts}}'";
+
+    /// <summary>The size of every local volume as Docker counts it (one JSON array of <c>{Name, Size, Links}</c>; it reads the disk, so it takes a moment).</summary>
+    public static string VolumeSizes(string dockerHead = "docker")
+        => PathPrefix + dockerHead + " system df -v --format '{{json .Volumes}}'";
+
+    /// <summary>
+    /// Mounts <paramref name="volume"/> into a throwaway helper and lists it; then a file is written and removed. Prints <c>WRITABLE</c> or <c>READONLY</c>
+    /// and the number of entries at the top; a mount that fails exits non-zero with Docker's reason.
+    /// </summary>
+    public static string TestMount(string volume, string image, string dockerHead = "docker")
+    {
+        if (!IsValidVolumeName(volume) || !IsValidImage(image))
+        {
+            throw new ArgumentException($"Invalid volume or image: '{volume}'.", nameof(volume));
+        }
+
+        const string script = "ls -A /data > /dev/null || exit 3; n=$(ls -A /data | wc -l); f=/data/.matdock-test-$$; "
+            + "if ( echo test > \"$f\" ) 2>/dev/null && rm -f -- \"$f\"; then echo \"WRITABLE $n\"; else echo \"READONLY $n\"; fi";
+        return PathPrefix + dockerHead + " run --rm --log-driver none -v '" + volume + "':/data " + VolumeFileCommands.ShellQuote(image) + " sh -c " + VolumeFileCommands.ShellQuote(script);
     }
 
     /// <summary>

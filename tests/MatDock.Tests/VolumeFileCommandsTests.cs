@@ -56,7 +56,8 @@ public class VolumeFileCommandsTests
     public void Delete_command_targets_quoted_container_path()
     {
         var cmd = VolumeFileCommands.Delete("docker", "busybox", "v", "a/b");
-        Assert.Contains("rm -rf -- '/data/a/b'", cmd);
+        Assert.Contains("rm -rf -- \"$1\"", cmd);
+        Assert.EndsWith(" sh '/data/a/b'", cmd);
     }
 }
 
