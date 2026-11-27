@@ -41,7 +41,8 @@ public static class DockerApi
         api.MapGet("/events", ListEventsAsync).WithSummary("The events of the engine of the last hours (hours 1-168, type, container).");
     }
 
-    private static async Task<IResult> ListEnvironmentsAsync(HttpContext http, EnvironmentService environments, MetricsSnapshot snapshot)
+    private static async Task<IResult> ListEnvironmentsAsync(HttpContext http, EnvironmentService environments, MetricsSnapshot snapshot,
+        MatDock.Core.Security.ISecretProtector secrets)
     {
         var readings = snapshot.All.ToDictionary(r => r.Environment.Id);
         return ApiResults.Ok((await environments.GetAllAsync(http.RequestAborted)).Select(e => new
@@ -50,7 +51,14 @@ public static class DockerApi
             name = e.Name,
             type = MatDock.Core.Environments.ConnectionNames.Of(e.ConnectionType),
             host = e.ConnectionType == ConnectionType.Local ? null : e.Host,
+            port = e.ConnectionType == ConnectionType.Ssh ? e.Port : (int?)null,
+            username = e.ConnectionType == ConnectionType.Ssh ? e.Username : null,
+            description = e.Description,
+            managedBy = e.ManagedBy,
+            // The public key of the key MatDock logs in with (one it generated), to put into authorized_keys again; never the private key.
+            publicKey = e.ConnectionType == ConnectionType.Ssh && e.AuthType == AuthType.PrivateKey ? PublicKeyOf(e, secrets) : null,
             status = e.Status.ToString().ToLowerInvariant(),
+            message = e.LastCheckMessage,
             enabled = e.IsEnabled,
             dockerVersion = e.DockerVersion,
             lastCheckedAt = ApiResults.Utc(e.LastCheckedAt),
@@ -58,6 +66,18 @@ public static class DockerApi
                 ? new { at = ApiResults.Utc(r.TimeUtc), cpuPercent = Math.Round(r.Host.CpuPercent, 1), memoryPercent = Math.Round(r.Host.MemPercent, 1), diskPercent = Math.Round(r.Host.DiskPercent, 1), containersRunning = r.Containers.Count(c => c.IsRunning) }
                 : null,
         }));
+    }
+
+    private static string? PublicKeyOf(DockerEnvironment env, MatDock.Core.Security.ISecretProtector secrets)
+    {
+        try
+        {
+            return MatDock.Core.Ssh.SshKeygen.PublicKeyOf(secrets.UnprotectNullable(env.EncryptedPrivateKey), $"matdock@{env.Host}");
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null; // the key ring was lost: the environment needs a new key anyway
+        }
     }
 
     /// <summary>How fresh the live readings of <c>/host</c> are: the Task Manager of MatOS polls every few seconds.</summary>

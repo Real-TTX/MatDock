@@ -455,7 +455,12 @@ public sealed class EnvironmentService
         var sameBridge = !isCreate && SameBridge(entity, input);
         var sameRemote = sameBridge && string.Equals(entity.RemoteEnvironment, input.RemoteEnvironment?.Trim(), StringComparison.OrdinalIgnoreCase);
         entity.Name = input.Name.Trim();
-        entity.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
+        if (isCreate)
+        {
+            entity.ManagedBy = string.IsNullOrWhiteSpace(input.ManagedBy) ? null : input.ManagedBy.Trim();
+        }
+
+        entity.Description =string.IsNullOrWhiteSpace(input.Description) ? null : input.Description.Trim();
         entity.BaseUrl = string.IsNullOrWhiteSpace(input.BaseUrl) ? null : input.BaseUrl.Trim();
         entity.ConnectionType = input.ConnectionType;
         entity.RemoteEnvironment = null;

@@ -399,8 +399,8 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (7), `environments` |
-| `GET /api/v1/environments` | every environment with type, host, status, Docker version and its last reading (CPU, memory, disk, running containers) |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (8), `environments` |
+| `GET /api/v1/environments` | every environment with type, host, `port` and `username` (SSH), `description`, `managedBy`, `publicKey` (the public half of a key MatDock generated, to put into `authorized_keys` again; never the private key), status, `message` of the last check, Docker version and its last reading (CPU, memory, disk, running containers) |
 | `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
 | `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
 | `GET /api/v1/containers/{name}` | the inspect: state, restart policy, environment (secrets masked), labels, networks, mounts |
@@ -421,7 +421,8 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `GET /api/v1/host/updates/runs/{unit}` | how an upgrade goes, read from the host's `/var/log/matdock`: `{unit, finished, exitCode, log}` (works after a restart of Docker or MatDock too) |
 | `POST /api/v1/host/reboot` | restart the host in 15 seconds; needs `{"confirm":"reboot"}`, `409` while an upgrade runs → `202 {environment, restartsAt}`. Every container stops and starts with the host |
 | `PUT /api/v1/environments/local` | ensure the Local environment `local` → `{id, name, created}`; `409` without a Docker socket |
-| `PUT /api/v1/environments/ssh/{name}` | create or change an SSH environment `{host, port, username, description, baseUrl, privateKeyPem, generateKey}` → `{id, name, created, publicKey, connected, status, dockerVersion, message}`; without a key MatDock generates one and answers only its public key for `authorized_keys` |
+| `PUT /api/v1/environments/ssh/{name}` | create or change an SSH environment `{host, port, username, description, baseUrl, privateKeyPem, generateKey, managedBy}` (`managedBy` on create only, shown as the badge) → `{id, name, created, publicKey, connected, status, dockerVersion, message}`; without a key MatDock generates one and answers only its public key for `authorized_keys` |
+| `DELETE /api/v1/environments/{id or name}?managedBy=` | `204`; `409` for the local environment, while MatDock has stacks or schedules there (named), or when `managedBy` is given and is not the mark of the environment |
 | `POST /api/v1/environments/{id or name}/test` | connect again and store status, Docker version and, the first time, the host key → `{connected, status, dockerVersion, access, hostKey, message}` |
 | `GET /api/v1/stacks?managedBy=` | managed and discovered stacks with `state` (`running/stopped/partial/unhealthy/missing`) and containers |
 | `GET /api/v1/stacks/{name}` | the same plus `composeYaml` and `envContent` |
@@ -432,7 +433,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `GET /api/v1/stacks/{name}/logs?service=&tail=300` | `{text}` |
 | `POST /api/v1/stacks/{name}/backups` | bundle backup `{stopContainers, note, targetId}` → `202`, result `{backupId}` |
 | `GET /api/v1/backups?stack=` | the stack bundles, newest first |
-| `POST /api/v1/backups/{id}/restore` | `{backupCurrentFirst}`; re-creates the stack when it is gone → `202` |
+| `POST /api/v1/backups/{id}/restore` | `{backupCurrentFirst, environment, volumesOnly}`; re-creates the stack when it is gone → `202`. `environment` (id or name) restores into another host (a stack moves there), `volumesOnly` restores only the volumes and leaves the stack to the caller |
 | `DELETE /api/v1/backups/{id}` | `204` |
 | `GET /api/v1/backups/{id}/download` | the bundle (manifest + volume archives) as one `.tar` |
 | `GET /api/v1/backup-schedules`, `PUT`/`DELETE /api/v1/backup-schedules/{name}` | bundle schedules `{stack, managedBy, frequency, time, weekday, retention, stopContainers, enabled}`; `time` is UTC |

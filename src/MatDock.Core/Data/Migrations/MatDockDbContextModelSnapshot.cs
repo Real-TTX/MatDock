@@ -459,6 +459,9 @@ namespace MatDock.Core.Data.Migrations
                     b.Property<DateTime?>("LastCheckedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("ManagedBy")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)

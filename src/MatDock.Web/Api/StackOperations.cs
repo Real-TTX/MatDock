@@ -165,8 +165,11 @@ public static class StackOperations
                 : OperationOutcome.Failure(result.Message, new { backupId = result.BackupId });
         });
 
-    /// <summary>Restores a bundle (re-creating the stack when it is gone); with <paramref name="backupCurrentFirst"/> a safety bundle of the current state first.</summary>
-    public static Operation Restore(OperationRegistry operations, long environmentId, StackBackup record, bool backupCurrentFirst)
+    /// <summary>
+    /// Restores a bundle (re-creating the stack when it is gone) into <paramref name="environmentId"/>; with <paramref name="backupCurrentFirst"/> a safety bundle
+    /// of the current state first, with <paramref name="volumesOnly"/> only the volumes.
+    /// </summary>
+    public static Operation Restore(OperationRegistry operations, long environmentId, StackBackup record, bool backupCurrentFirst, bool volumesOnly = false)
     {
         var id = record.Id;
         return operations.Start("restore", record.StackName, LockKey(environmentId, record.StackName), async ctx =>
@@ -179,7 +182,7 @@ public static class StackOperations
             }
 
             var (ok, message, safetyId) = await ctx.Services.GetRequiredService<BundleBackupService>()
-                .RestoreAsync(id, environment, backupCurrentFirst, ctx.Log, ct);
+                .RestoreAsync(id, environment, backupCurrentFirst, ctx.Log, ct, volumesOnly);
             ctx.Log(message);
             var result = new { backupId = id, safetyBackupId = safetyId };
             return ok ? OperationOutcome.Success(result) : OperationOutcome.Failure(message, result);

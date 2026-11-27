@@ -31,6 +31,9 @@ public class DockerEnvironment : AuditableEntity
     /// </summary>
     public bool IsEnabled { get; set; } = true;
 
+    /// <summary>Who created the environment over the API (e.g. <c>matos</c>: a node of MatOS); null = made on MatDock's own pages. Shown as a badge.</summary>
+    public string? ManagedBy { get; set; }
+
     /// <summary>Data-Protection-encrypted SSH password (used when <see cref="AuthType"/> is Password).</summary>
     public string? EncryptedPassword { get; set; }
 

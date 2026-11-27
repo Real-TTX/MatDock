@@ -25,6 +25,9 @@ public sealed class SshEnvironmentBody
 
     /// <summary>true = a new key pair for an existing environment too (its old key stays valid on the host until removed there).</summary>
     public bool GenerateKey { get; set; }
+
+    /// <summary>The mark of the tool that creates it (<c>matos</c>); set on create only, shown as the badge.</summary>
+    public string? ManagedBy { get; set; }
 }
 
 /// <summary>
@@ -39,6 +42,48 @@ public static class EnvironmentsApi
             .WithSummary("Creates or changes an SSH environment by name; without a key MatDock generates one and answers the public key to install on the host.");
         api.MapPost("/environments/{selector}/test", TestAsync)
             .WithSummary("Connects to an environment (id or name) again and stores its status, Docker version and, the first time, its host key.");
+        api.MapDelete("/environments/{selector}", DeleteAsync)
+            .WithSummary("Removes an environment (id or name) that has no stacks and no schedules; never the local one. ?managedBy= removes it only when it carries that mark.");
+    }
+
+    private static async Task<IResult> DeleteAsync(string selector, string? managedBy, HttpContext http, EnvironmentService environments,
+        MatDock.Core.Data.MatDockDbContext db)
+    {
+        var ct = http.RequestAborted;
+        var all = await environments.GetAllAsync(ct);
+        var env = long.TryParse(selector, out var id) ? all.FirstOrDefault(e => e.Id == id) : null;
+        env ??= all.FirstOrDefault(e => string.Equals(e.Name, selector.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (env is null)
+        {
+            return ApiResults.NotFound($"Environment '{selector}' not found.");
+        }
+
+        if (env.ConnectionType == ConnectionType.Local)
+        {
+            return ApiResults.Conflict("The local environment cannot be removed.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(managedBy) && !string.Equals(env.ManagedBy, managedBy.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return ApiResults.Conflict($"Environment '{env.Name}' is not managed by {managedBy.Trim()}; it stays.");
+        }
+
+        var stacks = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            db.Stacks.Where(s => s.EnvironmentId == env.Id).Select(s => s.Name), ct);
+        if (stacks.Count > 0)
+        {
+            return ApiResults.Conflict($"Environment '{env.Name}' still has stacks: {string.Join(", ", stacks.Order(StringComparer.OrdinalIgnoreCase))}. Remove or move them first.");
+        }
+
+        var schedules = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToListAsync(
+            db.ScheduledTasks.Where(t => t.EnvironmentId == env.Id).Select(t => t.Name), ct);
+        if (schedules.Count > 0)
+        {
+            return ApiResults.Conflict($"Schedules still run on '{env.Name}': {string.Join(", ", schedules.Order(StringComparer.OrdinalIgnoreCase))}. Delete them first.");
+        }
+
+        await environments.DeleteAsync(env.Id, ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> PutSshAsync(string name, HttpContext http, EnvironmentService environments)
@@ -105,6 +150,7 @@ public static class EnvironmentsApi
             Username = user,
             AuthType = AuthType.PrivateKey,
             PrivateKeyPem = privateKey, // null keeps the stored key
+            ManagedBy = body.ManagedBy, // on create only
         };
 
         long id;

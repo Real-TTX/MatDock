@@ -108,6 +108,82 @@ public sealed class EnvironmentsApiTests
     }
 
     [Fact]
+    public async Task The_list_names_the_mark_the_user_and_the_public_key_and_an_update_keeps_the_mark()
+    {
+        using var site = new MatDockFactory();
+        var api = site.Api(MatDockFactory.EngineKey);
+        var created = await ReadAsync(await api.PutAsync("/api/v1/environments/ssh/vm1",
+            Json(new { host = "10.0.0.11", username = "docker", managedBy = "matos" })));
+        await ReadAsync(await api.PutAsync("/api/v1/environments/ssh/vm1", Json(new { host = "10.0.0.11", username = "docker" })));
+
+        var list = await api.GetStringAsync("/api/v1/environments");
+        Assert.DoesNotContain("PRIVATE KEY", list);
+        var vm = JsonDocument.Parse(list).RootElement.EnumerateArray().Single(e => e.GetProperty("name").GetString() == "vm1");
+        Assert.Equal("matos", vm.GetProperty("managedBy").GetString());
+        Assert.Equal(("docker", 22), (vm.GetProperty("username").GetString(), vm.GetProperty("port").GetInt32()));
+        Assert.Equal(created.GetProperty("publicKey").GetString(), vm.GetProperty("publicKey").GetString());
+        Assert.Equal("matos", site.Db(db => db.Environments.Single(e => e.Name == "vm1").ManagedBy));
+    }
+
+    [Fact]
+    public async Task An_environment_is_removed_only_without_stacks_and_never_the_local_one()
+    {
+        using var site = new MatDockFactory();
+        var local = site.AddLocalEnvironment("local");
+        var api = site.Api(MatDockFactory.EngineKey);
+        var id = (await ReadAsync(await api.PutAsync("/api/v1/environments/ssh/vm2",
+            Json(new { host = "10.0.0.12", username = "docker", managedBy = "matos" })))).GetProperty("id").GetInt64();
+        await ReadAsync(await api.PutAsync("/api/v1/environments/ssh/theirs", Json(new { host = "10.0.0.13", username = "docker" })));
+
+        Assert.Equal(HttpStatusCode.Conflict, (await api.DeleteAsync($"/api/v1/environments/{local}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await api.DeleteAsync("/api/v1/environments/theirs?managedBy=matos")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.DeleteAsync("/api/v1/environments/nope")).StatusCode);
+
+        site.Db(db =>
+        {
+            db.Stacks.Add(new Stack { Name = "matos-wiki", EnvironmentId = id, ComposeYaml = "services: {}" });
+            return db.SaveChanges();
+        });
+        var refused = await api.DeleteAsync("/api/v1/environments/vm2?managedBy=matos");
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("matos-wiki", await refused.Content.ReadAsStringAsync());
+
+        site.Db(db =>
+        {
+            db.Stacks.Remove(db.Stacks.Single(s => s.Name == "matos-wiki"));
+            return db.SaveChanges();
+        });
+        Assert.Equal(HttpStatusCode.NoContent, (await api.DeleteAsync("/api/v1/environments/vm2?managedBy=matos")).StatusCode);
+        Assert.False(site.Db(db => db.Environments.Any(e => e.Name == "vm2")));
+        Assert.True(site.Db(db => db.Environments.Any(e => e.Name == "theirs")));
+    }
+
+    [Fact]
+    public async Task A_restore_names_another_environment_to_move_a_stack_there()
+    {
+        using var site = new MatDockFactory();
+        var local = site.AddLocalEnvironment("local");
+        var api = site.Api(MatDockFactory.EngineKey);
+        await ReadAsync(await api.PutAsync("/api/v1/environments/ssh/vm3", Json(new { host = "10.0.0.14", username = "docker" })));
+        var bundle = site.Db(db =>
+        {
+            var record = new StackBackup
+            {
+                EnvironmentId = local, EnvironmentName = "local", StackName = "matos-wiki", Status = StackBackupStatus.Succeeded, ManifestFileName = "wiki.json",
+            };
+            db.StackBackups.Add(record);
+            db.SaveChanges();
+            return record.Id;
+        });
+
+        var missing = await api.PostAsync($"/api/v1/backups/{bundle}/restore", Json(new { environment = "nope", volumesOnly = true }));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        var moved = await api.PostAsync($"/api/v1/backups/{bundle}/restore", Json(new { environment = "VM3", volumesOnly = true }));
+        Assert.Equal(HttpStatusCode.Accepted, moved.StatusCode);
+        Assert.Contains("operationId", await moved.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Wrong_input_a_read_key_and_another_kind_of_environment_are_refused()
     {
         using var site = new MatDockFactory();

@@ -278,8 +278,12 @@ public sealed class BundleBackupService
         return (fail == 0, summary);
     }
 
-    /// <summary>Restores a bundle: re-creates its volumes, then recreates the stack from the compose and deploys it.</summary>
-    public async Task<(bool Ok, string Message)> RestoreBundleAsync(BackupTarget? target, string manifestFileName, DockerEnvironment targetEnv, string? overrideName, bool overwriteVolumes, CancellationToken ct = default)
+    /// <summary>
+    /// Restores a bundle: re-creates its volumes, then recreates the stack from the compose and deploys it. With <paramref name="volumesOnly"/> only the
+    /// volumes: the stack (compose, <c>.env</c>, deploy) is left to the caller.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> RestoreBundleAsync(BackupTarget? target, string manifestFileName, DockerEnvironment targetEnv, string? overrideName, bool overwriteVolumes,
+        CancellationToken ct = default, bool volumesOnly = false)
     {
         BundleManifest? manifest;
         try
@@ -318,6 +322,11 @@ public sealed class BundleBackupService
 
             var res = await _volumeBackupService.RestoreFromFileAsync(target, v.File, targetEnv, v.Name, overwriteVolumes, stopContainers: false, ct);
             if (res.Success) { ok++; } else { fail++; }
+        }
+
+        if (volumesOnly)
+        {
+            return (fail == 0, $"Restored {ok}/{ok + fail} volume(s) on {targetEnv.Name}; the stack is left as it is.");
         }
 
         var name = string.IsNullOrWhiteSpace(overrideName) ? manifest.Name : overrideName.Trim();
@@ -425,7 +434,7 @@ public sealed class BundleBackupService
     /// and <c>.env</c> back (re-creating the stack when it is gone) and deploys it.
     /// </summary>
     public async Task<(bool Ok, string Message, long? SafetyBackupId)> RestoreAsync(long id, DockerEnvironment env, bool backupCurrentFirst,
-        Action<string>? log = null, CancellationToken ct = default)
+        Action<string>? log = null, CancellationToken ct = default, bool volumesOnly = false)
     {
         var record = await GetBundleAsync(id, ct);
         if (record is null)
@@ -469,9 +478,11 @@ public sealed class BundleBackupService
             }
         }
 
-        log?.Invoke($"==> Restoring volumes and compose from {record.ManifestFileName}");
+        log?.Invoke(volumesOnly
+            ? $"==> Restoring the volumes from {record.ManifestFileName} into {env.Name}"
+            : $"==> Restoring volumes and compose from {record.ManifestFileName}");
         var (ok, message) = await RestoreBundleAsync(target, record.ManifestFileName, env, overrideName: record.StackName,
-            overwriteVolumes: true, ct);
+            overwriteVolumes: true, ct, volumesOnly);
         return (ok, message, safetyId);
     }
 

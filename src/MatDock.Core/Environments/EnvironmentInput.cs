@@ -11,6 +11,9 @@ public sealed class EnvironmentInput
 {
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>The mark of the tool that created it over the API; applied on create only (an update keeps the stored one).</summary>
+    public string? ManagedBy { get; set; }
+
     public string? Description { get; set; }
 
     public string? BaseUrl { get; set; }

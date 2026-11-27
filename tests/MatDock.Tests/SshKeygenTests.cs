@@ -21,4 +21,15 @@ public class SshKeygenTests
         var ex = Record.Exception(() => new PrivateKeyFile(stream));
         Assert.Null(ex);
     }
+
+    [Fact]
+    public void The_public_key_of_a_stored_key_is_the_one_generated_with_it()
+    {
+        var kp = SshKeygen.Generate("matdock@vm1");
+
+        Assert.Equal(kp.PublicKeyOpenSsh, SshKeygen.PublicKeyOf(kp.PrivateKeyPem, "matdock@vm1"));
+        Assert.Null(SshKeygen.PublicKeyOf(null));
+        Assert.Null(SshKeygen.PublicKeyOf("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"));
+        Assert.Null(SshKeygen.PublicKeyOf("-----BEGIN RSA PRIVATE KEY-----\nnot a key\n-----END RSA PRIVATE KEY-----"));
+    }
 }

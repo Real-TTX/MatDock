@@ -17,8 +17,9 @@ public static class MatDockApi
     /// all stacks and updating all of them; update of a stack MatDock did not deploy. 5: backup targets (SMB, WebDAV, SFTP, restic) created, tested and
     /// deleted by the API. 6: a live reading of the host, GET /host, and the network and disk I/O and the share of the host of
     /// every container, GET /containers?maxAge=, for the Task Manager of MatOS. 7: the updates of the host: /host/updates, its check, the upgrade of
-    /// every package, a run read from the host, /host/reboot).</summary>
-    public const int ApiVersion = 7;
+    /// every package, a run read from the host, /host/reboot. 8: the nodes of MatOS: managedBy, port, user and public key of an environment in
+    /// GET /environments, DELETE /environments/{id}, and a restore into another environment, only the volumes if asked).</summary>
+    public const int ApiVersion = 8;
 
     public const string BasePath = "/api/v1";
 

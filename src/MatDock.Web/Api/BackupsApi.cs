@@ -24,6 +24,15 @@ public sealed class RestoreBackupBody
 {
     /// <summary>Take a bundle of the current state first; the restore is aborted when it fails.</summary>
     public bool BackupCurrentFirst { get; set; }
+
+    /// <summary>
+    /// The environment (id or name) to restore into; left out = the environment the bundle was made in. Another one moves the stack there (MatOS moves an
+    /// app to another node this way).
+    /// </summary>
+    public string? Environment { get; set; }
+
+    /// <summary>Only the volumes: the compose and <c>.env</c> of the bundle are not written and nothing is deployed (the caller deploys its own stack).</summary>
+    public bool VolumesOnly { get; set; }
 }
 
 /// <summary>Body of <c>PUT /api/v1/backup-schedules/{name}</c>; omitted fields take the defaults shown.</summary>
@@ -182,15 +191,36 @@ public static class BackupsApi
             return ApiResults.Conflict($"Backup {id} is {record.Status.ToString().ToLowerInvariant()}; only a completed backup can be restored.");
         }
 
-        var env = await environments.GetAsync(record.EnvironmentId, http.RequestAborted);
-        if (env is null || !env.IsEnabled)
+        DockerEnvironment? env;
+        if (string.IsNullOrWhiteSpace(body?.Environment))
         {
-            return ApiResults.Conflict("The environment of this backup is not available (disabled or deleted).");
+            env = await environments.GetAsync(record.EnvironmentId, http.RequestAborted);
+            if (env is null || !env.IsEnabled)
+            {
+                return ApiResults.Conflict("The environment of this backup is not available (disabled or deleted).");
+            }
+        }
+        else
+        {
+            // Another environment: the stack moves there (the volumes of the bundle are created on that host).
+            var selector = body.Environment.Trim();
+            var all = await environments.GetAllAsync(http.RequestAborted);
+            env = long.TryParse(selector, out var envSelector) ? all.FirstOrDefault(e => e.Id == envSelector) : null;
+            env ??= all.FirstOrDefault(e => string.Equals(e.Name, selector, StringComparison.OrdinalIgnoreCase));
+            if (env is null)
+            {
+                return ApiResults.NotFound($"Environment '{selector}' not found.");
+            }
+
+            if (!env.IsEnabled)
+            {
+                return ApiResults.Conflict($"Environment '{env.Name}' is disabled.");
+            }
         }
 
         var envId = env.Id;
         var backupCurrentFirst = body?.BackupCurrentFirst ?? false;
-        var operation = StackOperations.Restore(operations, envId, record, backupCurrentFirst);
+        var operation = StackOperations.Restore(operations, envId, record, backupCurrentFirst, body?.VolumesOnly ?? false);
 
         return ApiResults.Accepted(new { operationId = operation.Id });
     }

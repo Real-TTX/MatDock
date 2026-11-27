@@ -19,6 +19,29 @@ public static class SshKeygen
         return new KeyPair(privatePem, publicKey);
     }
 
+    /// <summary>
+    /// The public key (OpenSSH one-line format) of a stored RSA private key in PEM, so it can be shown again later; null for another kind of key
+    /// (an OpenSSH or EC key given by hand) or a key that cannot be read.
+    /// </summary>
+    public static string? PublicKeyOf(string? privateKeyPem, string comment = "matdock")
+    {
+        if (string.IsNullOrWhiteSpace(privateKeyPem) || !privateKeyPem.Contains("RSA PRIVATE KEY", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var rsa = RSA.Create();
+            rsa.ImportFromPem(privateKeyPem);
+            return BuildOpenSshPublicKey(rsa, string.IsNullOrWhiteSpace(comment) ? "matdock" : comment.Trim());
+        }
+        catch (Exception ex) when (ex is ArgumentException or CryptographicException)
+        {
+            return null;
+        }
+    }
+
     private static string BuildOpenSshPublicKey(RSA rsa, string comment)
     {
         var p = rsa.ExportParameters(includePrivateParameters: false);
