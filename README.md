@@ -399,7 +399,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (4), `environments` |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (5), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, status, Docker version and its last reading (CPU, memory, disk, running containers) |
 | `GET /api/v1/containers` | the containers with state, stack, service, ports, CPU and memory |
 | `GET /api/v1/containers/{name}` | the inspect: state, restart policy, environment (secrets masked), labels, networks, mounts |
@@ -414,6 +414,11 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `GET /api/v1/updates?pending=` | the update overview from the last look: every stack, managed or only found on the host, `{environment, environmentId, stack, managed, mode, strategy, checkedAt, updates[{service, current, target, kind}], newerVersions[{service, tag}], blocked, error}`; `updates: null` = never looked at, `blocked` = why MatDock cannot update it. Asks no registry. Without `?environment=` **every enabled environment** |
 | `POST /api/v1/updates/check` | look for updates in all of them now (each host asked once, each registry once per image) → `202`, result `{pending}` |
 | `POST /api/v1/updates/apply` | update every stack the last look found something for, one after the other, each as its rule says (strategy, backup, health check, rollback); a stack with `blocked` is left out → `202 {operationId, stacks}`, result `{updated, failed}`; `200 {stacks: 0}` when there is none |
+| `GET /api/v1/host/updates` | the operating system of the host (apt) from the last check, asks the host nothing: `{environmentId, environment, supported, checkedAt, os, apt, listsUpdatedAt, listsStale, rebootRequired, pending, security, dockerVersion, dockerTarget, summary, error, packages[{name, from, to, origin, security, docker}], lastRun{unit, scope, startedAt, finished, exitCode, finishedAt}, rebootRequestedAt}`; `checkedAt: null` = not checked since MatDock started (it looks every six hours, three minutes after its start). Without `?environment=` the local one |
+| `POST /api/v1/host/updates/check` | refresh the host's package lists and look again → `202`, result: the same view |
+| `POST /api/v1/host/updates/apply` | upgrade every package of the host (`apt-get upgrade --with-new-pkgs`: a new kernel comes along, nothing is removed, configuration files are kept; `{"scope":"docker"}` only Docker's). Started at once on the host's systemd, so it ends even when Docker restarts → `202 {operationId, unit}`, result `{unit, exitCode, rebootRequired, summary}`; `409` before a check, without apt, or while one runs |
+| `GET /api/v1/host/updates/runs/{unit}` | how an upgrade goes, read from the host's `/var/log/matdock`: `{unit, finished, exitCode, log}` (works after a restart of Docker or MatDock too) |
+| `POST /api/v1/host/reboot` | restart the host in 15 seconds; needs `{"confirm":"reboot"}`, `409` while an upgrade runs → `202 {environment, restartsAt}`. Every container stops and starts with the host |
 | `PUT /api/v1/environments/local` | ensure the Local environment `local` → `{id, name, created}`; `409` without a Docker socket |
 | `PUT /api/v1/environments/ssh/{name}` | create or change an SSH environment `{host, port, username, description, baseUrl, privateKeyPem, generateKey}` → `{id, name, created, publicKey, connected, status, dockerVersion, message}`; without a key MatDock generates one and answers only its public key for `authorized_keys` |
 | `POST /api/v1/environments/{id or name}/test` | connect again and store status, Docker version and, the first time, the host key → `{connected, status, dockerVersion, access, hostKey, message}` |

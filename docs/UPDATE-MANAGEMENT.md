@@ -124,7 +124,7 @@ würde, wie viele Systempakete ausstehen (davon Sicherheits-Updates), wie alt di
   (`nsenter` + `systemd-run`, eigene Einheit `matdock-host-update-<hex>`), damit es zu Ende läuft, auch wenn Docker dabei neu startet.
   Log und Exit-Code landen in `/var/log/matdock/`; MatDock liest sie mit. Am Ende startet Docker neu und mit ihm alle Container des Hosts.
   Läuft MatDock auf demselben Host, startet es mit – die Seite verliert dann den Lauf, das Update läuft trotzdem durch.
-- **Später:** alle Systempakete aktualisieren (derselbe Weg mit allen Paketen), Neustart des Hosts, Zeitfenster aus den Update-Regeln.
+- **Später:** Zeitfenster aus den Update-Regeln (alle Pakete und der Neustart des Hosts: Abschnitt 18).
 - Hosts ohne apt (z. B. Alpine) werden als solche angezeigt; eine Bridge-Umgebung (andere MatDock) schaut selbst auf ihre Hosts.
 
 ## 14. Entdeckte Stacks: Updates an Ort und Stelle
@@ -165,3 +165,15 @@ Was die Seite `/Updates` kann, geht auch von außen; alle drei Wege teilen sich 
 - **Umgebung:** Diese drei Endpunkte und Tools arbeiten ohne `environment` auf allen aktivierten Umgebungen (wie die Seite ohne Auswahl in der Seitenleiste), anders als der Rest der API (dort: die lokale).
 - `apiVersion` ist 4.
 - **Ein verwalteter Stack über API und MCP folgt seiner Regel:** `actions/update` und `stack_action` mit `update` liefen bisher ohne Health-Check und Rollback (reines `pull` und `up -d`). Jetzt wie auf der Seite des Stacks: Plan nach Strategie (eine neuere Version wird als Image-Override gesetzt), `pull` und `up -d` auch ohne bekannte Neuerung, und mit dem Rollback der Regel (Standard: an) der Health-Check, der bei nicht gesunden Containern die alten Images zurückholt; die Operation schlägt dann mit dem Grund fehl (`rolledBack: true`). Das Bundle-Backup bleibt die Entscheidung des Aufrufers (`backupFirst`), nicht der Regel: Mattiverse sichert selbst. Wer den Health-Check für einen Stack nicht will, stellt in dessen Regel das Rollback ab.
+
+## 18. Das Betriebssystem des Hosts über die API (November 2026)
+
+Für einen Launcher, der die Updates des Rechners in seinem eigenen Aussehen zeigt (MatOS: Einstellungen, Updates, „Dieser Computer“), ohne dass man MatDock sieht. `apiVersion` ist 5.
+
+- **Stand:** `GET /api/v1/host/updates` liefert, was die letzte Prüfung des Hosts fand (aus `HostUpdateCache`, fragt den Host nicht): Betriebssystem, apt ja/nein, Alter der Paketlisten, ausstehende Pakete, davon Sicherheits-Updates, die Docker-Version jetzt und danach, Neustart nötig, die Pakete einzeln, der letzte Lauf und wann zuletzt ein Neustart verlangt wurde. Ohne `?environment=` die lokale Umgebung.
+- **Prüfen:** `POST /api/v1/host/updates/check` ist dieselbe Prüfung wie der Knopf der Updates-Seite (Paketlisten auffrischen, `apt-get -s dist-upgrade`), als Operation.
+- **Alles aktualisieren:** `POST /api/v1/host/updates/apply` startet `apt-get update` und `apt-get upgrade --with-new-pkgs` auf dem systemd des Hosts, auf demselben Weg wie das Docker-Update (Abschnitt 13). `--with-new-pkgs` bringt einen neuen Kernel mit, entfernt aber nie ein Paket: was eine Entfernung bräuchte, bleibt zurückgehalten und steht bei der nächsten Prüfung noch da (darum nicht `dist-upgrade`, auch wenn die Prüfung so simuliert). Konfigdateien bleiben, nichts fragt nach. `{"scope":"docker"}` hebt nur die Docker-Pakete. Die Antwort nennt sofort die systemd-Einheit; die Operation folgt ihrem Log bis zum Exit-Code (höchstens 30 Minuten) und prüft danach ohne neue Listen.
+- **Ein Lauf nach einem Neustart:** Hebt das Update Docker, startet Docker neu und mit ihm MatDock (und der Launcher): die Operation ist dann weg. `GET /api/v1/host/updates/runs/{unit}` liest Log und Exit-Code direkt vom Host (`/var/log/matdock`), so findet der Aufrufer das Ende trotzdem.
+- **Neustart des Hosts:** `POST /api/v1/host/reboot` mit `{"confirm":"reboot"}` legt auf dem Host einen systemd-Timer an (`systemd-run --on-active=15s systemctl reboot`): die Antwort kommt vorher an, und der Neustart hängt nicht am Hilfs-Container. Während ein Update läuft: `409`. Ohne Bestätigung: `400`. Ob ein Neustart nötig ist, sagt `/var/run/reboot-required` (Debian, Ubuntu).
+- **Was MatDock nicht automatisch tut:** weder alle Pakete einspielen noch neu starten. Ein Zeitfenster dafür hat der Aufrufer (MatOS: die nächtlichen automatischen Updates, nur wenn der Besitzer es einschaltet).
+- **Grenzen:** nur apt (Debian, Ubuntu und Abkömmlinge); ohne systemd (Docker Desktop, WSL ohne systemd, ein Container als Host) schlägt der Start mit der Meldung des Hosts fehl. Eine Bridge-Umgebung schaut selbst auf ihre Hosts.

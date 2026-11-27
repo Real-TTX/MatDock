@@ -19,6 +19,20 @@ public sealed class HostUpdateCache
     public (HostUpdateReport Report, DateTime CheckedUtc)? Get(long environmentId)
         => _reports.TryGetValue(environmentId, out var entry) ? entry : null;
 
+    private readonly ConcurrentDictionary<long, HostUpgradeRun> _runs = new();
+
+    /// <summary>The last upgrade started on the host of the environment by this MatDock (since its start), or null.</summary>
+    public HostUpgradeRun? Run(long environmentId) => _runs.TryGetValue(environmentId, out var run) ? run : null;
+
+    public void SetRun(long environmentId, HostUpgradeRun run) => _runs[environmentId] = run;
+
+    /// <summary>When a restart of the host was asked for last (since this MatDock started), or null.</summary>
+    public DateTime? RebootRequestedUtc(long environmentId) => _reboots.TryGetValue(environmentId, out var at) ? at : null;
+
+    public void SetRebootRequested(long environmentId) => _reboots[environmentId] = DateTime.UtcNow;
+
+    private readonly ConcurrentDictionary<long, DateTime> _reboots = new();
+
     private readonly ConcurrentDictionary<long, string> _announced = new();
 
     /// <summary>
@@ -48,6 +62,10 @@ public sealed class HostUpdateCache
         return true;
     }
 }
+
+/// <summary>An upgrade started on a host: its systemd unit (its log and exit code in <see cref="HostUpdateCommands.LogDirectory"/>), what it upgrades
+/// (<c>all</c> or <c>docker</c>) and when; <see cref="ExitCode"/> once it ended (as far as this MatDock saw).</summary>
+public sealed record HostUpgradeRun(string Unit, string Scope, DateTime StartedUtc, int? ExitCode = null, DateTime? FinishedUtc = null);
 
 /// <summary>
 /// Host updates of an environment: what apt would upgrade on its host (Docker Engine first of all) and upgrading Docker's packages.
@@ -118,7 +136,46 @@ public sealed class HostUpdateService
             throw new InvalidOperationException($"The upgrade could not be started on {env.Name}: {said.Trim()}");
         }
 
+        _cache.SetRun(env.Id, new HostUpgradeRun(unit, "docker", DateTime.UtcNow));
         return unit;
+    }
+
+    /// <summary>
+    /// Starts the upgrade of every package of the host (<see cref="HostUpdateCommands.StartFullUpgrade"/>) and remembers it as the environment's run;
+    /// returns the name of its systemd unit.
+    /// </summary>
+    public async Task<string> StartFullUpgradeAsync(DockerEnvironment env, CancellationToken ct = default)
+    {
+        var unit = HostUpdateCommands.NewUnitName();
+        var (exit, stdout, stderr) = await RunAsync(env, head => HostUpdateCommands.StartFullUpgrade(unit, _options.HelperImage, head),
+            TimeSpan.FromMinutes(2), ct);
+        if (exit != 0)
+        {
+            var said = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+            throw new InvalidOperationException($"The upgrade could not be started on {env.Name}: {said.Trim()}");
+        }
+
+        _cache.SetRun(env.Id, new HostUpgradeRun(unit, "all", DateTime.UtcNow));
+        return unit;
+    }
+
+    /// <summary>Restarts the host in <see cref="HostUpdateCommands.RebootDelaySeconds"/> seconds; throws when the host did not take the order.</summary>
+    public async Task RebootAsync(DockerEnvironment env, CancellationToken ct = default)
+    {
+        if (!Supports(env))
+        {
+            throw new InvalidOperationException("Another MatDock (bridge) looks after its own hosts.");
+        }
+
+        var (exit, stdout, stderr) = await RunAsync(env, head => HostUpdateCommands.Reboot(_options.HelperImage, head), TimeSpan.FromMinutes(1), ct);
+        if (exit != 0)
+        {
+            var said = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
+            throw new InvalidOperationException($"{env.Name} could not be restarted: {said.Trim()}");
+        }
+
+        _logger.LogWarning("The host of {Environment} restarts in {Seconds} seconds (asked for over MatDock).", env.Name, HostUpdateCommands.RebootDelaySeconds);
+        _cache.SetRebootRequested(env.Id);
     }
 
     /// <summary>How far the upgrade is: its exit code once it ended, and the end of its log.</summary>

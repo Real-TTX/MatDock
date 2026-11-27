@@ -217,3 +217,31 @@ public class HostUpdateSummaryTests
         Assert.True(cache.ShouldAnnounce(1, newerDocker)); // after it was cleared, the next one is news again
     }
 }
+
+public class HostUpgradeCommandTests
+{
+    [Fact]
+    public void The_full_upgrade_never_removes_a_package_and_keeps_the_configuration()
+    {
+        var unit = HostUpdateCommands.NewUnitName();
+        var command = HostUpdateCommands.StartFullUpgrade(unit, "busybox:1.37");
+
+        Assert.Contains($"systemd-run --quiet --collect --unit {unit} ", command);
+        Assert.Contains("apt-get upgrade -y -q --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold", command);
+        Assert.DoesNotContain("dist-upgrade", command);
+        Assert.DoesNotContain("autoremove", command);
+        Assert.Contains($"{HostUpdateCommands.LogDirectory}/{unit}.exit", command);
+        Assert.Throws<ArgumentException>(() => HostUpdateCommands.StartFullUpgrade("matdock-host-update-x; reboot", "busybox:1.37"));
+    }
+
+    [Fact]
+    public void A_restart_is_a_timer_on_the_host_so_the_answer_comes_first()
+    {
+        var command = HostUpdateCommands.Reboot("busybox:1.37");
+
+        Assert.Contains("--privileged --pid=host", command);
+        Assert.Contains("nsenter -t 1 -m -u -i -n -- systemd-run", command);
+        Assert.Contains($"--on-active={HostUpdateCommands.RebootDelaySeconds}s /bin/systemctl reboot", command);
+        Assert.Throws<ArgumentException>(() => HostUpdateCommands.Reboot("busybox; reboot"));
+    }
+}

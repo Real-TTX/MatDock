@@ -143,7 +143,7 @@ public class IndexModel : PageModel
             return RedirectToPage(new { Q, SortKey });
         }
 
-        var operation = _operations.Start("updates-check", env.Name, $"host-update:{env.Id}", async ctx =>
+        var operation = _operations.Start("updates-check", env.Name, MatDock.Web.Api.HostUpdatesApi.LockKey(env), async ctx =>
         {
             await UpdateOperations.CheckHostsAsync(ctx, await UpdateOperations.HostEnvironmentsAsync(ctx, [env.Id]));
             return OperationOutcome.Success();
@@ -165,7 +165,7 @@ public class IndexModel : PageModel
             return RedirectToPage(new { Q, SortKey });
         }
 
-        var operation = _operations.Start("host-upgrade", env.Name, $"host-update:{env.Id}", async ctx =>
+        var operation = _operations.Start("host-upgrade", env.Name, MatDock.Web.Api.HostUpdatesApi.LockKey(env), async ctx =>
         {
             var hosts = ctx.Services.GetRequiredService<HostUpdateService>();
             var current = await ctx.Services.GetRequiredService<EnvironmentService>().GetAsync(env.Id, ctx.CancellationToken);
@@ -195,7 +195,7 @@ public class IndexModel : PageModel
             }
 
             ctx.Operation.Steps.Set("apt", StepState.Running);
-            var (exit, log) = await WaitForUpgradeAsync(ctx, hosts, current, unit);
+            var (exit, log) = await MatDock.Web.Api.HostUpdatesApi.WaitForUpgradeAsync(ctx, hosts, current, unit);
             if (exit != 0)
             {
                 ctx.Operation.Steps.Set("apt", StepState.Failed, exit is null ? "no answer" : $"exit code {exit}");
@@ -213,46 +213,6 @@ public class IndexModel : PageModel
             return OperationOutcome.Success();
         });
         return RedirectToPage(new { op = operation.Id, Q, SortKey });
-    }
-
-    /// <summary>Follows the upgrade's log until it reports its exit code (at most half an hour). While Docker restarts the host may not answer for a moment.</summary>
-    private static async Task<(int? Exit, string Log)> WaitForUpgradeAsync(OperationContext ctx, HostUpdateService hosts, DockerEnvironment env, string unit)
-    {
-        var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(30);
-        var shown = 0;
-        var log = string.Empty;
-        while (DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(5), ctx.CancellationToken);
-            int? exit;
-            try
-            {
-                (exit, log) = await hosts.ReadUpgradeAsync(env, unit, ctx.CancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                ctx.Log($"No answer from the host yet ({ex.Message}); Docker may be restarting.");
-                continue;
-            }
-
-            var lines = log.Split('\n');
-            if (lines.Length > shown)
-            {
-                foreach (var line in lines.Skip(shown).Where(l => l.Length > 0))
-                {
-                    ctx.Log(line);
-                }
-
-                shown = lines.Length;
-            }
-
-            if (exit is not null)
-            {
-                return (exit, string.Empty);
-            }
-        }
-
-        return (null, log);
     }
 
     /// <summary>Updates the stacks shown that have something to update, one after the other, each with the backup and the health gate of its rule.</summary>

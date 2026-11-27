@@ -242,18 +242,52 @@ public static partial class HostUpdateCommands
             }
         }
 
+        return StartUnit("install -y -q --only-upgrade " + KeepConfig + " " + string.Join(' ', packages), unit, helperImage, dockerHead);
+    }
+
+    /// <summary>
+    /// Starts the upgrade of every package of the host (after refreshing the lists) as the transient systemd unit <paramref name="unit"/>:
+    /// <c>apt-get upgrade --with-new-pkgs</c>, so a new kernel (a new package) comes along, but nothing is ever removed: a package that would
+    /// need a removal stays held back (and the next check still lists it). Configuration files are kept, nothing asks questions.
+    /// </summary>
+    public static string StartFullUpgrade(string unit, string helperImage, string dockerHead = "docker")
+        => StartUnit("upgrade -y -q --with-new-pkgs " + KeepConfig, unit, helperImage, dockerHead);
+
+    private const string KeepConfig = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
+
+    /// <summary><c>apt-get update</c>, then <c>apt-get &lt;arguments&gt;</c>, handed to the host's systemd as <paramref name="unit"/>.</summary>
+    private static string StartUnit(string aptArguments, string unit, string helperImage, string dockerHead)
+    {
+        EnsureImage(helperImage);
+        EnsureUnit(unit);
         var log = $"{LogDirectory}/{unit}";
         var script =
             $"mkdir -p {LogDirectory}; " +
             "{ export DEBIAN_FRONTEND=noninteractive LC_ALL=C; apt-get update -q && " +
-            "apt-get install -y -q --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold " +
-            string.Join(' ', packages) + $"; }} >{log}.log 2>&1; echo $? >{log}.exit";
+            "apt-get " + aptArguments + $"; }} >{log}.log 2>&1; echo $? >{log}.exit";
 
         return VolumeCommands.PathPrefix + dockerHead
                + " run --rm --log-driver none --privileged --pid=host "
                + VolumeFileCommands.ShellQuote(helperImage)
                + $" nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit {unit} /bin/sh -c "
                + VolumeFileCommands.ShellQuote(script);
+    }
+
+    /// <summary>How long a restart of the host waits after it was asked for, so the answer reaches the caller first.</summary>
+    public const int RebootDelaySeconds = 15;
+
+    /// <summary>
+    /// Restarts the host in <see cref="RebootDelaySeconds"/> seconds: a transient systemd timer on the host (<c>systemd-run --on-active</c>) runs
+    /// <c>systemctl reboot</c>, so the command returns at once and the restart does not depend on the helper (or MatDock) still running.
+    /// </summary>
+    public static string Reboot(string helperImage, string dockerHead = "docker")
+    {
+        EnsureImage(helperImage);
+        var unit = $"matdock-host-reboot-{Guid.NewGuid():N}"[..32];
+        return VolumeCommands.PathPrefix + dockerHead
+               + " run --rm --log-driver none --privileged --pid=host "
+               + VolumeFileCommands.ShellQuote(helperImage)
+               + $" nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit {unit} --on-active={RebootDelaySeconds}s /bin/systemctl reboot";
     }
 
     /// <summary>The exit code of the upgrade (<c>exit|&lt;n&gt;</c>, missing while it runs) and the end of its log.</summary>
