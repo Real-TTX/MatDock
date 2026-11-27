@@ -21,7 +21,8 @@ public static class DockerApi
     {
         api.MapGet("/environments", ListEnvironmentsAsync).WithSummary("The environments with their state and their last reading.");
 
-        api.MapGet("/containers", ListContainersAsync).WithSummary("The containers of an environment with CPU and memory.");
+        api.MapGet("/host", HostAsync).WithSummary("A live reading of the host of an environment: CPU, memory, disk, uptime (a few seconds old at most).");
+        api.MapGet("/containers", ListContainersAsync).WithSummary("The containers of an environment with CPU, memory, network and disk I/O (maxAge: how old the usage may be, 3-30 s).");
         api.MapGet("/containers/{name}", GetContainerAsync).WithSummary("One container as docker inspect says (secrets of its environment masked).");
         api.MapPost("/containers/{name}/actions/{action}", ContainerActionAsync).WithSummary("start, stop, restart, pause, unpause or kill a container.");
         api.MapDelete("/containers/{name}", RemoveContainerAsync).WithSummary("Removes a container (force: a running one; volumes: its anonymous volumes).");
@@ -59,7 +60,10 @@ public static class DockerApi
         }));
     }
 
-    private static async Task<IResult> ListContainersAsync(HttpContext http, EnvironmentService environments, ContainerService containers)
+    /// <summary>How fresh the live readings of <c>/host</c> are: the Task Manager of MatOS polls every few seconds.</summary>
+    public static readonly TimeSpan HostFresh = TimeSpan.FromSeconds(3);
+
+    private static async Task<IResult> HostAsync(HttpContext http, EnvironmentService environments, MatDock.Web.Support.HostReadings readings)
     {
         var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
         if (env is null)
@@ -67,10 +71,42 @@ public static class DockerApi
             return error!;
         }
 
-        return ApiResults.Ok((await containers.ListAsync(env, http.RequestAborted)).Select(c => new
+        var (stats, at) = await readings.LiveStatsAsync(env, HostFresh, http.RequestAborted);
+        return ApiResults.Ok(new
+        {
+            environmentId = env.Id,
+            status = env.Status.ToString().ToLowerInvariant(),
+            dockerVersion = env.DockerVersion,
+            at = at is null ? null : ApiResults.Utc(at.Value),
+            cores = stats.Cores,
+            cpuPercent = stats.HasCpu ? Math.Round(stats.CpuPercent, 1) : (double?)null,
+            load1 = stats.Load1,
+            memoryTotalBytes = stats.MemTotalBytes,
+            memoryUsedBytes = stats.MemUsedBytes,
+            memoryPercent = stats.MemTotalBytes is > 0 ? Math.Round(stats.MemPercent, 1) : (double?)null,
+            diskTotalBytes = stats.DiskTotalBytes,
+            diskUsedBytes = stats.DiskUsedBytes,
+            diskPercent = stats.DiskTotalBytes is > 0 ? Math.Round(stats.DiskPercent, 1) : (double?)null,
+            uptimeSeconds = stats.UptimeSeconds,
+            containersRunning = stats.RunningContainers,
+        });
+    }
+
+    private static async Task<IResult> ListContainersAsync(HttpContext http, int? maxAge, EnvironmentService environments, ContainerService containers)
+    {
+        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
+        if (env is null)
+        {
+            return error!;
+        }
+
+        TimeSpan? fresh = maxAge is { } seconds ? TimeSpan.FromSeconds(Math.Clamp(seconds, 3, 30)) : null;
+        return ApiResults.Ok((await containers.ListAsync(env, http.RequestAborted, statsFresh: fresh)).Select(c => new
         {
             id = c.Id, name = c.Name, image = c.Image, state = c.State, status = c.Status, stack = c.Project, service = c.Service, ports = c.Ports,
-            cpuPercent = c.CpuPercent, memoryPercent = c.MemPercent, memoryBytes = MemoryText.UsedBytes(c.MemUsage),
+            cpuPercent = c.CpuPercent, cpuOfHostPercent = c.CpuOfHost is { } host ? Math.Round(host, 2) : (double?)null, hostCores = c.HostCores,
+            memoryPercent = c.MemPercent, memoryBytes = MemoryText.UsedBytes(c.MemUsage),
+            netRxBytes = c.NetRxBytes, netTxBytes = c.NetTxBytes, blockReadBytes = c.BlockReadBytes, blockWriteBytes = c.BlockWriteBytes,
         }));
     }
 

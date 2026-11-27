@@ -157,7 +157,14 @@ public static partial class MemoryText
             'P' => binary ? Math.Pow(1024, 5) : 1e15,
             _ => 1,
         };
-        return (long)(value * factor);
+        return (long)Math.Round(value * factor);
+    }
+
+    /// <summary>Both sides of an amount pair of <c>docker stats</c> (<c>NetIO</c> "1.2kB / 3.4MB", <c>BlockIO</c> "0B / 4.1MB"); null where a side is not a size.</summary>
+    public static (long? First, long? Second) PairBytes(string? pair)
+    {
+        var parts = pair?.Split('/', 2);
+        return parts is { Length: 2 } ? (UsedBytes(parts[0]), UsedBytes(parts[1])) : (null, null);
     }
 }
 

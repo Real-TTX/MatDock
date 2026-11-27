@@ -40,6 +40,16 @@ public sealed class DockerContainer
     public double? MemPercent { get; set; }
     public string? MemUsage { get; set; }  // e.g. "100MiB / 7.8GiB"
 
+    /// <summary>What the container received and sent over the network since it started (bytes, <c>NetIO</c> of <c>docker stats</c>).</summary>
+    public long? NetRxBytes { get; set; }
+
+    public long? NetTxBytes { get; set; }
+
+    /// <summary>What the container read from and wrote to block devices since it started (bytes, <c>BlockIO</c> of <c>docker stats</c>).</summary>
+    public long? BlockReadBytes { get; set; }
+
+    public long? BlockWriteBytes { get; set; }
+
     public bool IsRunning => string.Equals(State, "running", StringComparison.OrdinalIgnoreCase);
 }
 
