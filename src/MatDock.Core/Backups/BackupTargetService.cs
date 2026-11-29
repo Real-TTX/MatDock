@@ -59,6 +59,9 @@ public sealed class BackupTargetService
             case BackupTargetType.Sftp:
                 return SftpBackupStorage.Problem(input.SftpHost, input.SftpPort, input.SftpUsername, input.SftpPassword, input.SftpPrivateKey, hasStoredSftpSecret);
 
+            case BackupTargetType.Ftp:
+                return FtpBackupStorage.Problem(input.FtpHost, input.FtpPort);
+
             default:
                 return null;
         }
@@ -163,19 +166,36 @@ public sealed class BackupTargetService
     }
 
     /// <summary>Tests a saved target (an SFTP target without a saved host key saves the one it sees now: trust on first use).</summary>
-    public Task<(bool Success, string Message)> TestAsync(BackupTarget target, CancellationToken ct = default)
+    public async Task<(bool Success, string Message)> TestAsync(BackupTarget target, CancellationToken ct = default)
+    {
+        var (ok, message, _) = await TestDetailedAsync(target, ct);
+        return (ok, message);
+    }
+
+    /// <summary>
+    /// <see cref="TestAsync"/> with what an FTPS server showed of its TLS certificate (null for other types and plain FTP); a saved FTP target
+    /// without a pinned certificate saves it on success (trust on first use).
+    /// </summary>
+    public Task<(bool Success, string Message, string? FtpCertificate)> TestDetailedAsync(BackupTarget target, CancellationToken ct = default)
         => TestCoreAsync(target, target.Id > 0 ? target.Id : null, ct);
 
-    private async Task<(bool Success, string Message)> TestCoreAsync(BackupTarget target, long? pinId, CancellationToken ct)
+    private async Task<(bool Success, string Message, string? FtpCertificate)> TestCoreAsync(BackupTarget target, long? pinId, CancellationToken ct)
     {
+        IBackupStorage? storage = null;
         try
         {
-            var storage = _storageFactory.Create(target);
+            storage = _storageFactory.Create(target);
             await storage.TestAsync(ct);
             var hostKey = (storage as SftpBackupStorage)?.HostKey.Seen;
             if (hostKey is not null && pinId is { } id && string.IsNullOrEmpty(target.SftpHostKeyFingerprint))
             {
                 await PinHostKeyAsync(id, target, hostKey, ct);
+            }
+
+            var certificate = (storage as FtpBackupStorage)?.Certificate.Seen;
+            if (certificate is not null && pinId is { } ftpId && string.IsNullOrEmpty(target.FtpCertificateFingerprint))
+            {
+                await PinCertificateAsync(ftpId, target, certificate, ct);
             }
 
             return (true, target.Type switch
@@ -184,14 +204,39 @@ public sealed class BackupTargetService
                 BackupTargetType.Restic => "The restic repository is reachable and the password is right.",
                 BackupTargetType.WebDav => $"The WebDAV folder {target.WebDavUrl} is writable.",
                 BackupTargetType.Sftp => $"The folder {SftpBackupStorage.NormalizeDirectory(target.SftpDirectory)} on {target.SftpHost} is writable (host key {hostKey}).",
+                BackupTargetType.Ftp => FtpMessage(target, certificate),
                 _ => "Local storage is writable.",
-            });
+            }, certificate);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, ex.Message, (storage as FtpBackupStorage)?.Certificate.Seen);
         }
     }
+
+    private static string FtpMessage(BackupTarget target, string? certificate)
+    {
+        var folder = FtpBackupStorage.NormalizeDirectory(target.FtpDirectory);
+        var where = $"The folder {(folder.Length == 0 ? "(login folder)" : folder)} on {target.FtpHost} is writable";
+        return target.FtpEncryption == FtpEncryption.None
+            ? where + " (plain FTP: not encrypted)."
+            : where + $" (FTPS {FtpBackupStorage.EncryptionName(target.FtpEncryption ?? FtpEncryption.Explicit)}, certificate {certificate}).";
+    }
+
+    /// <summary>Saves the certificate an FTPS target showed, when the saved target still points at the same server and has none yet.</summary>
+    private async Task PinCertificateAsync(long id, BackupTarget tested, string certificate, CancellationToken ct)
+    {
+        var row = await _db.BackupTargets.FirstOrDefaultAsync(t => t.Id == id, ct);
+        if (row is { Type: BackupTargetType.Ftp, FtpCertificateFingerprint: null } && SameFtpServer(row, tested))
+        {
+            row.FtpCertificateFingerprint = certificate;
+            await _db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static bool SameFtpServer(BackupTarget a, BackupTarget b)
+        => string.Equals(a.FtpHost?.Trim(), b.FtpHost?.Trim(), StringComparison.OrdinalIgnoreCase)
+            && FtpBackupStorage.PortOf(a.FtpPort, a.FtpEncryption ?? FtpEncryption.Explicit) == FtpBackupStorage.PortOf(b.FtpPort, b.FtpEncryption ?? FtpEncryption.Explicit);
 
     /// <summary>Saves the host key an SFTP target showed, when the saved target still points at the same server and has none yet.</summary>
     private async Task PinHostKeyAsync(long id, BackupTarget tested, string hostKey, CancellationToken ct)
@@ -212,6 +257,13 @@ public sealed class BackupTargetService
     /// <summary>Tests unsaved form input; falls back to the stored password when left blank on edit.</summary>
     public async Task<(bool Success, string Message)> TestInputAsync(BackupTargetInput input, long? existingId, CancellationToken ct = default)
     {
+        var (ok, message, _) = await TestInputDetailedAsync(input, existingId, ct);
+        return (ok, message);
+    }
+
+    /// <summary><see cref="TestInputAsync"/> with what an FTPS server showed of its TLS certificate (saved only for the saved target of the same server).</summary>
+    public async Task<(bool Success, string Message, string? FtpCertificate)> TestInputDetailedAsync(BackupTargetInput input, long? existingId, CancellationToken ct = default)
+    {
         var probe = new BackupTarget
         {
             Name = input.Name,
@@ -228,6 +280,11 @@ public sealed class BackupTargetService
             SftpPort = input.SftpPort,
             SftpDirectory = input.SftpDirectory?.Trim(),
             SftpUsername = input.SftpUsername?.Trim(),
+            FtpHost = input.FtpHost?.Trim(),
+            FtpPort = input.FtpPort,
+            FtpDirectory = input.FtpDirectory?.Trim(),
+            FtpUsername = string.IsNullOrWhiteSpace(input.FtpUsername) ? null : input.FtpUsername.Trim(),
+            FtpEncryption = input.Type == BackupTargetType.Ftp ? input.FtpEncryption : null,
         };
 
         BackupTarget? stored;
@@ -250,6 +307,19 @@ public sealed class BackupTargetService
                 if (stored is not null && !input.ResetSftpHostKey && SameSftpServer(stored, probe))
                 {
                     probe.SftpHostKeyFingerprint = stored.SftpHostKeyFingerprint;
+                }
+            }
+
+            // FTP: a blank password uses the stored one (of the same user); the saved certificate is checked unless it is being reset or the server is another one.
+            if (input.Type == BackupTargetType.Ftp)
+            {
+                var ftpPassword = string.IsNullOrEmpty(input.FtpPassword) && stored is not null
+                    ? _secrets.UnprotectNullable(stored.EncryptedFtpPassword)
+                    : input.FtpPassword;
+                probe.EncryptedFtpPassword = string.IsNullOrEmpty(ftpPassword) ? null : _secrets.Protect(ftpPassword);
+                if (stored is not null && !input.ResetFtpCertificate && SameFtpServer(stored, probe))
+                {
+                    probe.FtpCertificateFingerprint = stored.FtpCertificateFingerprint;
                 }
             }
 
@@ -279,11 +349,13 @@ public sealed class BackupTargetService
         }
         catch (Exception ex)
         {
-            return (false, $"Credentials could not be read: {ex.Message}");
+            return (false, $"Credentials could not be read: {ex.Message}", null);
         }
 
-        // A reset key is only forgotten when the target is saved; the test does not pin it then.
-        var pin = stored is not null && !input.ResetSftpHostKey && SameSftpServer(stored, probe) ? existingId : null;
+        // A reset key (or certificate) is only forgotten when the target is saved; the test does not pin it then.
+        var pin = stored is null ? null
+            : input.Type == BackupTargetType.Ftp ? (!input.ResetFtpCertificate && SameFtpServer(stored, probe) ? existingId : null)
+            : !input.ResetSftpHostKey && SameSftpServer(stored, probe) ? existingId : null;
         return await TestCoreAsync(probe, pin, ct);
     }
 
@@ -454,6 +526,42 @@ public sealed class BackupTargetService
         else
         {
             target.WebDavUrl = target.WebDavUsername = target.EncryptedWebDavPassword = null;
+        }
+
+        if (input.Type == BackupTargetType.Ftp)
+        {
+            var host = input.FtpHost?.Trim();
+            var encryption = input.FtpEncryption;
+            // The port that is the default of the mode is not stored (21, or 990 for implicit FTPS).
+            var port = input.FtpPort is { } p && p != FtpBackupStorage.PortOf(null, encryption) ? p : (int?)null;
+            // Another server has another certificate: the saved one goes with the old address (and on an explicit reset).
+            if (input.ResetFtpCertificate || !string.Equals(target.FtpHost, host, StringComparison.OrdinalIgnoreCase)
+                || FtpBackupStorage.PortOf(target.FtpPort, target.FtpEncryption ?? FtpEncryption.Explicit) != FtpBackupStorage.PortOf(port, encryption)
+                || encryption == FtpEncryption.None)
+            {
+                target.FtpCertificateFingerprint = null;
+            }
+
+            target.FtpHost = host;
+            target.FtpPort = port;
+            target.FtpEncryption = encryption;
+            target.FtpDirectory = string.IsNullOrWhiteSpace(input.FtpDirectory) ? null : input.FtpDirectory.Trim();
+            target.FtpUsername = string.IsNullOrWhiteSpace(input.FtpUsername) ? null : input.FtpUsername.Trim();
+            // Blank keeps what is stored (the form never shows the password back).
+            if (!string.IsNullOrEmpty(input.FtpPassword))
+            {
+                target.EncryptedFtpPassword = _secrets.Protect(input.FtpPassword);
+            }
+            else if (isCreate)
+            {
+                target.EncryptedFtpPassword = null;
+            }
+        }
+        else
+        {
+            target.FtpHost = target.FtpDirectory = target.FtpUsername = target.EncryptedFtpPassword = target.FtpCertificateFingerprint = null;
+            target.FtpPort = null;
+            target.FtpEncryption = null;
         }
 
         if (input.Type == BackupTargetType.Sftp)

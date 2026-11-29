@@ -35,6 +35,9 @@ public class EditModel : PageModel
     /// <summary>A copy of a sync job's timing: it belongs to the job and cannot be deleted here.</summary>
     public bool IsSyncSchedule { get; private set; }
 
+    /// <summary>The fields of a backup plan the API set on a bundle schedule (a list of stacks, volumes, keep-*): shown, kept as they are on save.</summary>
+    public ScheduleOptions? Plan { get; private set; }
+
     [TempData] public string? StatusMessage { get; set; }
 
     public sealed class InputModel
@@ -93,6 +96,7 @@ public class EditModel : PageModel
             ManagedBy = t.ManagedBy;
             IsSyncSchedule = t.SourceKind == ScheduleService.SyncSource;
             HasSelfBackupPassphrase = opt.SelfBackupPassphrase is not null;
+            Plan = PlanOf(t);
             Input = new InputModel
             {
                 Id = t.Id,
@@ -162,6 +166,7 @@ public class EditModel : PageModel
             ManagedBy = task?.ManagedBy;
             IsSyncSchedule = task?.SourceKind == ScheduleService.SyncSource;
             HasSelfBackupPassphrase = ScheduleOptions.Parse(task?.OptionsJson).SelfBackupPassphrase is not null;
+            Plan = PlanOf(task);
         }
     }
 
@@ -203,5 +208,17 @@ public class EditModel : PageModel
         await _service.DeleteAsync(id, HttpContext.RequestAborted);
         StatusMessage = "Schedule deleted.";
         return RedirectToPage("Index");
+    }
+
+    /// <summary>The plan fields of a bundle schedule when the API set one of them, else null.</summary>
+    private static ScheduleOptions? PlanOf(MatDock.Core.Entities.ScheduledTask? task)
+    {
+        if (task is not { Action: ScheduleAction.BundleBackup })
+        {
+            return null;
+        }
+
+        var o = ScheduleOptions.Parse(task.OptionsJson);
+        return o.BundleStacks is not null || o.BundleVolumes is { Count: > 0 } || o.KeepDaily > 0 || o.KeepWeekly > 0 || o.KeepMonthly > 0 ? o : null;
     }
 }

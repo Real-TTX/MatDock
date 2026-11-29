@@ -52,6 +52,47 @@ public sealed class VolumeBackupService
     public Task<VolumeBackup?> GetAsync(long id, CancellationToken ct = default)
         => _db.VolumeBackups.FirstOrDefaultAsync(b => b.Id == id, ct);
 
+    /// <summary>The archives of single volumes (not those of a bundle) made in an environment, newest first; optionally of one volume.</summary>
+    public Task<List<VolumeBackup>> GetSingleAsync(long environmentId, string? volumeName = null, CancellationToken ct = default)
+    {
+        var query = _db.VolumeBackups.AsNoTracking().Where(b => b.StackBackupId == null && b.SourceEnvironmentId == environmentId);
+        if (!string.IsNullOrWhiteSpace(volumeName))
+        {
+            query = query.Where(b => b.VolumeName == volumeName);
+        }
+
+        return query.OrderByDescending(b => b.CreateDate).ThenByDescending(b => b.Id).ToListAsync(ct);
+    }
+
+    /// <summary>Opens the archive of a recorded backup at its target (also a target that was deleted since). Throws when the file is gone.</summary>
+    public async Task<Stream> OpenArchiveAsync(VolumeBackup backup, CancellationToken ct = default)
+    {
+        BackupTarget? target = null;
+        if (backup.BackupTargetId is { } tid)
+        {
+            target = await _db.BackupTargets.IgnoreQueryFilters().FirstOrDefaultAsync(t => t.Id == tid, ct)
+                ?? throw new FileNotFoundException("The backup target of this backup has been deleted.", backup.FileName);
+        }
+
+        return await _storageFactory.Create(target).OpenReadAsync(backup.FileName, ct);
+    }
+
+    /// <summary>Writes the note of a recorded backup (one line, at most 500 characters).</summary>
+    public async Task SetNoteAsync(long id, string? note, CancellationToken ct = default)
+    {
+        var text = string.IsNullOrWhiteSpace(note) ? null : note.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (text is { Length: > 500 })
+        {
+            text = text[..500];
+        }
+
+        if (await _db.VolumeBackups.FirstOrDefaultAsync(b => b.Id == id, ct) is { } backup)
+        {
+            backup.Note = text;
+            await _db.SaveChangesAsync(ct);
+        }
+    }
+
     public static string BuildFileName(long environmentId, string volumeName, DateTime timestampUtc, string? suffix = null)
         => suffix is null
             ? $"{environmentId}_{volumeName}_{timestampUtc:yyyyMMddHHmmss}.tar"

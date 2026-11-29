@@ -258,6 +258,8 @@ public sealed class ScheduleService
         else
         {
             using var _ = run;
+            // What this run writes (a backup action records it on the task); nothing until it says.
+            task.LastRunBytes = null;
             try
             {
                 (ok, summary) = await action.ExecuteAsync(task, run.Token);
@@ -331,6 +333,19 @@ public sealed class ScheduleService
         {
             task.ManagedBy = string.IsNullOrWhiteSpace(input.ManagedBy) ? null : input.ManagedBy.Trim();
         }
+        // The fields of a backup plan: set by the API, kept as stored when the Schedules page saves (it does not show them as fields).
+        var stored = ScheduleOptions.Parse(task.OptionsJson);
+        var bundle = input.Action == ScheduleAction.BundleBackup;
+        var plan = !bundle ? new ScheduleOptions()
+            : input.SetsPlan ? new ScheduleOptions
+            {
+                BundleStacks = input.BundleStacks?.Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).ToList(),
+                BundleVolumes = input.BundleVolumes?.Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).ToList() is { Count: > 0 } volumes ? volumes : null,
+                KeepDaily = input.KeepDaily,
+                KeepWeekly = input.KeepWeekly,
+                KeepMonthly = input.KeepMonthly,
+            }
+            : stored;
         task.OptionsJson = new ScheduleOptions
         {
             All = input.OptionAll,
@@ -340,13 +355,18 @@ public sealed class ScheduleService
             RetentionCount = isBackup || self ? input.RetentionCount : 0,
             RetentionDays = isBackup ? input.RetentionDays : 0,
             StopContainers = isBackup && input.StopContainers,
-            BundleStack = input.Action is ScheduleAction.BundleBackup or ScheduleAction.UpdateStacks or ScheduleAction.StartStacks or ScheduleAction.StopStacks && !string.IsNullOrWhiteSpace(input.BundleStack)
+            BundleStack = input.Action is ScheduleAction.BundleBackup or ScheduleAction.UpdateStacks or ScheduleAction.StartStacks or ScheduleAction.StopStacks && !string.IsNullOrWhiteSpace(input.BundleStack) && plan.BundleStacks is null
                 ? input.BundleStack.Trim()
                 : null,
             UpdateApply = input.Action == ScheduleAction.UpdateStacks && input.UpdateApply,
             UpdateBackupFirst = input.Action == ScheduleAction.UpdateStacks && input.UpdateApply && input.UpdateBackupFirst,
             UpdateRollback = input.Action == ScheduleAction.UpdateStacks && input.UpdateApply && input.UpdateRollback,
             SelfBackupPassphrase = passphrase,
+            BundleStacks = plan.BundleStacks,
+            BundleVolumes = plan.BundleVolumes,
+            KeepDaily = plan.KeepDaily,
+            KeepWeekly = plan.KeepWeekly,
+            KeepMonthly = plan.KeepMonthly,
         }.ToJson();
         task.NextRunAt = input.Enabled && input.Trigger == ScheduleTrigger.Cron
             ? SafeNext(task.Cron, DateTime.UtcNow)
@@ -378,6 +398,23 @@ public sealed class ScheduleService
             && !string.IsNullOrWhiteSpace(input.BundleStack) && !Stacks.StackCommands.IsValidName(input.BundleStack.Trim()))
         {
             return "Invalid stack name (lowercase, a-z 0-9 _ -, must start alphanumeric).";
+        }
+        if (input.Action == ScheduleAction.BundleBackup && input.SetsPlan)
+        {
+            if (input.BundleStacks?.FirstOrDefault(n => !Stacks.StackCommands.IsValidName(n.Trim())) is { } badStack)
+            {
+                return $"Invalid stack name '{badStack}' (lowercase, a-z 0-9 _ -, must start alphanumeric).";
+            }
+
+            if (input.BundleVolumes?.FirstOrDefault(n => !Volumes.VolumeCommands.IsValidVolumeName(n.Trim())) is { } badVolume)
+            {
+                return $"Invalid volume name '{badVolume}'.";
+            }
+
+            if (input.KeepDaily < 0 || input.KeepWeekly < 0 || input.KeepMonthly < 0)
+            {
+                return "Retention cannot be negative.";
+            }
         }
         if (input.Action == ScheduleAction.Notify && input.Trigger != ScheduleTrigger.Event)
         {

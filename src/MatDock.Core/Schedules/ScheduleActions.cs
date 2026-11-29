@@ -337,15 +337,17 @@ public sealed class BundleBackupAction : IScheduleAction
     private readonly Stacks.StackService _stacks;
     private readonly Containers.ContainerService _containers;
     private readonly Backups.BundleBackupService _bundles;
+    private readonly VolumeBackupService _volumes;
 
     public BundleBackupAction(MatDockDbContext db, EnvironmentService environments, Stacks.StackService stacks,
-        Containers.ContainerService containers, Backups.BundleBackupService bundles)
+        Containers.ContainerService containers, Backups.BundleBackupService bundles, VolumeBackupService volumes)
     {
         _db = db;
         _environments = environments;
         _stacks = stacks;
         _containers = containers;
         _bundles = bundles;
+        _volumes = volumes;
     }
 
     public ScheduleAction Type => ScheduleAction.BundleBackup;
@@ -380,59 +382,116 @@ public sealed class BundleBackupAction : IScheduleAction
             }
         }
 
+        var policy = PolicyOf(task, opt);
         var managed = await _stacks.GetAllAsync(ct);
-        int created = 0, skipped = 0, pruned = 0;
+        int created = 0, skipped = 0, pruned = 0, volumesOk = 0, volumesSkipped = 0;
+        long bytes = 0;
         var failures = new List<string>();
+        var volumeNames = opt.BundleVolumes ?? [];
         foreach (var env in envs)
         {
             ct.ThrowIfCancellationRequested();
-            HashSet<string> projects;
-            try
-            {
-                var live = await _containers.ListAsync(env, ct, includeStats: false);
-                projects = live.Where(c => !string.IsNullOrEmpty(c.Project)).Select(c => c.Project!).ToHashSet(StringComparer.Ordinal);
-            }
-            catch (Exception ex)
-            {
-                failures.Add($"{env.Name}: {ex.Message}");
-                continue;
-            }
-
-            var names = string.IsNullOrWhiteSpace(opt.BundleStack)
-                ? SelectStacks(managed, env.Id, task.ManagedBy)
+            IReadOnlyList<string> names = opt.BundleStacks is { } list ? list
+                : string.IsNullOrWhiteSpace(opt.BundleStack) ? SelectStacks(managed, env.Id, task.ManagedBy)
                 : new[] { opt.BundleStack.Trim() };
-            foreach (var name in names)
+            if (names.Count > 0)
             {
-                if (!projects.Contains(name))
+                HashSet<string> projects;
+                try
                 {
-                    skipped++;
+                    var live = await _containers.ListAsync(env, ct, includeStats: false);
+                    projects = live.Where(c => !string.IsNullOrEmpty(c.Project)).Select(c => c.Project!).ToHashSet(StringComparer.Ordinal);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add($"{env.Name}: {ex.Message}");
                     continue;
                 }
 
-                var result = await _bundles.CreateBundleAsync(env, name, target, opt.StopContainers,
-                    StackBackupKind.Scheduled, $"Schedule '{task.Name}'", task.Id, ct);
-                if (result.Ok)
+                foreach (var name in names)
                 {
-                    created++;
-                    pruned += await _bundles.ApplyRetentionAsync(task.Id, env.Id, name, opt.RetentionCount, opt.RetentionDays, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (!projects.Contains(name))
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    var result = await _bundles.CreateBundleAsync(env, name, target, opt.StopContainers,
+                        StackBackupKind.Scheduled, $"Schedule '{task.Name}'", task.Id, ct);
+                    if (result.Ok)
+                    {
+                        created++;
+                        if (result.BackupId is { } bundleId && await _bundles.GetBundleAsync(bundleId, ct) is { } bundle)
+                        {
+                            bytes += bundle.SizeBytes;
+                        }
+
+                        pruned += await _bundles.ApplyRetentionAsync(task.Id, env.Id, name, policy, ct);
+                    }
+                    else
+                    {
+                        failures.Add($"{name}: {result.Message}");
+                    }
+                }
+            }
+
+            // The volumes of the plan, each alone (a volume archive of this schedule), after the stacks.
+            foreach (var volume in volumeNames)
+            {
+                ct.ThrowIfCancellationRequested();
+                var result = await _volumes.BackupAsync(env, volume, target, scheduleId: null, ct,
+                    stopContainers: opt.StopContainers, scheduledTaskId: task.Id, skipDataElsewhere: true);
+                if (result.Skipped)
+                {
+                    volumesSkipped++;
+                }
+                else if (result.Success)
+                {
+                    volumesOk++;
+                    bytes += result.BytesTransferred;
+                    pruned += await ApplyVolumeRetentionAsync(task.Id, env.Id, volume, policy, ct);
                 }
                 else
                 {
-                    failures.Add($"{name}: {result.Message}");
+                    failures.Add($"{volume}: {result.Message}");
                 }
             }
         }
 
-        if (created == 0 && failures.Count == 0 && !string.IsNullOrWhiteSpace(opt.BundleStack))
+        task.LastRunBytes = bytes;
+        if (created == 0 && failures.Count == 0 && opt.BundleStacks is null && volumeNames.Count == 0 && !string.IsNullOrWhiteSpace(opt.BundleStack))
         {
             return (false, $"Stack '{opt.BundleStack}' has no containers in the target environment(s); nothing was backed up.");
         }
 
         var summary = $"{created} stack bundle(s) created";
         if (skipped > 0) { summary += $", {skipped} skipped (no containers)"; }
-        if (pruned > 0) { summary += $", {pruned} old bundle(s) removed by retention"; }
+        if (volumeNames.Count > 0) { summary += $", {volumesOk} volume(s) backed up"; }
+        if (volumesSkipped > 0) { summary += $", {volumesSkipped} volume(s) left out (data on a share or host folder)"; }
+        if (pruned > 0) { summary += $", {pruned} old backup(s) removed by retention"; }
         if (failures.Count > 0) { summary += " – " + string.Join("; ", failures.Take(3)); }
         return (failures.Count == 0, summary + ".");
+    }
+
+    /// <summary>The retention of a bundle schedule: its keep-* numbers in the zone of its cron.</summary>
+    public static Backups.RetentionPolicy PolicyOf(ScheduledTask task, ScheduleOptions opt)
+        => new(opt.RetentionCount, opt.KeepDaily, opt.KeepWeekly, opt.KeepMonthly, opt.RetentionDays, Backups.BackupRetention.ZoneOf(task.Cron));
+
+    /// <summary>Retention of this schedule's own archives of one volume (not those of its bundles). Returns how many were deleted.</summary>
+    private async Task<int> ApplyVolumeRetentionAsync(long taskId, long environmentId, string volume, Backups.RetentionPolicy policy, CancellationToken ct)
+    {
+        var archives = await _db.VolumeBackups.AsNoTracking()
+            .Where(b => b.ScheduledTaskId == taskId && b.StackBackupId == null && b.VolumeName == volume && b.SourceEnvironmentId == environmentId)
+            .Select(b => new { b.Id, b.CreateDate })
+            .ToListAsync(ct);
+        var doomed = Backups.BackupRetention.Select(archives.Select(a => new Backups.RetentionItem(a.Id, a.CreateDate, true)), policy, DateTime.UtcNow);
+        foreach (var id in doomed)
+        {
+            await _volumes.DeleteAsync(id, ct);
+        }
+
+        return doomed.Count;
     }
 
     /// <summary>The managed stacks of an environment that a schedule without a stack covers: those of its owner, or all

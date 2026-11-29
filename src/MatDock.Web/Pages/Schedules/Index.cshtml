@@ -24,17 +24,6 @@
         ScheduleAction.Notify => "Notification",
         _ => a.ToString()
     };
-
-    string Ago(DateTime? utc)
-    {
-        if (utc is not { } t) { return "–"; }
-        var d = DateTime.UtcNow - t;
-        if (d < TimeSpan.Zero) { d = TimeSpan.Zero; }
-        if (d.TotalMinutes < 1) { return "just now"; }
-        if (d.TotalMinutes < 60) { return $"{(int)d.TotalMinutes} min ago"; }
-        if (d.TotalHours < 24) { return $"{(int)d.TotalHours} h ago"; }
-        return $"{(int)d.TotalDays} d ago";
-    }
 }
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
@@ -90,6 +79,10 @@
                                     @if (t.Trigger == ScheduleTrigger.Cron)
                                     {
                                         <span title="@t.Cron">@MatDock.Core.Schedules.CronText.Describe(t.Cron)</span>
+                                    }
+                                    else if (t.Trigger == ScheduleTrigger.Manual)
+                                    {
+                                        <span class="mat-tag"><icon name="play" /> By hand only</span>
                                     }
                                     else
                                     {

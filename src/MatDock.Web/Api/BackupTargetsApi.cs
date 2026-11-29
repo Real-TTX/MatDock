@@ -14,7 +14,7 @@ public sealed class BackupTargetBody
 
     public string? Name { get; set; }
 
-    /// <summary><c>smb</c>, <c>webdav</c>, <c>sftp</c> or <c>restic</c>; fixed once the target exists.</summary>
+    /// <summary><c>smb</c>, <c>webdav</c>, <c>sftp</c>, <c>ftp</c> or <c>restic</c>; fixed once the target exists.</summary>
     public string? Type { get; set; }
 
     public bool? IsDefault { get; set; }
@@ -41,13 +41,25 @@ public sealed class BackupTargetBody
     public string? SftpPrivateKey { get; set; }
     public bool? ResetSftpHostKey { get; set; }
 
+    public string? FtpHost { get; set; }
+    public int? FtpPort { get; set; }
+    public string? FtpDirectory { get; set; }
+    public string? FtpUsername { get; set; }
+    public string? FtpPassword { get; set; }
+
+    /// <summary><c>explicit</c> (FTPS with AUTH TLS, the default), <c>implicit</c> (FTPS on 990) or <c>none</c> (plain FTP).</summary>
+    public string? FtpEncryption { get; set; }
+
+    /// <summary>PUT: true forgets the pinned TLS certificate (another host or port forgets it too).</summary>
+    public bool? ResetFtpCertificate { get; set; }
+
     public string? ResticRepository { get; set; }
     public string? ResticPassword { get; set; }
     public string? ResticEnv { get; set; }
 }
 
 /// <summary>
-/// <c>/api/v1/backup-targets</c>: where backups are written (an SMB share, a WebDAV folder, an SFTP folder, a restic repository; the local
+/// <c>/api/v1/backup-targets</c>: where backups are written (an SMB share, a WebDAV folder, an SFTP or FTP folder, a restic repository; the local
 /// data volume is the implicit target <c>null</c>). The same <see cref="BackupTargetService"/> as the Settings page; secrets are never returned.
 /// </summary>
 public static class BackupTargetsApi
@@ -71,6 +83,7 @@ public static class BackupTargetsApi
         BackupTargetType.Smb => "smb",
         BackupTargetType.WebDav => "webdav",
         BackupTargetType.Sftp => "sftp",
+        BackupTargetType.Ftp => "ftp",
         BackupTargetType.Restic => "restic",
         _ => "local",
     };
@@ -81,6 +94,7 @@ public static class BackupTargetsApi
         "smb" => BackupTargetType.Smb,
         "webdav" => BackupTargetType.WebDav,
         "sftp" => BackupTargetType.Sftp,
+        "ftp" => BackupTargetType.Ftp,
         "restic" => BackupTargetType.Restic,
         _ => null,
     };
@@ -110,6 +124,13 @@ public static class BackupTargetsApi
         hasSftpPassword = t.EncryptedSftpPassword is not null,
         hasSftpPrivateKey = t.EncryptedSftpPrivateKey is not null,
         sftpHostKey = t.SftpHostKeyFingerprint,
+        ftpHost = t.FtpHost,
+        ftpPort = t.Type == BackupTargetType.Ftp ? FtpBackupStorage.PortOf(t.FtpPort, t.FtpEncryption ?? FtpEncryption.Explicit) : (int?)null,
+        ftpDirectory = t.FtpDirectory,
+        ftpUsername = t.FtpUsername,
+        hasFtpPassword = t.EncryptedFtpPassword is not null,
+        ftpEncryption = t.Type == BackupTargetType.Ftp ? FtpBackupStorage.EncryptionName(t.FtpEncryption ?? FtpEncryption.Explicit) : null,
+        ftpCertificate = t.FtpCertificateFingerprint,
         resticRepository = t.ResticRepository is null ? null : ResticSettings.Redact(t.ResticRepository),
         hasResticPassword = t.EncryptedResticPassword is not null,
         backupCount = backups,
@@ -127,7 +148,7 @@ public static class BackupTargetsApi
         var parsed = type ?? ParseType(body.Type);
         if (parsed is null)
         {
-            return (null, "type must be smb, webdav, sftp or restic.");
+            return (null, "type must be smb, webdav, sftp, ftp or restic.");
         }
 
         if (body.Type is not null && type is not null && ParseType(body.Type) != type)
@@ -144,6 +165,12 @@ public static class BackupTargetsApi
         if (body.ManagedBy is { Length: > StacksApi.MaxManagedByLength })
         {
             return (null, $"managedBy is longer than {StacksApi.MaxManagedByLength} characters.");
+        }
+
+        var encryption = FtpBackupStorage.ParseEncryption(body.FtpEncryption);
+        if (encryption is null)
+        {
+            return (null, "ftpEncryption must be explicit, implicit or none.");
         }
 
         return (new BackupTargetInput
@@ -168,6 +195,13 @@ public static class BackupTargetsApi
             SftpPassword = body.SftpPassword,
             SftpPrivateKey = body.SftpPrivateKey,
             ResetSftpHostKey = body.ResetSftpHostKey ?? false,
+            FtpHost = body.FtpHost,
+            FtpPort = body.FtpPort,
+            FtpDirectory = body.FtpDirectory,
+            FtpUsername = body.FtpUsername,
+            FtpPassword = body.FtpPassword,
+            FtpEncryption = encryption.Value,
+            ResetFtpCertificate = body.ResetFtpCertificate ?? false,
             ResticRepository = body.ResticRepository,
             ResticPassword = body.ResticPassword,
             ResticEnv = body.ResticEnv,
@@ -272,9 +306,9 @@ public static class BackupTargetsApi
             return ApiResults.NotFound($"Backup target {id} not found.");
         }
 
-        var (ok, message) = await targets.TestAsync(target, http.RequestAborted);
+        var (ok, message, certificate) = await targets.TestDetailedAsync(target, http.RequestAborted);
         var after = await targets.GetAsync(id, http.RequestAborted);
-        return ApiResults.Ok(new { ok, message, sftpHostKey = after?.SftpHostKeyFingerprint });
+        return ApiResults.Ok(new { ok, message, sftpHostKey = after?.SftpHostKeyFingerprint, ftpCertificate = after?.FtpCertificateFingerprint ?? certificate });
     }
 
     private static async Task<IResult> TestInputAsync(HttpContext http, BackupTargetService targets)
@@ -308,7 +342,7 @@ public static class BackupTargetsApi
             return ApiResults.Ok(new { ok = false, message = problem });
         }
 
-        var (ok, message) = await targets.TestInputAsync(input, stored?.Id, http.RequestAborted);
-        return ApiResults.Ok(new { ok, message });
+        var (ok, message, certificate) = await targets.TestInputDetailedAsync(input, stored?.Id, http.RequestAborted);
+        return ApiResults.Ok(new { ok, message, ftpCertificate = certificate });
     }
 }

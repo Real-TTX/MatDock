@@ -47,6 +47,22 @@ public sealed class BackupTargetInput
     /// <summary>Forget the saved host key (the server was set up again on purpose); the next connection saves the new one.</summary>
     public bool ResetSftpHostKey { get; set; }
 
+    // FTP / FTPS
+    public string? FtpHost { get; set; }
+    public int? FtpPort { get; set; }
+    public string? FtpDirectory { get; set; }
+
+    /// <summary>Blank = anonymous.</summary>
+    public string? FtpUsername { get; set; }
+
+    /// <summary>Plaintext here; kept as stored when blank on edit.</summary>
+    public string? FtpPassword { get; set; }
+
+    public FtpEncryption FtpEncryption { get; set; } = FtpEncryption.Explicit;
+
+    /// <summary>Forget the saved TLS certificate (the server got a new one on purpose); the next test saves the new one.</summary>
+    public bool ResetFtpCertificate { get; set; }
+
     /// <summary>Who creates it over the API (e.g. <c>matos</c>); ignored on MatDock's own pages.</summary>
     public string? ManagedBy { get; set; }
 }

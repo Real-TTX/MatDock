@@ -71,6 +71,28 @@ public class BackupTarget : AuditableEntity
     /// <summary>The server's host key ("SHA256:…"), saved on the first successful connection; a different one later is refused.</summary>
     public string? SftpHostKeyFingerprint { get; set; }
 
+    // --- FTP / FTPS ---
+
+    public string? FtpHost { get; set; }
+
+    /// <summary>The port; null = 21 (990 for implicit FTPS).</summary>
+    public int? FtpPort { get; set; }
+
+    /// <summary>The folder on the server (absolute, or relative to the login folder); created when missing.</summary>
+    public string? FtpDirectory { get; set; }
+
+    /// <summary>The user; null = anonymous.</summary>
+    public string? FtpUsername { get; set; }
+
+    /// <summary>The password, protected at rest.</summary>
+    public string? EncryptedFtpPassword { get; set; }
+
+    /// <summary>Explicit FTPS (the default), implicit FTPS or plain FTP; null for the other types.</summary>
+    public FtpEncryption? FtpEncryption { get; set; }
+
+    /// <summary>The SHA-256 fingerprint of the server's TLS certificate, saved on the first successful test; a different one later is refused.</summary>
+    public string? FtpCertificateFingerprint { get; set; }
+
     /// <summary>Who created the target over the API (e.g. <c>matos</c>); null = made on MatDock's own pages. Shown as a badge.</summary>
     public string? ManagedBy { get; set; }
 }

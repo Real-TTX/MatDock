@@ -25,6 +25,22 @@ public sealed class ScheduleInput
     /// <summary>BundleBackup: the stack to back up (empty = every managed stack of the owner); UpdateStacks: the stack to check.</summary>
     public string? BundleStack { get; set; }
 
+    /// <summary>
+    /// BundleBackup: whether this input sets the fields of a backup plan (<see cref="BundleStacks"/>, <see cref="BundleVolumes"/>, the keep-* numbers),
+    /// as the API does. False (the Schedules page) keeps what is stored.
+    /// </summary>
+    public bool SetsPlan { get; set; }
+
+    /// <summary>BundleBackup: exactly these stacks (wins over <see cref="BundleStack"/>; empty = none); null = no list.</summary>
+    public List<string>? BundleStacks { get; set; }
+
+    /// <summary>BundleBackup: volumes backed up alone by the same run, after the stacks.</summary>
+    public List<string>? BundleVolumes { get; set; }
+
+    public int KeepDaily { get; set; }
+    public int KeepWeekly { get; set; }
+    public int KeepMonthly { get; set; }
+
     /// <summary>UpdateStacks: pull and redeploy the stacks with newer images (false = only check and notify).</summary>
     public bool UpdateApply { get; set; }
 

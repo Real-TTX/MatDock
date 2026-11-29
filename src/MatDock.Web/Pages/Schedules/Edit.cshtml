@@ -86,7 +86,21 @@
                     </label>
                 </div>
             </div>
-            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="BundleBackup,UpdateStacks">
+            @if (Model.Plan is { } plan)
+            {
+                <div class="mat-stack" data-show-if="#Input_Action" data-show-value="BundleBackup">
+                    <dl class="mat-kv">
+                        <dt>Stacks</dt>
+                        <dd>@(plan.BundleStacks is { } stacks ? (stacks.Count == 0 ? "none" : string.Join(", ", stacks)) : string.IsNullOrWhiteSpace(plan.BundleStack) ? "all managed stacks" : plan.BundleStack)</dd>
+                        <dt>Volumes alone</dt>
+                        <dd>@(plan.BundleVolumes is { Count: > 0 } volumes ? string.Join(", ", volumes) : "none")</dd>
+                        <dt>Also keep</dt>
+                        <dd>@($"{plan.KeepDaily} daily · {plan.KeepWeekly} weekly · {plan.KeepMonthly} monthly")</dd>
+                    </dl>
+                    <p class="mat-hint">Set through the API (a backup plan); a save here keeps them as they are.</p>
+                </div>
+            }
+            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="@(Model.Plan?.BundleStacks is not null ? "UpdateStacks" : "BundleBackup,UpdateStacks")">
                 <mat-field label="Stack" asp-for="Input.BundleStack" hint="Empty = all managed stacks.">
                     <input asp-for="Input.BundleStack" class="mat-input" placeholder="e.g. media-stack" />
                 </mat-field>
@@ -156,6 +170,7 @@
                     <select asp-for="Input.Trigger" id="Input_Trigger" class="mat-select">
                         <option value="Cron">Time (cron)</option>
                         <option value="Event">Event</option>
+                        <option value="Manual">By hand only (Run now)</option>
                     </select>
                 </mat-field>
                 <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="Cron">

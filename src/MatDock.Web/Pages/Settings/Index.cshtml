@@ -57,6 +57,7 @@ else
                                 MatDock.Core.Entities.BackupTargetType.Restic => MatDock.Core.Backups.ResticSettings.Redact(t.ResticRepository),
                                 MatDock.Core.Entities.BackupTargetType.WebDav => t.WebDavUrl ?? "",
                                 MatDock.Core.Entities.BackupTargetType.Sftp => $"sftp://{t.SftpUsername}@{t.SftpHost}{(t.SftpPort is { } p ? ":" + p : "")}/{(t.SftpDirectory ?? "").TrimStart('/')}",
+                                MatDock.Core.Entities.BackupTargetType.Ftp => $"{(t.FtpEncryption == MatDock.Core.Entities.FtpEncryption.None ? "ftp" : "ftps")}://{(t.FtpUsername is { } fu ? fu + "@" : "")}{t.FtpHost}{(t.FtpPort is { } fp ? ":" + fp : "")}/{(t.FtpDirectory ?? "").TrimStart('/')}",
                                 _ => "",
                             };
                             <tr>

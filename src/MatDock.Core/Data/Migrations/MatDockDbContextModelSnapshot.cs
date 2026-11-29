@@ -248,6 +248,9 @@ namespace MatDock.Core.Data.Migrations
                     b.Property<long?>("CreateUserId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("EncryptedFtpPassword")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("EncryptedResticEnv")
                         .HasColumnType("TEXT");
 
@@ -264,6 +267,24 @@ namespace MatDock.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("EncryptedWebDavPassword")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FtpCertificateFingerprint")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FtpDirectory")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("FtpEncryption")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FtpHost")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("FtpPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FtpUsername")
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("IsDefault")
@@ -929,6 +950,9 @@ namespace MatDock.Core.Data.Migrations
 
                     b.Property<DateTime?>("LastRunAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<long?>("LastRunBytes")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool?>("LastRunOk")
                         .HasColumnType("INTEGER");

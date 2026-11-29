@@ -586,14 +586,18 @@ public sealed class BundleBackupService
     /// of this task (0 = unlimited), drops those older than <paramref name="keepDays"/> days (0 = off) and failed
     /// attempts that a newer successful bundle superseded. Returns how many bundles were deleted.
     /// </summary>
-    public async Task<int> ApplyRetentionAsync(long scheduledTaskId, long environmentId, string stackName, int keepCount, int keepDays, CancellationToken ct = default)
+    public Task<int> ApplyRetentionAsync(long scheduledTaskId, long environmentId, string stackName, int keepCount, int keepDays, CancellationToken ct = default)
+        => ApplyRetentionAsync(scheduledTaskId, environmentId, stackName, new RetentionPolicy(keepCount, KeepDays: keepDays), ct);
+
+    /// <summary>Retention of a bundle schedule for one stack by a whole policy (see <see cref="BackupRetention.Select"/>). Returns how many bundles were deleted.</summary>
+    public async Task<int> ApplyRetentionAsync(long scheduledTaskId, long environmentId, string stackName, RetentionPolicy policy, CancellationToken ct = default)
     {
         var bundles = await _db.StackBackups.AsNoTracking()
             .Where(b => b.ScheduledTaskId == scheduledTaskId && b.EnvironmentId == environmentId && b.StackName == stackName
                         && b.Kind == StackBackupKind.Scheduled && b.Status != StackBackupStatus.Running)
             .ToListAsync(ct);
 
-        var doomed = SelectForRetention(bundles, keepCount, keepDays, DateTime.UtcNow);
+        var doomed = SelectForRetention(bundles, policy, DateTime.UtcNow);
         foreach (var id in doomed)
         {
             await DeleteBundleAsync(id, ct);
@@ -602,34 +606,15 @@ public sealed class BundleBackupService
         return doomed.Count;
     }
 
-    /// <summary>The ids that retention removes (see <see cref="ApplyRetentionAsync"/>); pure, for tests.</summary>
+    /// <summary>The ids that retention removes (see <see cref="ApplyRetentionAsync(long, long, string, int, int, CancellationToken)"/>); pure, for tests.</summary>
     public static IReadOnlyList<long> SelectForRetention(IEnumerable<StackBackup> bundles, int keepCount, int keepDays, DateTime nowUtc)
-    {
-        var ordered = bundles.OrderByDescending(b => b.CreateDate).ThenByDescending(b => b.Id).ToList();
-        var succeeded = ordered.Where(b => b.Status == StackBackupStatus.Succeeded).ToList();
-        var doomed = new HashSet<long>();
+        => SelectForRetention(bundles, new RetentionPolicy(keepCount, KeepDays: keepDays), nowUtc);
 
-        if (keepCount > 0)
-        {
-            foreach (var old in succeeded.Skip(keepCount)) { doomed.Add(old.Id); }
-        }
-
-        if (keepDays > 0)
-        {
-            var cutoff = nowUtc.AddDays(-keepDays);
-            foreach (var old in ordered.Where(b => b.CreateDate < cutoff)) { doomed.Add(old.Id); }
-        }
-
-        if (succeeded.FirstOrDefault() is { } newest)
-        {
-            foreach (var failed in ordered.Where(b => b.Status == StackBackupStatus.Failed && b.CreateDate < newest.CreateDate))
-            {
-                doomed.Add(failed.Id);
-            }
-        }
-
-        return ordered.Where(b => doomed.Contains(b.Id)).Select(b => b.Id).ToList();
-    }
+    /// <summary>The ids that retention removes by a whole policy; a bundle that still runs is never one of them.</summary>
+    public static IReadOnlyList<long> SelectForRetention(IEnumerable<StackBackup> bundles, RetentionPolicy policy, DateTime nowUtc)
+        => BackupRetention.Select(
+            bundles.Where(b => b.Status != StackBackupStatus.Running).Select(b => new RetentionItem(b.Id, b.CreateDate, b.Status == StackBackupStatus.Succeeded)),
+            policy, nowUtc);
 
     /// <summary>The target of a backup by id, even if it was soft-deleted; (false, null) when it no longer exists.</summary>
     private async Task<(bool Ok, BackupTarget? Target)> ResolveTargetAsync(long? targetId, CancellationToken ct)

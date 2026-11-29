@@ -20,8 +20,10 @@ public static class MatDockApi
     /// every package, a run read from the host, /host/reboot. 8: the nodes of MatOS: managedBy, port, user and public key of an environment in
     /// GET /environments, DELETE /environments/{id}, and a restore into another environment, only the volumes if asked. 9: the volumes of MatOS:
     /// GET /volumes with kind, users, sizes and the settings of a share without its password, local volumes and SMB/NFS shares made, changed, tested and
-    /// removed, and the files of a volume (list, read, download, upload, new folder, move, delete) that never leave it).</summary>
-    public const int ApiVersion = 9;
+    /// removed, and the files of a volume (list, read, download, upload, new folder, move, delete) that never leave it. 10: backup plans of MatOS:
+    /// FTP/FTPS targets, bundle schedules with a cron (CRON_TZ), by hand only, a list of stacks, volumes alone, keep daily/weekly/monthly, the last
+    /// run (ok, bytes, running) and POST /backup-schedules/{name}/run; bundles with their schedule and volume archives; /volume-backups).</summary>
+    public const int ApiVersion = 10;
 
     public const string BasePath = "/api/v1";
 
@@ -44,6 +46,7 @@ public static class MatDockApi
         EnvironmentsApi.Map(api);
         BackupTargetsApi.Map(api);
         VolumesApi.Map(api);
+        VolumeBackupsApi.Map(api);
 
     }
 

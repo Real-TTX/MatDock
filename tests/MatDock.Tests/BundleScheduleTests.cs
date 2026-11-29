@@ -209,6 +209,199 @@ public class BundleScheduleTests
         Assert.Equal([2, 1], BundleBackupService.SelectForRetention(bundles, keepCount: 5, keepDays: 1, Now));
     }
 
+    // ---- backup plans (apiVersion 10) ---------------------------------------------------------
+
+    [Fact]
+    public void An_old_body_sets_no_list_no_volumes_and_no_keep_rules()
+    {
+        var (input, error) = BackupsApi.BuildScheduleInput("old", new BackupScheduleBody { Stack = "app", Frequency = "weekly", Time = "02:00", Weekday = "Monday" });
+
+        Assert.Null(error);
+        Assert.Equal(ScheduleTrigger.Cron, input!.Trigger);
+        Assert.Equal("0 2 * * 1", input.Cron);
+        Assert.Equal("app", input.BundleStack);
+        Assert.Null(input.BundleStacks);
+        Assert.Empty(input.BundleVolumes!);
+        Assert.Equal((0, 0, 0), (input.KeepDaily, input.KeepWeekly, input.KeepMonthly));
+    }
+
+    [Fact]
+    public void A_cron_with_a_zone_wins_over_the_frequency()
+    {
+        if (!TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Berlin", out _))
+        {
+            return; // no zone data (Windows with invariant globalization); the Linux run and the image have it
+        }
+
+        var (input, error) = BackupsApi.BuildScheduleInput("plan", new BackupScheduleBody
+        {
+            Cron = "CRON_TZ=Europe/Berlin  30 2 * * 1-5 ", Frequency = "weekly", Time = "nonsense",
+        });
+
+        Assert.Null(error);
+        Assert.Equal("CRON_TZ=Europe/Berlin 30 2 * * 1-5", input!.Cron);
+        Assert.Equal(ScheduleTrigger.Cron, input.Trigger);
+    }
+
+    [Theory]
+    [InlineData("61 3 * * *")]
+    [InlineData("0 3 * *")]
+    [InlineData("CRON_TZ=Mars/Olympus 0 3 * * *")]
+    public void An_invalid_cron_is_refused(string cron)
+    {
+        var (input, error) = BackupsApi.BuildScheduleInput("plan", new BackupScheduleBody { Cron = cron });
+        Assert.Null(input);
+        Assert.Contains("cron", error);
+    }
+
+    [Fact]
+    public void A_manual_plan_has_no_cron()
+    {
+        var (input, error) = BackupsApi.BuildScheduleInput("by-hand", new BackupScheduleBody { Manual = true, Cron = "0 3 * * *" });
+
+        Assert.Null(error);
+        Assert.Equal(ScheduleTrigger.Manual, input!.Trigger);
+        Assert.Null(input.Cron);
+    }
+
+    [Fact]
+    public void A_list_of_stacks_wins_over_the_stack_and_volumes_are_taken()
+    {
+        var (input, error) = BackupsApi.BuildScheduleInput("plan", new BackupScheduleBody
+        {
+            Stack = "ignored", Stacks = ["matos-a", "matos-b", "matos-a"], Volumes = ["media", " shared "], KeepDaily = 7, KeepWeekly = 4, KeepMonthly = 12,
+        });
+
+        Assert.Null(error);
+        Assert.Null(input!.BundleStack);
+        Assert.Equal(["matos-a", "matos-b"], input.BundleStacks!);
+        Assert.Equal(["media", "shared"], input.BundleVolumes!);
+        Assert.Equal((7, 4, 12), (input.KeepDaily, input.KeepWeekly, input.KeepMonthly));
+        Assert.True(input.SetsPlan);
+    }
+
+    [Theory]
+    [InlineData("Bad Stack", null, null)]
+    [InlineData(null, "bad volume!", null)]
+    [InlineData(null, null, -1)]
+    [InlineData(null, null, 1001)]
+    public void Invalid_plan_fields_are_refused(string? stack, string? volume, int? keepDaily)
+    {
+        var (input, error) = BackupsApi.BuildScheduleInput("plan", new BackupScheduleBody
+        {
+            Stacks = stack is null ? null : [stack], Volumes = volume is null ? null : [volume], KeepDaily = keepDaily,
+        });
+        Assert.Null(input);
+        Assert.NotNull(error);
+    }
+
+    [Fact]
+    public async Task A_plan_round_trips_and_a_save_on_the_page_keeps_its_fields()
+    {
+        // Europe/Berlin where the zone data is there (Linux, the image); a zone Windows with invariant globalization knows otherwise.
+        var zone = TimeZoneInfo.TryFindSystemTimeZoneById("Europe/Berlin", out _) ? "Europe/Berlin" : "UTC";
+        using var db = new TestDatabase();
+        var schedules = Schedules(db);
+        var (input, _) = BackupsApi.BuildScheduleInput("matos-plan", new BackupScheduleBody
+        {
+            ManagedBy = "matos", Cron = $"CRON_TZ={zone} 0 3 * * *", Stacks = [], Volumes = ["media"], KeepDaily = 7, KeepWeekly = 4, KeepMonthly = 6, Retention = 2,
+        });
+        input!.EnvironmentId = 1;
+        var (ok, message, id) = await schedules.CreateAsync(input);
+        Assert.True(ok, message);
+
+        var stored = ScheduleOptions.Parse((await schedules.GetAsync(id))!.OptionsJson);
+        Assert.NotNull(stored.BundleStacks);
+        Assert.Empty(stored.BundleStacks);
+        Assert.Equal(["media"], stored.BundleVolumes!);
+        Assert.Equal((7, 4, 6), (stored.KeepDaily, stored.KeepWeekly, stored.KeepMonthly));
+
+        // The Schedules page knows nothing of the plan fields: a save there keeps them.
+        await schedules.UpdateAsync(id, new ScheduleInput
+        {
+            Name = "matos-plan", Trigger = ScheduleTrigger.Cron, Cron = $"CRON_TZ={zone} 0 4 * * *", Action = ScheduleAction.BundleBackup,
+            EnvironmentId = 1, RetentionCount = 3, BundleStack = "typed-on-the-page",
+        });
+        var task = await schedules.GetAsync(id);
+        var kept = ScheduleOptions.Parse(task!.OptionsJson);
+        Assert.Empty(kept.BundleStacks!);
+        Assert.Null(kept.BundleStack); // the list wins
+        Assert.Equal(["media"], kept.BundleVolumes!);
+        Assert.Equal((3, 7, 4, 6), (kept.RetentionCount, kept.KeepDaily, kept.KeepWeekly, kept.KeepMonthly));
+
+        task.LastRunOk = true;
+        task.LastRunBytes = 1234;
+        var json = System.Text.Json.JsonSerializer.Serialize(BackupsApi.ToScheduleDto(task, running: true), ApiResults.Json);
+        Assert.Contains("\"stacks\":[]", json);
+        Assert.Contains("\"volumes\":[\"media\"]", json);
+        Assert.Contains($"\"timeZone\":\"{zone}\"", json);
+        Assert.Contains("\"frequency\":\"daily\"", json);
+        Assert.Contains("\"time\":\"04:00\"", json);
+        Assert.Contains("\"keepDaily\":7", json);
+        Assert.Contains("\"keepWeekly\":4", json);
+        Assert.Contains("\"keepMonthly\":6", json);
+        Assert.Contains("\"manual\":false", json);
+        Assert.Contains("\"lastRunOk\":true", json);
+        Assert.Contains("\"lastRunBytes\":1234", json);
+        Assert.Contains("\"running\":true", json);
+        Assert.DoesNotContain("\"nextRunAt\":null", json);
+
+        // Another action drops the plan fields.
+        await schedules.UpdateAsync(id, new ScheduleInput { Name = "matos-plan", Cron = "0 4 * * *", Action = ScheduleAction.PruneImages });
+        var other = ScheduleOptions.Parse((await schedules.GetAsync(id))!.OptionsJson);
+        Assert.Null(other.BundleStacks);
+        Assert.Null(other.BundleVolumes);
+        Assert.Equal(0, other.KeepDaily);
+    }
+
+    [Fact]
+    public async Task A_manual_plan_never_runs_on_its_own_and_has_no_next_run()
+    {
+        using var db = new TestDatabase();
+        var schedules = Schedules(db);
+        var (input, _) = BackupsApi.BuildScheduleInput("by-hand", new BackupScheduleBody { Manual = true, Stacks = [] });
+        input!.EnvironmentId = 1;
+        var (ok, message, id) = await schedules.CreateAsync(input);
+        Assert.True(ok, message);
+
+        var task = await schedules.GetAsync(id);
+        Assert.Equal(ScheduleTrigger.Manual, task!.Trigger);
+        Assert.Null(task.Cron);
+        Assert.Null(task.NextRunAt);
+        Assert.Equal(0, await schedules.RunDueAsync());
+
+        var json = System.Text.Json.JsonSerializer.Serialize(BackupsApi.ToScheduleDto(task), ApiResults.Json);
+        Assert.Contains("\"manual\":true", json);
+        Assert.Contains("\"nextRunAt\":null", json);
+        Assert.Contains("\"timeZone\":\"UTC\"", json);
+        Assert.Contains("\"running\":false", json);
+    }
+
+    [Fact]
+    public void A_paused_schedule_shows_no_next_run()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(BackupsApi.ToScheduleDto(new ScheduledTask
+        {
+            Name = "paused", Action = ScheduleAction.BundleBackup, Trigger = ScheduleTrigger.Cron, Cron = "0 3 * * *", Enabled = false,
+            NextRunAt = DateTime.UtcNow.AddHours(3),
+        }), ApiResults.Json);
+        Assert.Contains("\"nextRunAt\":null", json);
+        Assert.Contains("\"stacks\":null", json);
+        Assert.Contains("\"volumes\":[]", json);
+        Assert.Contains("\"lastRunBytes\":null", json);
+    }
+
+    [Fact]
+    public void The_schedule_list_says_what_a_plan_backs_up()
+    {
+        Assert.Equal("All stacks", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions()));
+        Assert.Equal("Stack app", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions { BundleStack = "app" }));
+        Assert.Equal("Stacks a, b", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions { BundleStack = "x", BundleStacks = ["a", "b"] }));
+        Assert.Equal("Volume media", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions { BundleStacks = [], BundleVolumes = ["media"] }));
+        Assert.Equal("Stack a + volumes m, n", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions { BundleStacks = ["a"], BundleVolumes = ["m", "n"] }));
+        Assert.Equal("Nothing", MatDock.Web.Support.ScheduleView.BundleWhat(new ScheduleOptions { BundleStacks = [] }));
+    }
+
     private sealed class SilentNotifier : INotificationService
     {
         public Task NotifyBackupResultAsync(string title, string summary, bool success, CancellationToken ct = default) => Task.CompletedTask;

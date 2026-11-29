@@ -89,7 +89,10 @@ public enum ProxyProviderType
 public enum ScheduleTrigger
 {
     Cron = 0,
-    Event = 1
+    Event = 1,
+
+    /// <summary>By hand only: no cron, never runs on its own; <c>Run now</c> (the page or <c>POST /backup-schedules/{name}/run</c>) starts it.</summary>
+    Manual = 2
 }
 
 /// <summary>What a scheduled task does when it fires.</summary>
@@ -185,5 +188,21 @@ public enum BackupTargetType
     WebDav = 3,
 
     /// <summary>A folder on an SSH server over SFTP (a NAS, a Linux box, a hosting account).</summary>
-    Sftp = 4
+    Sftp = 4,
+
+    /// <summary>A folder on an FTP server, plain or FTPS (explicit with AUTH TLS, or implicit on 990): a NAS, a router, a hosting account.</summary>
+    Ftp = 5
+}
+
+/// <summary>How an FTP target protects the connection.</summary>
+public enum FtpEncryption
+{
+    /// <summary>FTPS: the plain port (21) switched to TLS with AUTH TLS before signing in (the default).</summary>
+    Explicit = 0,
+
+    /// <summary>FTPS: TLS from the first byte, on its own port (990).</summary>
+    Implicit = 1,
+
+    /// <summary>Plain FTP: the password and the data go over the network unencrypted.</summary>
+    None = 2
 }

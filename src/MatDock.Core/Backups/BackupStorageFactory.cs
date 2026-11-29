@@ -59,6 +59,18 @@ public sealed class BackupStorageFactory : IBackupStorageFactory
                 target.SftpHostKeyFingerprint));
         }
 
+        if (target.Type == BackupTargetType.Ftp)
+        {
+            return new FtpBackupStorage(new FtpConnectionInfo(
+                target.FtpHost ?? string.Empty,
+                target.FtpPort,
+                target.FtpDirectory,
+                target.FtpUsername,
+                _secrets.UnprotectNullable(target.EncryptedFtpPassword),
+                target.FtpEncryption ?? FtpEncryption.Explicit,
+                target.FtpCertificateFingerprint));
+        }
+
         var info = new SmbConnectionInfo(
             target.SmbHost ?? string.Empty,
             target.SmbShare ?? string.Empty,

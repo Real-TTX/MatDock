@@ -14,10 +14,26 @@ public static class ScheduleView
         return task.Action switch
         {
             ScheduleAction.Backup => $"{(o.All ? "All volumes" : Short(o.VolumesCsv))} → {Target()}{(o.StopContainers ? " · stopped" : string.Empty)}",
-            ScheduleAction.BundleBackup => $"{(string.IsNullOrWhiteSpace(o.BundleStack) ? "All stacks" : "Stack " + o.BundleStack)} → {Target()}{(o.StopContainers ? " · stopped" : string.Empty)}",
+            ScheduleAction.BundleBackup => $"{BundleWhat(o)} → {Target()}{(o.StopContainers ? " · stopped" : string.Empty)}",
             ScheduleAction.SelfBackup => $"MatDock → {Target()}",
             ScheduleAction.UpdateStacks => o.UpdateApply ? "Apply updates" : "Check for updates",
             _ => string.Empty,
+        };
+    }
+
+    /// <summary>What a bundle schedule backs up: its list of stacks (or the one stack, or all of the owner) and the volumes it backs up alone.</summary>
+    public static string BundleWhat(ScheduleOptions o)
+    {
+        var stacks = o.BundleStacks is { } list
+            ? list.Count == 0 ? null : (list.Count == 1 ? "Stack " : "Stacks ") + Short(string.Join(',', list))
+            : string.IsNullOrWhiteSpace(o.BundleStack) ? "All stacks" : "Stack " + o.BundleStack;
+        var volumes = o.BundleVolumes is { Count: > 0 } v ? (v.Count == 1 ? "volume " : "volumes ") + Short(string.Join(',', v)) : null;
+        return (stacks, volumes) switch
+        {
+            (null, null) => "Nothing",
+            (null, _) => char.ToUpperInvariant(volumes![0]) + volumes[1..],
+            (_, null) => stacks,
+            _ => $"{stacks} + {volumes}",
         };
     }
 

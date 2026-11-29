@@ -81,7 +81,7 @@ public sealed class BackupTargetsApiTests
         using var site = new MatDockFactory();
         var api = site.Api(MatDockFactory.EngineKey);
 
-        var noType = await api.PostAsync("/api/v1/backup-targets", Json(new { name = "x", type = "ftp" }));
+        var noType = await api.PostAsync("/api/v1/backup-targets", Json(new { name = "x", type = "dropbox" }));
         Assert.Equal(HttpStatusCode.BadRequest, noType.StatusCode);
         Assert.Contains("type must be", await noType.Content.ReadAsStringAsync());
 

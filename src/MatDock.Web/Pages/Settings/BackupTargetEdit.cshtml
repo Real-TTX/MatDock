@@ -31,7 +31,7 @@
             {
                 @* The type is fixed: the backups at this target were written that way. *@
                 <input type="hidden" asp-for="Input.Type" id="Input_Type" />
-                <dl class="mat-kv"><dt>Type</dt><dd>@(Model.Input.Type switch { MatDock.Core.Entities.BackupTargetType.Restic => "restic repository", MatDock.Core.Entities.BackupTargetType.WebDav => "WebDAV folder", MatDock.Core.Entities.BackupTargetType.Sftp => "SFTP folder", _ => "NAS (SMB/CIFS share)" })</dd></dl>
+                <dl class="mat-kv"><dt>Type</dt><dd>@(Model.Input.Type switch { MatDock.Core.Entities.BackupTargetType.Restic => "restic repository", MatDock.Core.Entities.BackupTargetType.WebDav => "WebDAV folder", MatDock.Core.Entities.BackupTargetType.Sftp => "SFTP folder", MatDock.Core.Entities.BackupTargetType.Ftp => "FTP folder", _ => "NAS (SMB/CIFS share)" })</dd></dl>
             }
             else
             {
@@ -41,6 +41,7 @@
                         <option value="Restic">restic repository (encrypted, deduplicated)</option>
                         <option value="WebDav">WebDAV folder (Nextcloud, ownCloud, NAS)</option>
                         <option value="Sftp">SFTP folder (SSH server, NAS)</option>
+                        <option value="Ftp">FTP folder (FTPS or plain FTP: NAS, router, hosting)</option>
                     </select>
                 </mat-field>
             }
@@ -123,6 +124,43 @@
                     <label class="mat-check">
                         <input asp-for="Input.ResetSftpHostKey" type="checkbox" />
                         <span>Forget the saved host key (the server was set up again)</span>
+                    </label>
+                }
+            </div>
+
+            <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Ftp">
+                <div class="mat-form__grid">
+                    <mat-field label="Host" asp-for="Input.FtpHost">
+                        <input asp-for="Input.FtpHost" class="mat-input" placeholder="nas.local or ftp.example.com" autocomplete="off" />
+                    </mat-field>
+                    <mat-field label="Port" asp-for="Input.FtpPort" hint="Optional: 21 when empty, 990 for implicit FTPS">
+                        <input asp-for="Input.FtpPort" type="number" min="1" max="65535" class="mat-input" placeholder="21" />
+                    </mat-field>
+                </div>
+                <mat-field label="Encryption" asp-for="Input.FtpEncryption">
+                    <select asp-for="Input.FtpEncryption" class="mat-select">
+                        <option value="Explicit">FTPS, explicit (AUTH TLS on port 21)</option>
+                        <option value="Implicit">FTPS, implicit (TLS on port 990)</option>
+                        <option value="None">Plain FTP (not encrypted)</option>
+                    </select>
+                </mat-field>
+                <mat-field label="Folder" asp-for="Input.FtpDirectory" hint="Created when missing. Empty = the login folder.">
+                    <input asp-for="Input.FtpDirectory" class="mat-input mat-mono" placeholder="/backups/matdock" autocomplete="off" />
+                </mat-field>
+                <div class="mat-form__grid">
+                    <mat-field label="User" asp-for="Input.FtpUsername" hint="Empty = anonymous">
+                        <input asp-for="Input.FtpUsername" class="mat-input" autocomplete="off" />
+                    </mat-field>
+                    <mat-field label="Password" asp-for="Input.FtpPassword" hint="@pwHint">
+                        <input asp-for="Input.FtpPassword" type="password" class="mat-input" autocomplete="new-password" />
+                    </mat-field>
+                </div>
+                @if (Model.IsEdit && Model.FtpCertificate is { } certificate)
+                {
+                    <dl class="mat-kv"><dt>Certificate</dt><dd class="mat-mono mat-text-break">@certificate</dd></dl>
+                    <label class="mat-check">
+                        <input asp-for="Input.ResetFtpCertificate" type="checkbox" />
+                        <span>Forget the saved certificate (the server got a new one)</span>
                     </label>
                 }
             </div>

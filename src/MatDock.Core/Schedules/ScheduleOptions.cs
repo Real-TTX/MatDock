@@ -32,6 +32,22 @@ public sealed class ScheduleOptions
     /// managed stack when the task has no owner.</summary>
     public string? BundleStack { get; set; }
 
+    /// <summary>BundleBackup (a backup plan of MatOS): exactly these stacks, wins over <see cref="BundleStack"/>; an empty list = no stack (only
+    /// <see cref="BundleVolumes"/>). Null = no list (the stack, or every managed stack of the owner, as before).</summary>
+    public List<string>? BundleStacks { get; set; }
+
+    /// <summary>BundleBackup: volumes of the environment backed up alone (volume archives) by the same run, after the stacks; null = none.</summary>
+    public List<string>? BundleVolumes { get; set; }
+
+    /// <summary>BundleBackup retention as restic's <c>--keep-daily</c>: the newest backup of each of the N most recent days that have one (0 = off).</summary>
+    public int KeepDaily { get; set; }
+
+    /// <summary>The same per ISO week (Monday first).</summary>
+    public int KeepWeekly { get; set; }
+
+    /// <summary>The same per month.</summary>
+    public int KeepMonthly { get; set; }
+
     // --- UpdateStacks action (uses BundleStack as the one stack to check; empty = every managed stack) ---
     /// <summary>UpdateStacks: pull and redeploy the stacks with newer images (false = only check and notify).</summary>
     public bool UpdateApply { get; set; }
