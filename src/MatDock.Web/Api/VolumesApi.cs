@@ -54,6 +54,16 @@ public sealed class VolumeFileBody
     public string? To { get; set; }
 }
 
+/// <summary>Body of <c>POST /volumes/transfer</c>: from a place of one volume to a place of another (or the same); <c>move</c> removes the source afterwards.</summary>
+public sealed class VolumeTransferBody
+{
+    public string? FromVolume { get; set; }
+    public string? From { get; set; }
+    public string? ToVolume { get; set; }
+    public string? To { get; set; }
+    public bool Move { get; set; }
+}
+
 /// <summary>
 /// <c>/api/v1/volumes</c> (apiVersion 9): the volumes of an environment with their users, sizes and share settings (never a password), local volumes and
 /// network shares (SMB/CIFS, NFS) made, changed, tested and removed, and the files of a volume: list, read, download, upload, new folder, move, delete. Every
@@ -83,6 +93,12 @@ public static class VolumesApi
         api.MapPost("/volumes/{name}/files/folder", MakeFolderAsync).WithSummary("Makes a folder ({path}).");
         api.MapPost("/volumes/{name}/files/move", MoveAsync).WithSummary("Moves or renames ({from, to}); the target must not exist.");
         api.MapDelete("/volumes/{name}/files", DeleteFileAsync).WithSummary("Deletes a file or a folder with all it holds (?path=).");
+
+        // apiVersion 11: the file manager of MatOS.
+        api.MapPost("/volumes/{name}/files/copy", CopyAsync).WithSummary("Copies a file or folder within the volume ({from, to}); the target must not exist.");
+        api.MapPost("/volumes/transfer", TransferAsync).WithSummary("Copies or moves a file or folder to another volume ({fromVolume, from, toVolume, to, move}); never overwrites. May take long.");
+        api.MapGet("/volumes/{name}/files/archive", ArchiveAsync).WithSummary("A zip of entries of one folder (?path= once per entry), made as it streams.");
+        api.MapGet("/volumes/{name}/files/search", SearchAsync).WithSummary("The entries below a folder whose names hold ?q= (at most 500; more=true when there are more).");
     }
 
     /// <summary>What the API says of a volume: never the password, only whether one is stored.</summary>
@@ -318,7 +334,7 @@ public static class VolumesApi
         var (entries, listError) = await files.ListAsync(env, target, rel, http.RequestAborted);
         return listError is not null
             ? ApiResults.BadGateway(listError)
-            : ApiResults.Ok(new { path = rel, entries = entries.Select(e => new { name = e.Name, isDirectory = e.IsDirectory, size = e.Size }) });
+            : ApiResults.Ok(new { path = rel, entries = entries.Select(e => new { name = e.Name, isDirectory = e.IsDirectory, size = e.Size, modified = e.Modified }) });
     }
 
     private static async Task<IResult> StatAsync(HttpContext http, string name, string? path, EnvironmentService environments, VolumeFileService files)
@@ -332,7 +348,7 @@ public static class VolumesApi
         var (entry, statError) = await files.StatAsync(env, FileTarget.ForVolume(name), path, http.RequestAborted);
         return statError is not null ? Refused(statError)
             : entry is null ? ApiResults.NotFound("There is nothing at this path.")
-            : ApiResults.Ok(new { name = entry.Name, isDirectory = entry.IsDirectory, size = entry.Size });
+            : ApiResults.Ok(new { name = entry.Name, isDirectory = entry.IsDirectory, size = entry.Size, modified = entry.Modified });
     }
 
     private static async Task<IResult> ReadAsync(HttpContext http, string name, string? path, EnvironmentService environments, VolumeFileService files)
@@ -378,8 +394,32 @@ public static class VolumesApi
         }
 
         http.Response.ContentType = "application/octet-stream";
-        http.Response.ContentLength = entry.Size;
         http.Response.Headers.ContentDisposition = new System.Net.Mime.ContentDisposition { FileName = entry.Name, DispositionType = "attachment" }.ToString();
+        http.Response.Headers.AcceptRanges = "bytes";
+
+        // apiVersion 11: a part of the file (a video that seeks, a PDF that reads a page); several parts in one request get the whole file.
+        var range = VolumeFileCommands.ParseRange(http.Request.Headers.Range.ToString(), entry.Size);
+        if (range is { Length: <= 0 })
+        {
+            http.Response.StatusCode = StatusCodes.Status416RangeNotSatisfiable;
+            http.Response.Headers.ContentRange = $"bytes */{entry.Size}";
+            return;
+        }
+
+        if (range is { } part)
+        {
+            http.Response.StatusCode = StatusCodes.Status206PartialContent;
+            http.Response.ContentLength = part.Length;
+            http.Response.Headers.ContentRange = $"bytes {part.Offset}-{part.Offset + part.Length - 1}/{entry.Size}";
+            if (!(await files.DownloadRangeAsync(env, target, path ?? string.Empty, part.Offset, part.Length, http.Response.Body, http.RequestAborted)).Ok)
+            {
+                http.Abort();
+            }
+
+            return;
+        }
+
+        http.Response.ContentLength = entry.Size;
         var (ok, downloadError) = await files.DownloadAsync(env, target, path ?? string.Empty, http.Response.Body, http.RequestAborted);
         if (!ok)
         {
@@ -389,7 +429,7 @@ public static class VolumesApi
         }
     }
 
-    private static async Task<IResult> UploadAsync(HttpContext http, string name, string? path, bool? overwrite, EnvironmentService environments, VolumeFileService files)
+    private static async Task<IResult> UploadAsync(HttpContext http, string name, string? path, bool? overwrite, bool? append, EnvironmentService environments, VolumeFileService files)
     {
         var (env, error) = await VolumeAsync(http, name, environments);
         if (env is null)
@@ -402,6 +442,19 @@ public static class VolumesApi
         if (string.IsNullOrEmpty(rel))
         {
             return ApiResults.BadRequest("Invalid path.");
+        }
+
+        if (append == true)
+        {
+            // apiVersion 11: one part of an upload in parts, added to the end (the file is made by the first part); the answer says how long it is now.
+            var (appended, appendMessage) = await files.AppendAsync(env, target, rel, http.Request.Body, http.RequestAborted);
+            if (!appended)
+            {
+                return Refused(appendMessage);
+            }
+
+            var (now, _) = await files.StatAsync(env, target, rel, http.RequestAborted);
+            return ApiResults.Ok(new { ok = true, message = appendMessage, path = rel, size = now?.Size });
         }
 
         var (entry, statError) = await files.StatAsync(env, target, rel, http.RequestAborted);
@@ -487,5 +540,132 @@ public static class VolumesApi
 
         var (ok, message) = await files.DeleteAsync(env, FileTarget.ForVolume(name), path ?? string.Empty, http.RequestAborted);
         return ok ? ApiResults.Ok(new { ok, message }) : Refused(message);
+    }
+
+    // ---------------------------------------------------------------- the file manager (apiVersion 11)
+
+    private static async Task<IResult> CopyAsync(HttpContext http, string name, EnvironmentService environments, VolumeFileService files)
+    {
+        var (env, error) = await VolumeAsync(http, name, environments);
+        if (env is null)
+        {
+            return error!;
+        }
+
+        var (body, bad) = await ApiResults.ReadBodyAsync<VolumeFileBody>(http.Request);
+        if (bad is not null)
+        {
+            return bad;
+        }
+
+        var from = VolumeFileCommands.NormalizeRelPath(body?.From);
+        var to = VolumeFileCommands.NormalizeRelPath(body?.To);
+        if (string.IsNullOrEmpty(from) || string.IsNullOrEmpty(to))
+        {
+            return ApiResults.BadRequest("Invalid source or target path.");
+        }
+
+        if (to == from || to.StartsWith(from + "/", StringComparison.Ordinal))
+        {
+            return ApiResults.BadRequest("A folder cannot be copied into itself.");
+        }
+
+        // The command refuses an existing target only for a move; a copy is checked here (cp would copy into a folder of that name).
+        var (existing, statError) = await files.StatAsync(env, FileTarget.ForVolume(name), to, http.RequestAborted);
+        if (statError is not null)
+        {
+            return Refused(statError);
+        }
+
+        if (existing is not null)
+        {
+            return ApiResults.Conflict("Already exists.");
+        }
+
+        var (ok, message) = await files.CopyAsync(env, FileTarget.ForVolume(name), from, to, http.RequestAborted);
+        return ok ? ApiResults.Ok(new { ok, message }) : Refused(message);
+    }
+
+    private static async Task<IResult> TransferAsync(HttpContext http, EnvironmentService environments, VolumeFileService files)
+    {
+        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
+        if (env is null)
+        {
+            return error!;
+        }
+
+        var (body, bad) = await ApiResults.ReadBodyAsync<VolumeTransferBody>(http.Request);
+        if (bad is not null)
+        {
+            return bad;
+        }
+
+        if (body is null || !VolumeCommands.IsValidVolumeName(body.FromVolume ?? string.Empty) || !VolumeCommands.IsValidVolumeName(body.ToVolume ?? string.Empty))
+        {
+            return ApiResults.BadRequest("Name both volumes.");
+        }
+
+        var (ok, message) = await files.TransferAsync(env, body.FromVolume!, body.From, body.ToVolume!, body.To, body.Move, http.RequestAborted);
+        return ok ? ApiResults.Ok(new { ok, message }) : message.StartsWith("Invalid", StringComparison.Ordinal) || message.StartsWith("Name ", StringComparison.Ordinal) || message.Contains("into itself", StringComparison.Ordinal)
+            ? ApiResults.BadRequest(message)
+            : Refused(message);
+    }
+
+    private static async Task ArchiveAsync(HttpContext http, string name, string[]? path, EnvironmentService environments, VolumeFileService files)
+    {
+        var (env, error) = await VolumeAsync(http, name, environments);
+        if (env is null)
+        {
+            await error!.ExecuteAsync(http);
+            return;
+        }
+
+        var paths = (path ?? []).Select(VolumeFileCommands.NormalizeRelPath).ToList();
+        if (paths.Count == 0 || paths.Any(string.IsNullOrEmpty))
+        {
+            await ApiResults.BadRequest("Name the files and folders (?path=, not the root).").ExecuteAsync(http);
+            return;
+        }
+
+        static string Parent(string p) => p.LastIndexOf('/') is var i && i > 0 ? p[..i] : string.Empty;
+        static string Leaf(string p) => p.LastIndexOf('/') is var i && i >= 0 ? p[(i + 1)..] : p;
+        var folder = Parent(paths[0]!);
+        if (paths.Any(p => Parent(p!) != folder))
+        {
+            await ApiResults.BadRequest("The entries of a zip are of one folder.").ExecuteAsync(http);
+            return;
+        }
+
+        var names = paths.Select(p => Leaf(p!)).Distinct(StringComparer.Ordinal).ToList();
+        var zipName = (names.Count == 1 ? names[0] : folder.Length == 0 ? name : Leaf(folder)) + ".zip";
+        http.Response.ContentType = "application/zip";
+        http.Response.Headers.ContentDisposition = new System.Net.Mime.ContentDisposition { FileName = zipName, DispositionType = "attachment" }.ToString();
+
+        // ZipArchive writes synchronously into the stream it is given.
+        if (http.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpBodyControlFeature>() is { } control)
+        {
+            control.AllowSynchronousIO = true;
+        }
+
+        var (ok, _) = await files.ArchiveAsync(env, name, folder, names, http.Response.Body, http.RequestAborted);
+        if (!ok)
+        {
+            // The zip is cut short: the caller sees a broken file, not one that seems complete.
+            http.Abort();
+        }
+    }
+
+    private static async Task<IResult> SearchAsync(HttpContext http, string name, string? path, string? q, EnvironmentService environments, VolumeFileService files)
+    {
+        var (env, error) = await VolumeAsync(http, name, environments);
+        if (env is null)
+        {
+            return error!;
+        }
+
+        var (entries, more, searchError) = await files.SearchAsync(env, name, path, q, http.RequestAborted);
+        return searchError is not null
+            ? (searchError.StartsWith("Invalid", StringComparison.Ordinal) || searchError.StartsWith("Type", StringComparison.Ordinal) ? ApiResults.BadRequest(searchError) : Refused(searchError))
+            : ApiResults.Ok(new { path = VolumeFileCommands.NormalizeRelPath(path), more, entries = entries.Select(e => new { path = e.Name, isDirectory = e.IsDirectory, size = e.Size, modified = e.Modified }) });
     }
 }
