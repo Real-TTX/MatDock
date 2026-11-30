@@ -399,7 +399,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (11), `environments` |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (12), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, `port` and `username` (SSH), `description`, `managedBy`, `publicKey` (the public half of a key MatDock generated, to put into `authorized_keys` again; never the private key), status, `message` of the last check, Docker version and its last reading (CPU, memory, disk, running containers) |
 | `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
 | `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
@@ -418,6 +418,8 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 | `POST …/files/copy {from, to}` (apiVersion 11) | a copy within the volume; the target must not exist |
 | `POST /api/v1/volumes/transfer {fromVolume, from, toVolume, to, move}` (apiVersion 11) | copies or moves to another volume (or the same) in one helper with both mounted (the source read-only for a copy); never over something that exists; `from: ""` copies the whole volume into an empty or missing folder; `cp -a` onto a share that cannot keep owners is no failure |
 | `GET …/files/archive?path=a&path=b` (apiVersion 11) | a zip of entries of one folder, made as it streams (a tar from the helper written out as a zip; links left out) |
+| `GET /api/v1/updates` (apiVersion 12) | each row also has `images[]`: `service`, `image`, `localDigest`, `registryDigest`, `updateAvailable`, `pinned`, `newerTag` and `note` (why an image could not be compared: the registry did not answer, wants a sign-in, asks to wait, does not know the tag); docs/UPDATE-MANAGEMENT.md §19 |
+| `POST /api/v1/updates/check?stacks=a,b` (apiVersion 12) | looks at those managed stacks only, no discovered projects |
 | `GET …/files/search?path=&q=` (apiVersion 11) | `{path, more, entries: [{path, isDirectory, size, modified}]}`: the entries below the folder whose name holds `q` (case does not matter), at most 500 |
 | `GET /api/v1/networks`, `DELETE /api/v1/networks/{name}` | networks with `predefined` and `inUse` |
 | `GET /api/v1/events?hours=24&type=&container=` | the events of the engine |

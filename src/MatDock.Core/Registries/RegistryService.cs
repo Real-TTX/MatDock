@@ -119,6 +119,10 @@ public sealed class RegistryService
 
     /// <summary>Current manifest digest for an image (host/repo:tag), using configured creds for the host
     /// or anonymous access. Used by update detection. Returns null if unavailable.</summary>
+    /// <summary>The digest of an image's tag, or why there is none (with the registry's credentials when MatDock has some).</summary>
+    public async Task<RegistryDigest> LookupDigestForImageAsync(string host, string repo, string tag, CancellationToken ct = default)
+        => await _api.LookupDigestAsync(await ResolveLoginForHostAsync(host, ct), repo, tag, ct);
+
     public async Task<string?> GetDigestForImageAsync(string host, string repo, string tag, CancellationToken ct = default)
     {
         var login = await ResolveLoginForHostAsync(host, ct);

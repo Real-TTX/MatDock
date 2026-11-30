@@ -12,7 +12,7 @@ namespace MatDock.Web.Api;
 /// project the last time.
 /// </summary>
 public sealed record UpdateOverviewRow(Stack? Stack, DockerEnvironment Environment, string Name, EffectiveUpdatePolicy Policy, StackUpdatePlan? Plan, DateTime? CheckedUtc,
-    IReadOnlyList<(string Service, string Tag)> Hints, string? Blocked = null)
+    IReadOnlyList<(string Service, string Tag)> Hints, string? Blocked = null, IReadOnlyList<ImageUpdateStatus>? Images = null)
 {
     public int Pending => Plan?.Items.Count ?? 0;
 
@@ -67,13 +67,14 @@ public sealed class UpdateOverview(StackService stacks, UpdatePolicyService poli
         var managed = (await StacksAsync(environments, ct)).Select(x =>
         {
             var look = cache.Plan(x.Env.Id, x.Stack.Name);
-            return new UpdateOverviewRow(x.Stack, x.Env, x.Stack.Name, rules.For(x.Stack), look?.Plan, look?.CheckedUtc, Hints(x.Env.Id, x.Stack.Name, look?.Plan));
+            return new UpdateOverviewRow(x.Stack, x.Env, x.Stack.Name, rules.For(x.Stack), look?.Plan, look?.CheckedUtc, Hints(x.Env.Id, x.Stack.Name, look?.Plan),
+                Images: cache.Report(x.Env.Id, x.Stack.Name)?.Report.Images);
         });
         var discovered = (await ProjectsAsync(environments, ct)).Select(p =>
         {
             var look = cache.Plan(p.Env.Id, p.Project);
             return new UpdateOverviewRow(null, p.Env, p.Project, rules.Inherited(UpdatePolicyScope.Stack, p.Env.Id), look?.Plan, look?.CheckedUtc,
-                Hints(p.Env.Id, p.Project, look?.Plan), cache.Blocked(p.Env.Id, p.Project));
+                Hints(p.Env.Id, p.Project, look?.Plan), cache.Blocked(p.Env.Id, p.Project), cache.Report(p.Env.Id, p.Project)?.Report.Images);
         });
         return managed.Concat(discovered)
             .OrderBy(r => r.Environment.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Name, StringComparer.Ordinal)
@@ -106,5 +107,20 @@ public sealed class UpdateOverview(StackService stacks, UpdatePolicyService poli
         updates = row.Plan?.Items.Select(i => new { service = i.Service, current = i.Current, target = i.Target, kind = Word(i.Kind) }),
         newerVersions = row.Hints.Select(h => new { service = h.Service, tag = h.Tag }),
         blocked = row.Blocked,
+        // apiVersion 12: every image the last look compared, with what runs, what the registry has and why it could not be compared (note).
+        images = row.Images?.Select(i => new
+        {
+            service = i.Service,
+            image = i.Image,
+            localDigest = Short(i.LocalDigest),
+            registryDigest = Short(i.RegistryDigest),
+            updateAvailable = i.UpdateAvailable,
+            pinned = i.Pinned,
+            newerTag = i.NewerTag,
+            note = i.Note,
+        }),
     };
+
+    /// <summary>A digest as the overview names it: <c>sha256:</c> and the first twelve characters.</summary>
+    public static string? Short(string? digest) => digest is { Length: > 19 } d && d.StartsWith("sha256:", StringComparison.Ordinal) ? d[..19] : digest;
 }

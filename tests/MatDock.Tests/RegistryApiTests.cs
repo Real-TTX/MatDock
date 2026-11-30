@@ -118,6 +118,33 @@ public class RegistryApiTests
     public void IsValidRepo_matches_registry_path_rules(string repo, bool expected)
         => Assert.Equal(expected, RegistryApiClient.IsValidRepo(repo));
 
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, "too many requests")]
+    [InlineData(HttpStatusCode.NotFound, "does not know this image or tag")]
+    [InlineData(HttpStatusCode.Forbidden, "The image is private")]
+    [InlineData(HttpStatusCode.BadGateway, "HTTP 502")]
+    public async Task A_digest_that_could_not_be_read_says_why(HttpStatusCode status, string words)
+    {
+        var handler = new RoutingHandler(_ => Resp(status));
+
+        var answer = await Client(handler).LookupDigestAsync(new RegistryLogin("ghcr.io", string.Empty, null, Insecure: false), "org/app", "1.0");
+
+        Assert.Null(answer.Digest);
+        Assert.Contains(words, answer.Problem);
+    }
+
+    [Fact]
+    public async Task A_registry_that_does_not_answer_is_said_so_and_a_refused_sign_in_too()
+    {
+        var down = new RoutingHandler(_ => throw new HttpRequestException("No such host is known."));
+        var answer = await Client(down).LookupDigestAsync(new RegistryLogin("ghcr.io", string.Empty, null, Insecure: false), "org/app", "1.0");
+        Assert.Equal("The registry did not answer (no internet, or it is down).", answer.Problem);
+
+        Assert.Equal("The registry refused the sign-in MatDock has for it.", RegistryApiClient.DigestProblem(HttpStatusCode.Unauthorized, withCredentials: true));
+        Assert.True(new RegistryLogin("ghcr.io", "me", "pat", false).HasCredentials);
+        Assert.False(new RegistryLogin("ghcr.io", string.Empty, null, false).HasCredentials);
+    }
+
     private static HttpResponseMessage Resp(HttpStatusCode code, string? json = null, string? wwwAuth = null)
     {
         var r = new HttpResponseMessage(code);

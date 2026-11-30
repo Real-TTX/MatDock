@@ -102,10 +102,17 @@ public sealed partial class RegistryApiClient
 
     /// <summary>Manifest digest (<c>Docker-Content-Digest</c>) for repo:tag, or null if unavailable.</summary>
     public async Task<string?> GetDigestAsync(RegistryLogin login, string repo, string tag, CancellationToken ct = default)
+        => (await LookupDigestAsync(login, repo, tag, ct)).Digest;
+
+    /// <summary>
+    /// The manifest digest of repo:tag, or why there is none in plain words (<see cref="DigestProblem"/>): the registry did not answer, wants a sign-in, asks to
+    /// wait, does not know the tag. The update overview shows the reason beside the image instead of calling it up to date.
+    /// </summary>
+    public async Task<RegistryDigest> LookupDigestAsync(RegistryLogin login, string repo, string tag, CancellationToken ct = default)
     {
         if (!IsValidRepo(repo) || string.IsNullOrWhiteSpace(tag))
         {
-            return null;
+            return new RegistryDigest(null, "The image name is not one MatDock can look up.");
         }
 
         try
@@ -116,16 +123,32 @@ public sealed partial class RegistryApiClient
                 $"repository:{repo}:pull", ct, HttpMethod.Head, ManifestAccept);
             if (!resp.IsSuccessStatusCode)
             {
-                return null;
+                return new RegistryDigest(null, DigestProblem(resp.StatusCode, login.HasCredentials));
             }
-            return resp.Headers.TryGetValues("Docker-Content-Digest", out var v) ? v.FirstOrDefault() : null;
+
+            return resp.Headers.TryGetValues("Docker-Content-Digest", out var v) && v.FirstOrDefault() is { Length: > 0 } digest
+                ? new RegistryDigest(digest, null)
+                : new RegistryDigest(null, "The registry answered without a digest.");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogDebug(ex, "Digest lookup failed for {Repo}:{Tag} on {Host}.", repo, tag, login.Host);
-            return null;
+            return new RegistryDigest(null, ex is HttpRequestException or TaskCanceledException
+                ? "The registry did not answer (no internet, or it is down)."
+                : $"The registry could not be asked: {ex.Message}");
         }
     }
+
+    /// <summary>What an answer of a registry without a digest means, in plain words.</summary>
+    public static string DigestProblem(HttpStatusCode status, bool withCredentials) => status switch
+    {
+        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => withCredentials
+            ? "The registry refused the sign-in MatDock has for it."
+            : "The image is private: the registry wants a sign-in (add the registry under Registries).",
+        HttpStatusCode.TooManyRequests => "The registry asks to wait: too many requests (a rate limit). The next look tries again.",
+        HttpStatusCode.NotFound => "The registry does not know this image or tag.",
+        _ => $"The registry answered HTTP {(int)status}.",
+    };
 
     private const string ManifestAccept =
         "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, " +

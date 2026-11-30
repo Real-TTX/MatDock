@@ -19,6 +19,9 @@ public sealed class UpdateCheckBatch
 
     internal Dictionary<string, string?> RegistryDigests { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Why a registry gave no digest for an image (it did not answer, wants a sign-in, asks to wait).</summary>
+    internal Dictionary<string, string?> RegistryProblems { get; } = new(StringComparer.Ordinal);
+
     internal Dictionary<string, IReadOnlyList<string>> Tags { get; } = new(StringComparer.Ordinal);
 
     /// <summary>For the report and the plan of one stack: the registry answers are shared, the host is asked for this stack only.</summary>
