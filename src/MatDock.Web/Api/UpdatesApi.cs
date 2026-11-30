@@ -41,7 +41,9 @@ public static class UpdatesApi
             return error!;
         }
 
-        return ApiResults.Accepted(new { operationId = (await StartCheckAsync(operations, overview, envs, http.RequestAborted)).Id });
+        // apiVersion 12: ?stacks=a,b looks at those managed stacks only (an app manager asks for its own, not for every project of the host).
+        var only = http.Request.Query["stacks"].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return ApiResults.Accepted(new { operationId = (await StartCheckAsync(operations, overview, envs, http.RequestAborted, only)).Id });
     }
 
     private static async Task<IResult> ApplyAsync(HttpContext http, EnvironmentService environments, UpdateOverview overview, OperationRegistry operations)
@@ -61,10 +63,13 @@ public static class UpdatesApi
     public const string NothingToUpdate = "Nothing to update: the last look found no stack with a newer image that MatDock can update. Look again first (check).";
 
     /// <summary>A look for updates in every stack of <paramref name="environments"/>, the managed and the discovered ones (not at the packages of the hosts).</summary>
-    public static async Task<Operation> StartCheckAsync(OperationRegistry operations, UpdateOverview overview, IReadOnlyCollection<DockerEnvironment> environments, CancellationToken ct)
+    public static async Task<Operation> StartCheckAsync(OperationRegistry operations, UpdateOverview overview, IReadOnlyCollection<DockerEnvironment> environments, CancellationToken ct,
+        IReadOnlyCollection<string>? only = null)
     {
-        var stacks = (await overview.StacksAsync(environments, ct)).Select(x => x.Stack.Id).ToList();
-        return UpdateOperations.Check(operations, stacks, UpdateOverview.ProjectEnvironments(environments).Select(e => e.Id).ToList(), []);
+        var named = only is { Count: > 0 };
+        var stacks = (await overview.StacksAsync(environments, ct)).Where(x => !named || only!.Contains(x.Stack.Name)).Select(x => x.Stack.Id).ToList();
+        var projects = named ? [] : UpdateOverview.ProjectEnvironments(environments).Select(e => e.Id).ToList();
+        return UpdateOperations.Check(operations, stacks, projects, []);
     }
 
     /// <summary>

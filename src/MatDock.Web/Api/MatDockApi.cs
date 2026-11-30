@@ -25,7 +25,7 @@ public static class MatDockApi
     /// run (ok, bytes, running) and POST /backup-schedules/{name}/run; bundles with their schedule and volume archives; /volume-backups. 11: the file
     /// manager of MatOS: the time an entry was changed, a part of a file (Range), an upload in parts (append), copy within a volume, copy or move between
     /// volumes (POST /volumes/transfer), a zip of files and folders and a search below a folder).</summary>
-    public const int ApiVersion = 11;
+    public const int ApiVersion = 12;
 
     public const string BasePath = "/api/v1";
 

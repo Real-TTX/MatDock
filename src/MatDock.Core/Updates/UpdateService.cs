@@ -101,6 +101,7 @@ public sealed class UpdateService
         var statuses = new List<ImageUpdateStatus>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var registryDigests = batch?.RegistryDigests ?? new Dictionary<string, string?>(StringComparer.Ordinal); // one registry call per image, not per service
+        var registryProblems = batch?.RegistryProblems ?? new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var c in containers)
         {
             var image = c.Image?.Trim() ?? string.Empty;
@@ -130,14 +131,16 @@ public sealed class UpdateService
             var localDigest = localDigests.GetValueOrDefault(image);
             if (!registryDigests.TryGetValue(image, out var registryDigest))
             {
-                registryDigest = await _registries.GetDigestForImageAsync(iref.Host, iref.Repository, iref.Tag, ct);
+                var lookup = await _registries.LookupDigestForImageAsync(iref.Host, iref.Repository, iref.Tag, ct);
+                registryDigest = lookup.Digest;
                 registryDigests[image] = registryDigest;
+                registryProblems[image] = lookup.Problem;
             }
 
             var available = !string.IsNullOrEmpty(localDigest) && !string.IsNullOrEmpty(registryDigest)
                             && !string.Equals(localDigest, registryDigest, StringComparison.OrdinalIgnoreCase);
             string? note = registryDigest is null
-                ? "Registry unreachable or requires credentials."
+                ? registryProblems.GetValueOrDefault(image) ?? "Registry unreachable or requires credentials."
                 : string.IsNullOrEmpty(localDigest) ? "Local digest unknown (pull once)." : null;
 
             // The labels of the container narrow the version tags and name the release notes.
