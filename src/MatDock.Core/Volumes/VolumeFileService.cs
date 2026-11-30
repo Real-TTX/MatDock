@@ -10,7 +10,8 @@ using Microsoft.Extensions.Options;
 
 namespace MatDock.Core.Volumes;
 
-public sealed record VolumeFileEntry(string Name, bool IsDirectory, long Size);
+/// <summary>An entry of a folder: its name (a search: its path from the root), a folder or not, its size and when it was changed last (Unix seconds, 0 when unknown).</summary>
+public sealed record VolumeFileEntry(string Name, bool IsDirectory, long Size, long Modified = 0);
 
 public sealed record FileReadResult(string Content, bool Truncated, bool IsBinary, bool NonUtf8)
 {
@@ -307,10 +308,8 @@ public sealed partial class VolumeFileService
                     return (null, result.StdErr.Contains("OUTSIDE") ? "The path leads out of the volume (a link to somewhere else)." : MapError(result));
                 }
 
-                var parts = result.StdOut.Trim().Split(' ', 2);
-                long.TryParse(parts.Length > 1 ? parts[1] : "0", out var size);
                 var name = rel.Contains('/') ? rel[(rel.LastIndexOf('/') + 1)..] : rel;
-                return (new VolumeFileEntry(name, parts[0] == "d", size), null);
+                return (ParseStat(result.StdOut, name), null);
             }
         }
         catch (Exception ex)
@@ -442,6 +441,7 @@ public sealed partial class VolumeFileService
     {
         var err = r.StdErr;
         if (err.Contains("EXISTS")) return "Already exists.";
+        if (err.Contains("NOTEMPTY")) return "The target folder is not empty.";
         if (err.Contains("NOTAFILE")) return "Not a regular file.";
         if (err.Contains("OUTSIDE")) return "The path leads out of the volume (a link to somewhere else).";
         return DockerErrorMessages.FirstLine(err) ?? "Action failed.";
@@ -453,31 +453,47 @@ public sealed partial class VolumeFileService
         return DockerErrorMessages.IsSshError(ex) ? DockerErrorMessages.DescribeSshError(ex) : $"Error: {ex.Message}";
     }
 
-    private static IReadOnlyList<VolumeFileEntry> ParseListing(string output)
+    /// <summary>
+    /// The lines of a listing or a search, <c>type TAB size TAB modified TAB name</c> (the name last, so it may hold anything but a line break; an older line without the
+    /// time has three fields). Folders first, then by name.
+    /// </summary>
+    public static IReadOnlyList<VolumeFileEntry> ParseListing(string output)
     {
         var entries = new List<VolumeFileEntry>();
         foreach (var line in output.Split('\n'))
         {
-            if (line.Length == 0)
+            var parts = line.Split('\t', 4);
+            if (parts.Length < 3 || parts[0] is not ("d" or "f"))
             {
                 continue;
             }
 
-            var parts = line.Split('\t');
-            if (parts.Length < 3)
-            {
-                continue;
-            }
-
-            var isDir = parts[0] == "d";
             long.TryParse(parts[1], out var size);
-            var name = string.Join('\t', parts[2..]); // names never contain tab in our emit
-            entries.Add(new VolumeFileEntry(name, isDir, size));
+            long modified = 0;
+            if (parts.Length == 4)
+            {
+                long.TryParse(parts[2], out modified);
+            }
+
+            var name = parts.Length == 4 ? parts[3] : parts[2];
+            if (name.Length > 0)
+            {
+                entries.Add(new VolumeFileEntry(name, parts[0] == "d", size, modified));
+            }
         }
 
         return entries
             .OrderByDescending(e => e.IsDirectory)
             .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>The line of a stat, <c>d 0 &lt;modified&gt;</c> or <c>f &lt;size&gt; &lt;modified&gt;</c> (an older one without the time).</summary>
+    public static VolumeFileEntry ParseStat(string output, string name)
+    {
+        var parts = output.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        long.TryParse(parts.Length > 1 ? parts[1] : "0", out var size);
+        long.TryParse(parts.Length > 2 ? parts[2] : "0", out var modified);
+        return new VolumeFileEntry(name, parts.Length > 0 && parts[0] == "d", size, modified);
     }
 }

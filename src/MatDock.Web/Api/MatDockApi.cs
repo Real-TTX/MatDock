@@ -22,8 +22,10 @@ public static class MatDockApi
     /// GET /volumes with kind, users, sizes and the settings of a share without its password, local volumes and SMB/NFS shares made, changed, tested and
     /// removed, and the files of a volume (list, read, download, upload, new folder, move, delete) that never leave it. 10: backup plans of MatOS:
     /// FTP/FTPS targets, bundle schedules with a cron (CRON_TZ), by hand only, a list of stacks, volumes alone, keep daily/weekly/monthly, the last
-    /// run (ok, bytes, running) and POST /backup-schedules/{name}/run; bundles with their schedule and volume archives; /volume-backups).</summary>
-    public const int ApiVersion = 10;
+    /// run (ok, bytes, running) and POST /backup-schedules/{name}/run; bundles with their schedule and volume archives; /volume-backups. 11: the file
+    /// manager of MatOS: the time an entry was changed, a part of a file (Range), an upload in parts (append), copy within a volume, copy or move between
+    /// volumes (POST /volumes/transfer), a zip of files and folders and a search below a folder).</summary>
+    public const int ApiVersion = 11;
 
     public const string BasePath = "/api/v1";
 

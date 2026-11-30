@@ -7,19 +7,21 @@ namespace MatDock.Core.Volumes;
 /// (no <c>..</c>, no absolute breakout, no control chars); (2) <see cref="ShellQuote"/> POSIX-quotes
 /// every value so arbitrary file names cannot inject shell syntax.
 /// </summary>
-public static class VolumeFileCommands
+public static partial class VolumeFileCommands
 {
     /// <summary>Max bytes read for the in-browser text editor.</summary>
     public const int MaxReadBytes = 512 * 1024;
 
-    // Listing script: emits "type<TAB>size<TAB>name" per entry (name last so spaces are fine).
-    // The path is passed as $1 so it is never concatenated into the script text.
+    // Listing script: emits "type<TAB>size<TAB>modified<TAB>name" per entry (name last so spaces are fine; modified in Unix seconds, 0 when unknown).
+    // The path is passed as $1 so it is never concatenated into the script text. Size and time come from one stat per entry (a link is followed; a
+    // container without stat falls back to wc and time 0).
     private const string ListScript =
         "cd -- \"$1\" 2>/dev/null || exit 3; " +
         "for e in .* *; do " +
         "[ \"$e\" = . ] && continue; [ \"$e\" = .. ] && continue; " +
-        "if [ -d \"$e\" ]; then printf 'd\\t0\\t%s\\n' \"$e\"; " +
-        "elif [ -e \"$e\" ] || [ -L \"$e\" ]; then printf 'f\\t%s\\t%s\\n' \"$(wc -c < \"$e\" 2>/dev/null || echo 0)\" \"$e\"; fi; " +
+        "if [ -d \"$e\" ]; then printf 'd\\t0\\t%s\\t%s\\n' \"$(stat -L -c %Y -- \"$e\" 2>/dev/null || echo 0)\" \"$e\"; " +
+        "elif [ -e \"$e\" ] || [ -L \"$e\" ]; then set -- $(stat -L -c '%s %Y' -- \"$e\" 2>/dev/null || echo \"$(wc -c < \"$e\" 2>/dev/null || echo 0) 0\"); " +
+        "printf 'f\\t%s\\t%s\\t%s\\n' \"$1\" \"$2\" \"$e\"; fi; " +
         "done";
 
     /// <summary>POSIX single-quote quoting: safe for any string as one shell token.</summary>
@@ -122,11 +124,14 @@ public static class VolumeFileCommands
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>
-    /// What a path is: one line <c>d 0</c> (a folder) or <c>f &lt;bytes&gt;</c> (a file), exit 2 when there is nothing (a download sets its length from it).
+    /// What a path is: one line <c>d 0 &lt;modified&gt;</c> (a folder) or <c>f &lt;bytes&gt; &lt;modified&gt;</c> (a file; Unix seconds, 0 when unknown), exit 2
+    /// when there is nothing (a download sets its length from it).
     /// </summary>
     public static string Stat(string dockerHead, string image, FileTarget target, string relPath)
         => Head(dockerHead, image, target, readOnly: true, stdin: false)
-           + "sh -c " + ShellQuote("{ [ -e \"$1\" ] || [ -L \"$1\" ]; } || exit 2; " + (target.IsContainer ? string.Empty : GuardSelf) + "if [ -d \"$1\" ]; then echo 'd 0'; elif [ -f \"$1\" ]; then echo \"f $(wc -c < \"$1\")\"; else exit 2; fi")
+           + "sh -c " + ShellQuote("{ [ -e \"$1\" ] || [ -L \"$1\" ]; } || exit 2; " + (target.IsContainer ? string.Empty : GuardSelf)
+               + "if [ -d \"$1\" ]; then echo \"d 0 $(stat -L -c %Y -- \"$1\" 2>/dev/null || echo 0)\"; "
+               + "elif [ -f \"$1\" ]; then echo \"f $(stat -L -c '%s %Y' -- \"$1\" 2>/dev/null || echo \"$(wc -c < \"$1\") 0\")\"; else exit 2; fi")
            + " sh " + ShellQuote(TargetPath(target, relPath));
 
     /// <summary>
