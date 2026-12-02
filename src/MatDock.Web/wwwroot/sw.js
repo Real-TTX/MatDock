@@ -10,7 +10,7 @@
  *
  * Bump CACHE_VERSION to force old caches out on the next activation.
  */
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 const CACHE = "matdock-" + CACHE_VERSION;
 
 const PRECACHE = [
