@@ -2,13 +2,17 @@ using System.Text.RegularExpressions;
 
 namespace MatDock.Core.Volumes;
 
-/// <summary>What kind of storage a volume is: a folder of Docker on the host, a network share (SMB/CIFS, NFS), or another driver.</summary>
+/// <summary>
+/// What kind of storage a volume is: a folder of Docker on the host, a network share (SMB/CIFS, NFS), a folder of the host of one's own choice
+/// (<see cref="Folder"/>: Docker's local driver binds it, apiVersion 13), or another driver.
+/// </summary>
 public enum VolumeKind
 {
     Local,
     Smb,
     Nfs,
     Other,
+    Folder,
 }
 
 /// <summary>
@@ -17,8 +21,11 @@ public enum VolumeKind
 /// </summary>
 public sealed class VolumeShareInput
 {
-    /// <summary><c>local</c>, <c>smb</c> or <c>nfs</c>.</summary>
+    /// <summary><c>local</c>, <c>folder</c>, <c>smb</c> or <c>nfs</c>.</summary>
     public string? Kind { get; set; }
+
+    /// <summary>The folder of the host a <c>folder</c> volume binds (<c>/srv/photos</c>): absolute, normalized, never a place of the system.</summary>
+    public string? FolderPath { get; set; }
 
     public string? Description { get; set; }
 
@@ -69,8 +76,8 @@ public sealed record VolumeShareSettings(
 }
 
 /// <summary>
-/// The pure part of MatDock's network volumes: the options of <c>docker volume create</c> for an SMB or NFS share (the local driver mounts them on the host),
-/// the same read back, and the options with the password hidden. Docker keeps the options in its own store (root only on the host); the API never returns the
+/// The pure part of MatDock's network volumes: the options of <c>docker volume create</c> for an SMB or NFS share (the local driver mounts them on the host)
+/// or a folder of the host (bound by the local driver, <see cref="CheckFolder"/>), the same read back, and the options with the password hidden. Docker keeps the options in its own store (root only on the host); the API never returns the
 /// password, and a change without a new one takes the stored one from Docker.
 /// </summary>
 public static partial class VolumeShares
@@ -112,10 +119,11 @@ public static partial class VolumeShares
     [GeneratedRegex(@"(^|,)(password|pass)=[^,]*", RegexOptions.IgnoreCase)]
     private static partial Regex PasswordRegex();
 
-    /// <summary>The kind of a request (<c>local</c>, <c>smb</c>/<c>cifs</c>, <c>nfs</c>), or null for anything else.</summary>
+    /// <summary>The kind of a request (<c>local</c>, <c>folder</c>, <c>smb</c>/<c>cifs</c>, <c>nfs</c>), or null for anything else.</summary>
     public static VolumeKind? KindOf(string? kind) => kind?.Trim().ToLowerInvariant() switch
     {
         null or "" or "local" => VolumeKind.Local,
+        "folder" => VolumeKind.Folder,
         "smb" or "cifs" => VolumeKind.Smb,
         "nfs" => VolumeKind.Nfs,
         _ => null,
@@ -125,9 +133,11 @@ public static partial class VolumeShares
 
     /// <summary>
     /// The driver and options of <c>docker volume create</c> for <paramref name="input"/>, or the reason it is refused. <paramref name="storedPassword"/> stands in
-    /// for a blank password (a change of a saved share).
+    /// for a blank password (a change of a saved share); <paramref name="refusedFolders"/> are further places of the host a folder must not be, lie in or hold
+    /// (MatDock's own data, <see cref="CheckFolder"/>).
     /// </summary>
-    public static (string? Driver, List<(string Key, string Value)> Options, string? Error) Build(VolumeShareInput input, string? storedPassword = null)
+    public static (string? Driver, List<(string Key, string Value)> Options, string? Error) Build(VolumeShareInput input, string? storedPassword = null,
+        IReadOnlyCollection<string>? refusedFolders = null)
     {
         var options = new List<(string, string)>();
         var kind = KindOf(input.Kind);
@@ -135,6 +145,31 @@ public static partial class VolumeShares
         {
             case VolumeKind.Local:
                 return (null, options, null);
+
+            case VolumeKind.Folder:
+            {
+                var (path, error) = CheckFolder(input.FolderPath, refusedFolders);
+                if (error is not null)
+                {
+                    return (null, options, error);
+                }
+
+                if (input.ReadOnly)
+                {
+                    return (null, options, "A folder is not made read-only here: an app that only reads it mounts it read-only in its compose file (:ro).");
+                }
+
+                if (!string.IsNullOrWhiteSpace(input.Options))
+                {
+                    return (null, options, "A folder takes no further mount options.");
+                }
+
+                // docker volume create --driver local --opt type=none --opt o=bind --opt device=<path>: the folder is bound where Docker mounts the volume.
+                options.Add(("type", "none"));
+                options.Add(("o", "bind"));
+                options.Add(("device", path!));
+                return ("local", options, null);
+            }
 
             case VolumeKind.Smb:
             {
@@ -252,7 +287,7 @@ public static partial class VolumeShares
             }
 
             default:
-                return (null, options, "The kind of a volume is local, smb or nfs.");
+                return (null, options, "The kind of a volume is local, folder, smb or nfs.");
         }
     }
 
@@ -268,15 +303,30 @@ public static partial class VolumeShares
             return VolumeShareSettings.None;
         }
 
-        if (!local || type is not ("cifs" or "smb" or "smbfs" or "nfs" or "nfs4"))
-        {
-            return VolumeShareSettings.None with { Kind = VolumeKind.Other };
-        }
-
         var pairs = SplitOptions(options.TryGetValue("o", out var o) ? o : null);
         string? Get(params string[] keys) => pairs.FirstOrDefault(p => keys.Contains(p.Key, StringComparer.OrdinalIgnoreCase)).Value;
         bool Has(string key) => pairs.Any(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
         options.TryGetValue("device", out var device);
+
+        // A folder of the host bound by the local driver (type=none, o=bind), made here or by hand: the device is the folder.
+        if (local && type == "none" && (Has("bind") || Has("rbind")) && !string.IsNullOrWhiteSpace(device))
+        {
+            var rest = pairs.Where(p => !(p.Key.Equals("bind", StringComparison.OrdinalIgnoreCase) || p.Key.Equals("rbind", StringComparison.OrdinalIgnoreCase)
+                                          || p.Key.Equals("ro", StringComparison.OrdinalIgnoreCase) || p.Key.Equals("rw", StringComparison.OrdinalIgnoreCase)))
+                .Select(Join).ToList();
+            return VolumeShareSettings.None with
+            {
+                Kind = VolumeKind.Folder,
+                Path = device.Trim(),
+                ReadOnly = Has("ro"),
+                Options = rest.Count == 0 ? null : string.Join(',', rest),
+            };
+        }
+
+        if (!local || type is not ("cifs" or "smb" or "smbfs" or "nfs" or "nfs4"))
+        {
+            return VolumeShareSettings.None with { Kind = VolumeKind.Other };
+        }
 
         if (type.StartsWith("nfs", StringComparison.Ordinal))
         {
@@ -384,6 +434,148 @@ public static partial class VolumeShares
         }
 
         return result;
+    }
+
+    // ---------------------------------------------------------------- folders of the host (apiVersion 13)
+
+    /// <summary>The longest folder path taken (far below PATH_MAX: a path that long is a mistake).</summary>
+    public const int MaxFolderPathLength = 1024;
+
+    /// <summary>
+    /// Places of the system a folder volume never binds, nor anything below them, nor a folder that holds one (<c>/var</c> holds <c>/var/lib/docker</c>):
+    /// the programs, the configuration and the kernel's files of the host, Docker's own data and its socket. <c>/lib</c>, <c>/lib64</c>, … are refused by
+    /// <see cref="CheckFolder"/> too.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SystemFolders =
+    [
+        "/bin", "/boot", "/dev", "/etc", "/proc", "/root", "/run", "/sbin", "/snap", "/sys", "/usr",
+        "/var/lib/docker", "/var/lib/containerd", "/var/run", "/var/snap/docker",
+    ];
+
+    // Docker Desktop reaches the drives of Windows below /run (/run/desktop/mnt/host/c/...): a folder in a drive there is a folder of the PC, not of the system.
+    [GeneratedRegex(@"^/run/desktop/mnt/host/[a-z]/[^/]")]
+    private static partial Regex DockerDesktopDriveRegex();
+
+    /// <summary>
+    /// Checks the folder of a <c>folder</c> volume and gives it back as it is used, or the reason it is refused: absolute and normalized (no <c>.</c> or
+    /// <c>..</c> as a part, no <c>//</c>, no slash at the end), no comma (Docker's mount options are separated by commas), quote, backslash or control
+    /// character, at most <see cref="MaxFolderPathLength"/> characters; never <c>/</c>, a place of <see cref="SystemFolders"/> or <c>/lib*</c>, or one of
+    /// <paramref name="alsoRefused"/> (MatDock's own data), nor below one or holding one. Below a drive of Docker Desktop (<c>/run/desktop/mnt/host/c/…</c>)
+    /// is a folder of the PC and allowed.
+    /// </summary>
+    public static (string? Path, string? Error) CheckFolder(string? folderPath, IReadOnlyCollection<string>? alsoRefused = null)
+    {
+        var path = folderPath?.Trim() ?? string.Empty;
+        if (path.Length == 0)
+        {
+            return (null, "The folder of this machine is missing (an absolute path like /srv/photos).");
+        }
+
+        if (path.Length > MaxFolderPathLength)
+        {
+            return (null, $"The folder is longer than {MaxFolderPathLength} characters.");
+        }
+
+        if (path.Any(char.IsControl) || path.IndexOfAny([',', '\'', '"', '\\', '`']) >= 0)
+        {
+            return (null, "The folder must not contain a comma, a quote, a backslash or a line break (the mount options are separated by commas).");
+        }
+
+        if (!path.StartsWith('/'))
+        {
+            return (null, "The folder is an absolute path of this machine, starting with / (/srv/photos).");
+        }
+
+        if (path == "/")
+        {
+            return (null, "The whole disk (/) cannot be a volume: choose a folder in it (/srv/photos).");
+        }
+
+        if (path.EndsWith('/') || path.Contains("//", StringComparison.Ordinal))
+        {
+            return (null, "The folder is written without a slash at its end and without // (/srv/photos).");
+        }
+
+        if (path.Split('/').Skip(1).Any(part => part is "." or ".."))
+        {
+            return (null, "The folder must not contain . or .. as a part: name it as it is (/srv/photos).");
+        }
+
+        var desktopDrive = DockerDesktopDriveRegex().IsMatch(path);
+        foreach (var place in SystemFolders)
+        {
+            if (path == place || path.StartsWith(place + "/", StringComparison.Ordinal))
+            {
+                if (desktopDrive && place == "/run")
+                {
+                    continue;
+                }
+
+                return (null, $"The folder {path} is a place of the system ({place}): a volume there could change or break this machine. Choose a folder of your own (/srv/photos).");
+            }
+
+            if (place.StartsWith(path + "/", StringComparison.Ordinal))
+            {
+                return (null, $"The folder {path} holds a place of the system ({place}): every app with this volume would see it. Choose a folder of its own (/srv/photos).");
+            }
+        }
+
+        var top = path.Split('/')[1];
+        if (top.StartsWith("lib", StringComparison.Ordinal))
+        {
+            return (null, $"The folder {path} is a place of the system (/{top}): a volume there could change or break this machine. Choose a folder of your own (/srv/photos).");
+        }
+
+        foreach (var other in alsoRefused ?? [])
+        {
+            var place = other.Trim().TrimEnd('/');
+            if (place.Length == 0 || !place.StartsWith('/'))
+            {
+                continue;
+            }
+
+            if (path == place || path.StartsWith(place + "/", StringComparison.Ordinal) || place.StartsWith(path + "/", StringComparison.Ordinal))
+            {
+                return (null, $"The folder {path} is or holds MatDock's own data ({place}): its keys and its database stay out of every app.");
+            }
+        }
+
+        return (path, null);
+    }
+
+    /// <summary>Why a folder volume was refused after it could not be mounted: Docker's reason without its prefixes (typically the folder is not there).</summary>
+    public static string FolderUnusable(string path, string? reason)
+    {
+        var detail = (reason ?? string.Empty).Trim();
+        foreach (var prefix in new[] { "docker:", "Error response from daemon:" })
+        {
+            if (detail.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                detail = detail[prefix.Length..].Trim();
+            }
+        }
+
+        return $"The folder {path} does not exist on this machine or cannot be used: {(detail.Length == 0 ? "it could not be mounted" : detail)}";
+    }
+
+    /// <summary>
+    /// The size, the use and the free space of the filesystem of a volume from <c>df -kP</c> on its mount (<see cref="VolumeCommands.DiskFree"/>), in bytes:
+    /// the last line read from its end (the name of a share may hold spaces); null when it cannot be read.
+    /// </summary>
+    public static (long Total, long Used, long Free)? ParseDiskFree(string? output)
+    {
+        var line = (output ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .LastOrDefault(l => !l.StartsWith("Filesystem", StringComparison.OrdinalIgnoreCase));
+        var fields = line?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        static long? Number(string text)
+            => long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null;
+
+        if (fields.Length < 6 || Number(fields[^5]) is not { } total || Number(fields[^4]) is not { } used || Number(fields[^3]) is not { } free)
+        {
+            return null;
+        }
+
+        return (total * 1024, used * 1024, free * 1024);
     }
 
     // ---------------------------------------------------------------- helpers

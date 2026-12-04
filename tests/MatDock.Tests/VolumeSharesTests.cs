@@ -134,6 +134,183 @@ public class VolumeSharesTests
         Assert.Null(sizes["photos"]);
     }
 
+    // ---------------------------------------------------------------- a folder of the host (apiVersion 13)
+
+    [Fact]
+    public void A_folder_is_bound_by_the_local_driver()
+    {
+        var o = Options(new VolumeShareInput { Kind = "folder", FolderPath = " /srv/photos " });
+        Assert.Equal(new Dictionary<string, string> { ["type"] = "none", ["o"] = "bind", ["device"] = "/srv/photos" }, o);
+
+        var cmd = VolumeCommands.CreateWithOptions("photos", "local", [("type", "none"), ("o", "bind"), ("device", "/srv/my photos")], [("matdock.managedBy", "matos")]);
+        Assert.Contains("--driver local --opt type='none' --opt o='bind' --opt device='/srv/my photos' --label 'matdock.managedBy=matos' 'photos'", cmd);
+    }
+
+    [Theory]
+    [InlineData("/srv/photos")]
+    [InlineData("/mnt/disk1/media")]
+    [InlineData("/home/anna/Pictures")]
+    [InlineData("/tmp/matdock-test")]
+    [InlineData("/var/data")]
+    [InlineData("/data/photos")]
+    [InlineData("/srv/my photos/2026")]
+    [InlineData("/run/desktop/mnt/host/c/Users/anna/photos")]
+    public void Folders_of_ones_own_are_taken(string path)
+    {
+        var (checkedPath, error) = VolumeShares.CheckFolder(path);
+        Assert.Null(error);
+        Assert.Equal(path, checkedPath);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("srv/photos")]
+    [InlineData("./photos")]
+    [InlineData("C:\\photos")]
+    [InlineData("/")]
+    [InlineData("/srv/photos/")]
+    [InlineData("/srv//photos")]
+    [InlineData("/srv/../etc")]
+    [InlineData("/srv/./photos")]
+    [InlineData("/srv/photos/..")]
+    [InlineData("/srv/a,b")]
+    [InlineData("/srv/a'b")]
+    [InlineData("/srv/a\"b")]
+    [InlineData("/srv/a`b")]
+    [InlineData("/srv/a\nb")]
+    [InlineData("/srv/a\tb")]
+    [InlineData("/srv/a\0b")]
+    public void A_folder_that_is_not_absolute_and_plain_is_refused(string? path)
+        => Assert.NotNull(VolumeShares.CheckFolder(path).Error);
+
+    [Fact]
+    public void A_folder_path_has_a_sane_length()
+    {
+        Assert.Null(VolumeShares.CheckFolder("/srv/" + new string('a', VolumeShares.MaxFolderPathLength - 5)).Error);
+        Assert.NotNull(VolumeShares.CheckFolder("/srv/" + new string('a', VolumeShares.MaxFolderPathLength)).Error);
+    }
+
+    [Theory]
+    [InlineData("/bin")]
+    [InlineData("/boot/efi")]
+    [InlineData("/dev")]
+    [InlineData("/dev/sda1")]
+    [InlineData("/etc")]
+    [InlineData("/etc/ssh")]
+    [InlineData("/lib")]
+    [InlineData("/lib64")]
+    [InlineData("/lib/modules")]
+    [InlineData("/libx32")]
+    [InlineData("/proc")]
+    [InlineData("/root")]
+    [InlineData("/root/.ssh")]
+    [InlineData("/run")]
+    [InlineData("/run/docker.sock")]
+    [InlineData("/run/desktop/mnt/host/c")]
+    [InlineData("/run/desktop/mnt/host")]
+    [InlineData("/sbin")]
+    [InlineData("/sys/fs")]
+    [InlineData("/usr")]
+    [InlineData("/usr/local/bin")]
+    [InlineData("/var/lib/docker")]
+    [InlineData("/var/lib/docker/volumes/x/_data")]
+    [InlineData("/var/lib/containerd")]
+    [InlineData("/var/run")]
+    [InlineData("/var/run/docker.sock")]
+    [InlineData("/var")]
+    [InlineData("/var/lib")]
+    public void Places_of_the_system_and_the_folders_that_hold_them_are_refused(string path)
+    {
+        var error = VolumeShares.CheckFolder(path).Error;
+        Assert.NotNull(error);
+        Assert.Contains("place of the system", error);
+    }
+
+    [Fact]
+    public void MatDocks_own_data_is_refused_and_so_is_what_holds_it()
+    {
+        string[] own = ["/srv/matdock/"];
+        Assert.Contains("MatDock's own data", VolumeShares.CheckFolder("/srv/matdock", own).Error);
+        Assert.Contains("MatDock's own data", VolumeShares.CheckFolder("/srv/matdock/keys", own).Error);
+        Assert.Contains("MatDock's own data", VolumeShares.CheckFolder("/srv", own).Error);
+        Assert.Null(VolumeShares.CheckFolder("/srv/matdock2", own).Error);
+        Assert.Null(VolumeShares.CheckFolder("/srv/photos", own).Error);
+
+        // Build passes them on.
+        Assert.NotNull(VolumeShares.Build(new VolumeShareInput { Kind = "folder", FolderPath = "/srv/matdock/db" }, refusedFolders: own).Error);
+    }
+
+    [Fact]
+    public void A_folder_is_not_made_read_only_and_takes_no_options()
+    {
+        Assert.Contains("read-only", VolumeShares.Build(new VolumeShareInput { Kind = "folder", FolderPath = "/srv/photos", ReadOnly = true }).Error);
+        Assert.NotNull(VolumeShares.Build(new VolumeShareInput { Kind = "folder", FolderPath = "/srv/photos", Options = "uid=1000" }).Error);
+        Assert.NotNull(VolumeShares.Build(new VolumeShareInput { Kind = "folder" }).Error);
+        Assert.Equal(VolumeKind.Folder, VolumeShares.KindOf(" Folder "));
+        Assert.Equal("folder", VolumeShares.Name(VolumeKind.Folder));
+    }
+
+    [Fact]
+    public void A_folder_is_read_back_also_when_made_by_hand()
+    {
+        var made = Options(new VolumeShareInput { Kind = "folder", FolderPath = "/srv/photos" });
+        var s = VolumeShares.Read("local", made);
+        Assert.Equal((VolumeKind.Folder, "/srv/photos", false, (string?)null), (s.Kind, s.Path, s.ReadOnly, s.Options));
+        Assert.False(s.HasPassword);
+
+        // docker volume create -o type=none -o o=bind,ro -o device=/mnt/media (or rbind) made elsewhere.
+        var byHand = VolumeShares.Read(null, new Dictionary<string, string> { ["type"] = "none", ["o"] = "rbind,ro", ["device"] = "/mnt/media" });
+        Assert.Equal((VolumeKind.Folder, "/mnt/media", true), (byHand.Kind, byHand.Path, byHand.ReadOnly));
+
+        // type=none without bind, or without a device, is something else.
+        Assert.Equal(VolumeKind.Other, VolumeShares.Read("local", new Dictionary<string, string> { ["type"] = "none", ["device"] = "/x" }).Kind);
+        Assert.Equal(VolumeKind.Other, VolumeShares.Read("local", new Dictionary<string, string> { ["type"] = "none", ["o"] = "bind" }).Kind);
+        Assert.Equal(VolumeKind.Other, VolumeShares.Read("other-driver", made).Kind);
+    }
+
+    [Fact]
+    public void A_folder_that_cannot_be_mounted_is_said_plainly()
+    {
+        var message = VolumeShares.FolderUnusable("/srv/photos",
+            "docker: Error response from daemon: error while mounting volume '/var/lib/docker/volumes/x/_data': failed to mount local volume: mount /srv/photos:/var/lib/docker/volumes/x/_data, flags: 0x1000: no such file or directory.");
+        Assert.StartsWith("The folder /srv/photos does not exist on this machine or cannot be used: error while mounting volume", message);
+        Assert.EndsWith("no such file or directory.", message);
+    }
+
+    [Fact]
+    public void The_free_space_is_read_from_df()
+    {
+        const string local = "Filesystem           1024-blocks    Used Available Capacity Mounted on\noverlay              1055762868 22041732 979997720   2% /data\n";
+        Assert.Equal((1055762868L * 1024, 22041732L * 1024, 979997720L * 1024), VolumeShares.ParseDiskFree(local));
+
+        // The name of a share may hold spaces: the numbers are read from the end.
+        const string share = "Filesystem 1024-blocks Used Available Capacity Mounted on\r\n//nas/my photos 2000 500 1500 25% /data\r\n";
+        Assert.Equal((2000L * 1024, 500L * 1024, 1500L * 1024), VolumeShares.ParseDiskFree(share));
+
+        Assert.Null(VolumeShares.ParseDiskFree(""));
+        Assert.Null(VolumeShares.ParseDiskFree("Filesystem 1024-blocks Used Available Capacity Mounted on\n"));
+        Assert.Null(VolumeShares.ParseDiskFree("df: /data: No such file or directory"));
+    }
+
+    [Fact]
+    public void The_free_space_and_the_own_data_mount_are_asked_in_safe_commands()
+    {
+        Assert.EndsWith("run --rm --log-driver none -v 'photos':/data:ro 'busybox' df -kP /data", VolumeCommands.DiskFree("photos", "busybox"));
+        Assert.Throws<ArgumentException>(() => VolumeCommands.DiskFree("../x", "busybox"));
+
+        // Named helpers, so one that ran out of time is removed before its volume.
+        Assert.Contains("run --rm --log-driver none --name 'matdock-space-", VolumeCommands.DiskFree("photos", "busybox", "docker", VolumeCommands.HelperName("space")));
+        Assert.Contains("run --rm --log-driver none --name 'matdock-test-", VolumeCommands.TestMount("photos", "busybox", "docker", VolumeCommands.HelperName("test")));
+
+        var id = new string('a', 64);
+        Assert.EndsWith("docker inspect --type container --format '{{range .Mounts}}{{if eq .Destination \"/data\"}}{{.Type}} {{.Source}}{{end}}{{end}}' " + id,
+            VolumeCommands.MountSource(id, "/data"));
+        Assert.Throws<ArgumentException>(() => VolumeCommands.MountSource("x; rm -rf /", "/data"));
+        Assert.Throws<ArgumentException>(() => VolumeCommands.MountSource(id, "/data' ; x"));
+    }
+
     [Fact]
     public void Labels_go_into_the_create_command_quoted()
     {
