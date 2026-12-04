@@ -33,9 +33,10 @@ public sealed record VolumeInfo(
 }
 
 /// <summary>
-/// The volumes of an environment for the API (<c>/api/v1/volumes</c>): the list with users and sizes, a local volume or a network share (SMB, NFS) made with the
-/// mark of the tool that asked, a share changed (removed and made again with the same name, while no container uses it: the data lies on the share), a test
-/// that mounts it in a throwaway helper, and the removal of a volume no container uses.
+/// The volumes of an environment for the API (<c>/api/v1/volumes</c>): the list with users and sizes, a local volume, a network share (SMB, NFS) or a folder of
+/// the host (apiVersion 13: mounted once at once, refused when it is not there) made with the mark of the tool that asked, a share or folder changed (removed and
+/// made again with the same name, while no container uses it: the data lies on the share or in the folder), a test that mounts it in a throwaway helper, the free
+/// space of its filesystem, and the removal of a volume no container uses (the files of a share or a folder stay where they are).
 /// </summary>
 public sealed class VolumeInventory
 {
@@ -43,13 +44,16 @@ public sealed class VolumeInventory
     private readonly EnvironmentService _environments;
     private readonly MatDockOptions _options;
     private readonly ILogger<VolumeInventory> _logger;
+    private readonly SelfContainer? _self;
 
-    public VolumeInventory(IHostSessionFactory sessions, EnvironmentService environments, IOptions<MatDockOptions> options, ILogger<VolumeInventory> logger)
+    public VolumeInventory(IHostSessionFactory sessions, EnvironmentService environments, IOptions<MatDockOptions> options, ILogger<VolumeInventory> logger,
+        SelfContainer? self = null)
     {
         _sessions = sessions;
         _environments = environments;
         _options = options.Value;
         _logger = logger;
+        _self = self;
     }
 
     /// <summary>Every volume with the containers that mount it; <paramref name="sizes"/> asks Docker for the sizes too (it reads the disk).</summary>
@@ -137,17 +141,82 @@ public sealed class VolumeInventory
                 return (false, $"A volume \"{name}\" exists already.");
             }
 
+            var folder = VolumeShares.KindOf(input.Kind) == VolumeKind.Folder;
+            if (folder && VolumeShares.CheckFolder(input.FolderPath, await RefusedFoldersAsync(env, client, head, ct)).Error is { } refused)
+            {
+                return (false, refused);
+            }
+
             var result = await RunAsync(client, VolumeCommands.CreateWithOptions(name, driver, options, labels, head), ct);
-            return result.ExitStatus == 0
-                ? (true, $"Volume \"{name}\" created.")
-                : (false, DockerErrorMessages.InterpretDockerError(result.StdErr, result.StdOut));
+            if (result.ExitStatus != 0)
+            {
+                if (folder)
+                {
+                    // A create that ran out of time may still have made it; a folder volume is only kept when it could be mounted.
+                    await RunAsync(client, VolumeCommands.RemoveVolumes([name], head), CancellationToken.None);
+                }
+
+                return (false, DockerErrorMessages.InterpretDockerError(result.StdErr, result.StdOut));
+            }
+
+            if (!folder)
+            {
+                return (true, $"Volume \"{name}\" created.");
+            }
+
+            // Docker binds the folder only when a container mounts the volume: mounted once now, a folder that is not there is said at once, not at the
+            // start of an app. MatDock never makes the folder on the host.
+            var path = options.First(o => o.Key == "device").Value;
+            var (mounted, reason) = await MountTestAsync(client, head, name, ct);
+            if (mounted)
+            {
+                return (true, $"Volume \"{name}\" created on the folder {path}.");
+            }
+
+            await RunAsync(client, VolumeCommands.RemoveVolumes([name], head), CancellationToken.None);
+            return (false, VolumeShares.FolderUnusable(path, reason));
         }
     }
 
     /// <summary>
-    /// Changes a share: it is removed and made again with the same name (a volume's options cannot change), so the containers that name it find it. Only a share
-    /// with <paramref name="managedBy"/>'s mark and while no container uses it; a blank password keeps the stored one. When the new one cannot be made, the old one
-    /// comes back.
+    /// The space of the filesystem a volume lives on (a local volume: the disk of Docker's data; a share: the share; a folder: the disk of the folder), from
+    /// <c>df</c> in a helper that mounts it read-only. Null for a volume that is not there; an error when it cannot be mounted or read.
+    /// </summary>
+    public async Task<(bool Found, (long Total, long Used, long Free)? Space, string? Error)> SpaceAsync(DockerEnvironment env, string name, CancellationToken ct = default)
+    {
+        if (!VolumeCommands.IsValidVolumeName(name))
+        {
+            return (false, null, null);
+        }
+
+        var (head, client) = await ConnectAsync(env, ct);
+        using (client)
+        {
+            // docker run -v would make a volume that is not there.
+            var exists = await RunAsync(client, VolumeCommands.Inspect(name, head), ct);
+            if (exists.ExitStatus != 0)
+            {
+                return (false, null, null);
+            }
+
+            var helper = VolumeCommands.HelperName("space");
+            var df = await RunAsync(client, VolumeCommands.DiskFree(name, _options.HelperImage, head, helper), ct, HelperTimeout);
+            if (df.ExitStatus != 0)
+            {
+                await RunAsync(client, VolumeCommands.RemoveHelper(helper, head), CancellationToken.None);
+                return (true, null, DockerErrorMessages.FirstLine(df.StdErr) ?? DockerErrorMessages.FirstLine(df.StdOut) ?? "The volume could not be mounted.");
+            }
+
+            return VolumeShares.ParseDiskFree(df.StdOut) is { } space
+                ? (true, space, null)
+                : (true, null, "The free space of the volume could not be read.");
+        }
+    }
+
+    /// <summary>
+    /// Changes a share or a folder: it is removed and made again with the same name (a volume's options cannot change), so the containers that name it find it.
+    /// Only one with <paramref name="managedBy"/>'s mark and while no container uses it; a blank password keeps the stored one. When the new one cannot be made
+    /// (a folder that is not there), the old one comes back. The data stays where it is (on the share, in the old folder): nothing is copied.
     /// </summary>
     public async Task<(bool Ok, int Status, string Message)> ReplaceAsync(DockerEnvironment env, string name, VolumeShareInput input, string? managedBy, CancellationToken ct = default)
     {
@@ -163,9 +232,9 @@ public sealed class VolumeInventory
         }
 
         var kind = current.Settings.Kind;
-        if (kind is not (VolumeKind.Smb or VolumeKind.Nfs))
+        if (kind is not (VolumeKind.Smb or VolumeKind.Nfs or VolumeKind.Folder))
         {
-            return (false, 409, "Only a network share is changed; a local volume keeps its settings (its data lies in it).");
+            return (false, 409, "Only a network share or a folder is changed; a local volume keeps its settings (its data lies in it).");
         }
 
         if (VolumeShares.KindOf(input.Kind) is { } wanted && input.Kind is not null && wanted != kind)
@@ -243,15 +312,24 @@ public sealed class VolumeInventory
         var (head, client) = await ConnectAsync(env, ct);
         using (client)
         {
+            var folder = VolumeShares.KindOf(input.Kind) == VolumeKind.Folder;
+            if (folder && VolumeShares.CheckFolder(input.FolderPath, await RefusedFoldersAsync(env, client, head, ct)).Error is { } refused)
+            {
+                return (false, refused);
+            }
+
             var created = await RunAsync(client, VolumeCommands.CreateWithOptions(name, driver, options, [("matdock.test", "true")], head), ct);
             if (created.ExitStatus != 0)
             {
+                // A create that ran out of time may still have made it.
+                await RunAsync(client, VolumeCommands.RemoveVolumes([name], head), CancellationToken.None);
                 return (false, DockerErrorMessages.InterpretDockerError(created.StdErr, created.StdOut));
             }
 
             try
             {
-                return await MountTestAsync(client, head, name, ct);
+                var (ok, message) = await MountTestAsync(client, head, name, ct);
+                return ok || !folder ? (ok, message) : (false, VolumeShares.FolderUnusable(options.First(o => o.Key == "device").Value, message));
             }
             finally
             {
@@ -386,11 +464,22 @@ public sealed class VolumeInventory
 
     // ---------------------------------------------------------------- plumbing
 
+    /// <summary>How long a helper that mounts a volume may take (a share far away, or a folder of Windows under Docker Desktop, mounts slowly).</summary>
+    private TimeSpan HelperTimeout => TimeSpan.FromSeconds(Math.Max(120, _options.SshTimeoutSeconds));
+
     private async Task<(bool Ok, string Message)> MountTestAsync(IHostSession client, string head, string volume, CancellationToken ct)
     {
-        var result = await RunAsync(client, VolumeCommands.TestMount(volume, _options.HelperImage, head), ct, TimeSpan.FromSeconds(Math.Max(60, _options.SshTimeoutSeconds)));
+        var helper = VolumeCommands.HelperName("test");
+        var result = await RunAsync(client, VolumeCommands.TestMount(volume, _options.HelperImage, head, helper), ct, HelperTimeout);
         if (result.ExitStatus != 0)
         {
+            // A helper the time ran out for still holds the volume: it goes first, so the volume can be removed.
+            await RunAsync(client, VolumeCommands.RemoveHelper(helper, head), CancellationToken.None);
+            if (result.ExitStatus == -1 && string.IsNullOrWhiteSpace(result.StdErr))
+            {
+                return (false, $"The mount did not finish within {HelperTimeout.TotalSeconds:0} seconds.");
+            }
+
             var reason = DockerErrorMessages.FirstLine(result.StdErr) ?? DockerErrorMessages.FirstLine(result.StdOut) ?? "The share could not be mounted.";
             return (false, reason);
         }
@@ -402,6 +491,44 @@ public sealed class VolumeInventory
         return parts[0] == "WRITABLE"
             ? (true, $"Mounted: {entries} at the top, writable.")
             : (true, $"Mounted: {entries} at the top, read-only (nothing can be written there).");
+    }
+
+    /// <summary>
+    /// MatDock's own data as a folder of the host of <paramref name="env"/>, which no folder volume may be, lie in or hold: on the local environment the folder
+    /// of the host bound at the data path of MatDock's container (a named volume lies below <c>/var/lib/docker</c>, refused anyway), or the data path itself
+    /// when MatDock does not run in a container. Empty for other environments, and when it cannot be told.
+    /// </summary>
+    private async Task<IReadOnlyCollection<string>> RefusedFoldersAsync(DockerEnvironment env, IHostSession client, string head, CancellationToken ct)
+    {
+        if (env.ConnectionType != ConnectionType.Local)
+        {
+            return [];
+        }
+
+        var dataPath = (_options.DataPath ?? string.Empty).Trim();
+        dataPath = dataPath.Length > 1 ? dataPath.TrimEnd('/') : dataPath;
+        if (!dataPath.StartsWith('/'))
+        {
+            return [];
+        }
+
+        if (_self?.Id is not { } id)
+        {
+            // In a container whose id could not be told the data path is not a folder of the host.
+            return File.Exists("/.dockerenv") ? [] : [dataPath];
+        }
+
+        try
+        {
+            var result = await RunAsync(client, VolumeCommands.MountSource(id, dataPath, head), ct);
+            var line = result.ExitStatus == 0 ? DockerErrorMessages.FirstLine(result.StdOut) : null;
+            return line is not null && line.StartsWith("bind /", StringComparison.Ordinal) ? [line["bind ".Length..].Trim()] : [];
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogDebug(ex, "The source of MatDock's data folder could not be asked for.");
+            return [];
+        }
     }
 
     private async Task<(string Head, IHostSession Client)> ConnectAsync(DockerEnvironment env, CancellationToken ct)

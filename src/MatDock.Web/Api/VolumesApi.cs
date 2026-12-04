@@ -14,6 +14,10 @@ public sealed class VolumeBody
 
     public string? Kind { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>The folder of the host a <c>folder</c> volume binds (apiVersion 13).</summary>
+    public string? FolderPath { get; set; }
+
     public string? SmbHost { get; set; }
     public string? SmbShare { get; set; }
     public string? SmbPath { get; set; }
@@ -31,6 +35,7 @@ public sealed class VolumeBody
     {
         Kind = Kind,
         Description = Description,
+        FolderPath = FolderPath,
         SmbHost = SmbHost,
         SmbShare = SmbShare,
         SmbPath = SmbPath,
@@ -67,7 +72,8 @@ public sealed class VolumeTransferBody
 /// <summary>
 /// <c>/api/v1/volumes</c> (apiVersion 9): the volumes of an environment with their users, sizes and share settings (never a password), local volumes and
 /// network shares (SMB/CIFS, NFS) made, changed, tested and removed, and the files of a volume: list, read, download, upload, new folder, move, delete. Every
-/// path stays inside the volume (no <c>..</c>, no link out of it: <see cref="VolumeFileCommands"/>).
+/// path stays inside the volume (no <c>..</c>, no link out of it: <see cref="VolumeFileCommands"/>). apiVersion 13: a folder of the host as a volume
+/// (<c>kind: folder</c>, <c>folderPath</c>) and the free space of the filesystem of a volume (<c>GET /volumes/{name}/space</c>).
 /// </summary>
 public static class VolumesApi
 {
@@ -78,11 +84,12 @@ public static class VolumesApi
     {
         api.MapGet("/volumes", ListAsync).WithSummary("The volumes of an environment: kind, users, share settings without the password; ?size=true adds the sizes.");
         api.MapGet("/volumes/{name}", GetAsync).WithSummary("One volume (?size=true with its size).");
-        api.MapPost("/volumes", CreateAsync).WithSummary("Makes a local volume or a network share (SMB, NFS) with a mark.");
-        api.MapPut("/volumes/{name}", ReplaceAsync).WithSummary("Changes a share no container uses (made again with the same name; a blank password keeps the stored one).");
+        api.MapPost("/volumes", CreateAsync).WithSummary("Makes a local volume, a folder of the host or a network share (SMB, NFS) with a mark.");
+        api.MapPut("/volumes/{name}", ReplaceAsync).WithSummary("Changes a share or a folder no container uses (made again with the same name; a blank password keeps the stored one).");
         api.MapDelete("/volumes/{name}", RemoveAsync).WithSummary("Removes a volume no container uses (?managedBy= only one with that mark).");
-        api.MapPost("/volumes/test", TestInputAsync).WithSummary("Mounts the settings of a share once in a helper: does it work, can it be written.");
+        api.MapPost("/volumes/test", TestInputAsync).WithSummary("Mounts the settings of a share or a folder once in a helper: does it work, can it be written.");
         api.MapPost("/volumes/{name}/test", TestAsync).WithSummary("Mounts a saved volume in a helper: does it work, can it be written.");
+        api.MapGet("/volumes/{name}/space", SpaceAsync).WithSummary("The size, use and free space of the filesystem the volume lives on (apiVersion 13).");
 
         api.MapGet("/volumes/{name}/files", ListFilesAsync).WithSummary("The entries of a folder of the volume (?path=).");
         api.MapGet("/volumes/{name}/files/stat", StatAsync).WithSummary("Whether a path is a folder or a file, and its size.");
@@ -132,8 +139,28 @@ public static class VolumesApi
             nfsServer = s.Kind == VolumeKind.Nfs ? s.Host : null,
             nfsPath = s.Kind == VolumeKind.Nfs ? s.Path : null,
             nfsVersion = s.Kind == VolumeKind.Nfs ? s.Version : null,
+            folderPath = s.Kind == VolumeKind.Folder ? s.Path : null,
             extraOptions = s.Options,
         };
+    }
+
+    private static async Task<IResult> SpaceAsync(HttpContext http, string name, EnvironmentService environments, VolumeInventory inventory)
+    {
+        var (env, error) = await VolumeAsync(http, name, environments);
+        if (env is null)
+        {
+            return error!;
+        }
+
+        var (found, space, spaceError) = await inventory.SpaceAsync(env, name, http.RequestAborted);
+        if (!found)
+        {
+            return ApiResults.NotFound($"Volume '{name}' not found.");
+        }
+
+        return space is { } s
+            ? ApiResults.Ok(new { totalBytes = s.Total, usedBytes = s.Used, freeBytes = s.Free })
+            : ApiResults.BadGateway(spaceError ?? "The free space of the volume could not be read.");
     }
 
     private static async Task<IResult> ListAsync(HttpContext http, bool? size, EnvironmentService environments, VolumeInventory inventory)

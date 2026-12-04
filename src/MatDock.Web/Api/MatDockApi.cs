@@ -24,8 +24,11 @@ public static class MatDockApi
     /// FTP/FTPS targets, bundle schedules with a cron (CRON_TZ), by hand only, a list of stacks, volumes alone, keep daily/weekly/monthly, the last
     /// run (ok, bytes, running) and POST /backup-schedules/{name}/run; bundles with their schedule and volume archives; /volume-backups. 11: the file
     /// manager of MatOS: the time an entry was changed, a part of a file (Range), an upload in parts (append), copy within a volume, copy or move between
-    /// volumes (POST /volumes/transfer), a zip of files and folders and a search below a folder).</summary>
-    public const int ApiVersion = 12;
+    /// volumes (POST /volumes/transfer), a zip of files and folders and a search below a folder. 12: the update details of MatOS: why an image could not
+    /// be compared, the images in the update overview, a check of named stacks only. 13: a folder of the host as a volume (kind folder with folderPath:
+    /// the local driver binds it, the path checked, mounted once when it is made and refused when it is not there; read back from type=none, o=bind,
+    /// also for one made by hand; tested and changed like a share) and GET /volumes/{name}/space, the size and free space of the filesystem of a volume).</summary>
+    public const int ApiVersion = 13;
 
     public const string BasePath = "/api/v1";
 

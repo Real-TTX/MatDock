@@ -187,9 +187,10 @@ public static partial class VolumeCommands
 
     /// <summary>
     /// Mounts <paramref name="volume"/> into a throwaway helper and lists it; then a file is written and removed. Prints <c>WRITABLE</c> or <c>READONLY</c>
-    /// and the number of entries at the top; a mount that fails exits non-zero with Docker's reason.
+    /// and the number of entries at the top; a mount that fails exits non-zero with Docker's reason. <paramref name="containerName"/> (<see cref="HelperName"/>)
+    /// names the helper, so a test that ran out of time can remove it (<see cref="RemoveHelper"/>) before its volume.
     /// </summary>
-    public static string TestMount(string volume, string image, string dockerHead = "docker")
+    public static string TestMount(string volume, string image, string dockerHead = "docker", string? containerName = null)
     {
         if (!IsValidVolumeName(volume) || !IsValidImage(image))
         {
@@ -198,7 +199,39 @@ public static partial class VolumeCommands
 
         const string script = "ls -A /data > /dev/null || exit 3; n=$(ls -A /data | wc -l); f=/data/.matdock-test-$$; "
             + "if ( echo test > \"$f\" ) 2>/dev/null && rm -f -- \"$f\"; then echo \"WRITABLE $n\"; else echo \"READONLY $n\"; fi";
-        return PathPrefix + dockerHead + " run --rm --log-driver none -v '" + volume + "':/data " + VolumeFileCommands.ShellQuote(image) + " sh -c " + VolumeFileCommands.ShellQuote(script);
+        return PathPrefix + dockerHead + " run --rm --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data "
+            + VolumeFileCommands.ShellQuote(image) + " sh -c " + VolumeFileCommands.ShellQuote(script);
+    }
+
+    /// <summary>
+    /// The filesystem <paramref name="volume"/> lives on, as <c>df -kP</c> sees it in a throwaway helper that mounts it read-only (sizes in KiB; the last line
+    /// is the volume's, <see cref="VolumeShares.ParseDiskFree"/>). The caller makes sure the volume exists first: <c>docker run -v</c> would make a missing one.
+    /// </summary>
+    public static string DiskFree(string volume, string image, string dockerHead = "docker", string? containerName = null)
+    {
+        EnsureValid(volume, image);
+        return PathPrefix + dockerHead + " run --rm --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data:ro "
+            + VolumeFileCommands.ShellQuote(image) + " df -kP /data";
+    }
+
+    /// <summary>
+    /// Where the folder <paramref name="dataPath"/> of MatDock's own container <paramref name="containerId"/> comes from: <c>bind /srv/matdock</c> for a folder of
+    /// the host, <c>volume …</c> for a volume, nothing when it is not a mount.
+    /// </summary>
+    public static string MountSource(string containerId, string dataPath, string dockerHead = "docker")
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(containerId ?? string.Empty, "^[0-9a-f]{12,64}\\z"))
+        {
+            throw new ArgumentException($"Invalid container id: '{containerId}'.", nameof(containerId));
+        }
+
+        if (!System.Text.RegularExpressions.Regex.IsMatch(dataPath ?? string.Empty, "^/[A-Za-z0-9_./-]*\\z"))
+        {
+            throw new ArgumentException($"Invalid path: '{dataPath}'.", nameof(dataPath));
+        }
+
+        var format = "{{range .Mounts}}{{if eq .Destination \"" + dataPath + "\"}}{{.Type}} {{.Source}}{{end}}{{end}}";
+        return PathPrefix + dockerHead + " inspect --type container --format " + VolumeFileCommands.ShellQuote(format) + " " + containerId;
     }
 
     /// <summary>
