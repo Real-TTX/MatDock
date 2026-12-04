@@ -320,6 +320,38 @@ public sealed class NetworksApiTests
     }
 
     [Fact]
+    public async Task A_network_removed_while_the_list_is_read_leaves_the_others()
+    {
+        var (site, docker, api) = Start();
+        using (site)
+        {
+            // `network ls` named a network that a compose down removed before `network inspect`: Docker prints the others and exits 1.
+            site.Hosts.PartlyFails = command => command.Contains("network ls -q --no-trunc", StringComparison.Ordinal)
+                ? "Error response from daemon: network 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f not found"
+                : null;
+
+            var list = await ReadAsync(await api.GetAsync("/api/v1/networks"));
+            Assert.Equal(["bridge", "host", "matos", "other", "shop_default"], list.EnumerateArray().Select(n => n.GetProperty("name").GetString()));
+
+            // The changes list first too: they still work.
+            docker.Networks.Add(new("media", MediaId, new() { ["matdock.managedBy"] = "matos" }));
+            docker.Running["matos-jellyfin-web"] = new() { ["matos-jellyfin_default"] = "10.253.1.2" };
+            var connected = await ReadAsync(await api.PostAsync("/api/v1/networks/media/connect", Json(new { container = "matos-jellyfin-web" })));
+            Assert.True(connected.GetProperty("changed").GetBoolean());
+
+            // The older CLI's words are the same thing.
+            site.Hosts.PartlyFails = command => command.Contains("network ls -q --no-trunc", StringComparison.Ordinal) ? "Error: No such network: 9f9f9f9f" : null;
+            await ReadAsync(await api.GetAsync("/api/v1/networks/matos"));
+
+            // Any other error is still one.
+            site.Hosts.PartlyFails = command => command.Contains("network ls -q --no-trunc", StringComparison.Ordinal)
+                ? "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"
+                : null;
+            await ReadAsync(await api.GetAsync("/api/v1/networks"), HttpStatusCode.BadGateway);
+        }
+    }
+
+    [Fact]
     public async Task A_read_key_may_look_but_not_change()
     {
         var (site, _, _) = Start();

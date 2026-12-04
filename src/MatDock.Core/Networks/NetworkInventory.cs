@@ -303,6 +303,35 @@ public sealed class NetworkInventory
 
     // ---------------------------------------------------------------- parsing (public for the tests)
 
+    /// <summary>
+    /// Whether a failed <c>docker network inspect</c> of every network still answered: a network removed between <c>network ls</c> and
+    /// <c>network inspect</c> makes Docker exit 1 while it still prints the others. Usable when stdout is a JSON array and every line of the error says
+    /// that a network is missing; any other error is a real one.
+    /// </summary>
+    public static bool InspectUsable(string stdOut, string stdErr)
+    {
+        var lines = (stdErr ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length == 0 || !lines.All(IsMissingNetwork) || string.IsNullOrWhiteSpace(stdOut))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(stdOut);
+            return doc.RootElement.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // "Error: No such network: <id>" (older CLIs) or "Error response from daemon: network <id> not found" (newer ones).
+    private static bool IsMissingNetwork(string line)
+        => line.Contains("No such network", StringComparison.OrdinalIgnoreCase)
+           || (line.Contains("network ", StringComparison.OrdinalIgnoreCase) && line.EndsWith(" not found", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The networks of <c>docker network inspect</c> (a JSON array): the first IPv4 subnet and gateway, the labels, the running containers with their IPv4.</summary>
     public static IReadOnlyList<NetworkInfo> ParseInspect(string json)
     {
@@ -489,7 +518,13 @@ public sealed class NetworkInventory
         var inspect = await RunAsync(client, NetworkCommands.InspectAll(head), ct, TimeSpan.FromSeconds(60));
         if (inspect.ExitStatus != 0)
         {
-            throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(inspect.StdErr, inspect.StdOut));
+            if (!InspectUsable(inspect.StdOut, inspect.StdErr))
+            {
+                throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(inspect.StdErr, inspect.StdOut));
+            }
+
+            // A network went away between `network ls` and `network inspect` (a compose down elsewhere): the others are still right.
+            _logger.LogDebug("A network was removed while the networks were read: {Error}", inspect.StdErr);
         }
 
         var ps = await RunAsync(client, NetworkCommands.ContainerNetworks(head), ct, TimeSpan.FromSeconds(30));

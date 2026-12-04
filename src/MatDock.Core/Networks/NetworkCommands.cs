@@ -183,7 +183,8 @@ public static partial class NetworkCommands
         return sb.ToString();
     }
 
-    /// <summary>Every network as <c>docker network inspect</c> says it (one JSON array with the addresses, the labels and the running containers), <c>[]</c> without networks.</summary>
+    /// <summary>Every network as <c>docker network inspect</c> says it (one JSON array with the addresses, the labels and the running containers), <c>[]</c> without networks.
+    /// A network removed between <c>ls</c> and <c>inspect</c> makes it exit 1 with the others still printed (<see cref="NetworkInventory.InspectUsable"/>).</summary>
     public static string InspectAll(string dockerHead = "docker")
         => VolumeCommands.PathPrefix + "ids=$(" + dockerHead + " network ls -q --no-trunc) || exit 1; if [ -z \"$ids\" ]; then echo '[]'; else "
            + dockerHead + " network inspect $ids; fi";

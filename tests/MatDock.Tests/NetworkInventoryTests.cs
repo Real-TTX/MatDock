@@ -189,6 +189,27 @@ public sealed class NetworkInventoryTests
     public void Nothing_readable_is_no_networks(string json)
         => Assert.Empty(NetworkInventory.ParseInspect(json));
 
+    [Theory]
+    [InlineData("Error response from daemon: network 9f9f not found")]
+    [InlineData("Error: No such network: 9f9f")]
+    [InlineData("Error: No such network: 9f9f\nError response from daemon: network 8e8e not found\n")]
+    public void A_network_gone_between_ls_and_inspect_leaves_the_others_usable(string error)
+    {
+        Assert.True(NetworkInventory.InspectUsable(Inspect, error));
+        Assert.True(NetworkInventory.InspectUsable("[]", error));
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("", "Error: No such network: 9f9f")]
+    [InlineData("not json", "Error: No such network: 9f9f")]
+    [InlineData("{}", "Error: No such network: 9f9f")]
+    [InlineData(Inspect, "")]
+    [InlineData(Inspect, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?")]
+    [InlineData(Inspect, "Error: No such network: 9f9f\npermission denied while trying to connect to the Docker daemon socket")]
+    public void Any_other_failure_of_inspect_is_an_error(string stdOut, string error)
+        => Assert.False(NetworkInventory.InspectUsable(stdOut, error));
+
     [Fact]
     public void The_stopped_containers_are_added_without_an_address()
     {
