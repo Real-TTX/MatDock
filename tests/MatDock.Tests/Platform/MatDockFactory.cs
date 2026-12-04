@@ -244,6 +244,9 @@ public sealed class FakeHostSessionFactory : IHostSessionFactory
     /// <summary>When set and true for a command, the command fails (exit status 1, the answer as its error).</summary>
     public Func<string, bool>? Fails { get; set; }
 
+    /// <summary>When set and not null for a command, the command exits 1 with this error and still prints its answer (Docker's way when it found only a part).</summary>
+    public Func<string, string?>? PartlyFails { get; set; }
+
     /// <summary>When true, a command that streams (<c>BufferOutput = false</c>) reads its answer from <see cref="IHostCommand.OutputStream"/> too (off by default: the
     /// tests from before saw an empty stream there).</summary>
     public bool StreamResults { get; set; }
@@ -266,7 +269,7 @@ public sealed class FakeHostSessionFactory : IHostSessionFactory
 
             var result = hosts.Respond?.Invoke(command)
                 ?? (command.Contains(" ps -a", StringComparison.Ordinal) ? string.Join("\n", hosts.Containers) : string.Empty);
-            return new Command(result, hosts.Fails?.Invoke(command) == true, hosts);
+            return new Command(result, hosts.Fails?.Invoke(command) == true, hosts, hosts.PartlyFails?.Invoke(command));
         }
 
         public void Dispose()
@@ -274,15 +277,15 @@ public sealed class FakeHostSessionFactory : IHostSessionFactory
         }
     }
 
-    private sealed class Command(string result, bool fails, FakeHostSessionFactory hosts) : IHostCommand
+    private sealed class Command(string result, bool fails, FakeHostSessionFactory hosts, string? partError = null) : IHostCommand
     {
         private Stream? _output;
 
         public TimeSpan CommandTimeout { get; set; }
 
-        public int? ExitStatus => fails ? 1 : 0;
+        public int? ExitStatus => fails || partError is not null ? 1 : 0;
 
-        public string Error => fails ? (string.IsNullOrEmpty(result) ? "simulated failure" : result) : string.Empty;
+        public string Error => fails ? (string.IsNullOrEmpty(result) ? "simulated failure" : result) : partError ?? string.Empty;
 
         public string Result => fails ? string.Empty : result;
 

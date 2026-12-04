@@ -110,6 +110,100 @@ public static partial class NetworkCommands
     public static string Disconnect(string network, string container, string dockerHead = "docker")
         => ConnectVerb("disconnect", network, container, dockerHead);
 
+    /// <summary>The same, with <c>-f</c> when <paramref name="force"/> is set (Docker drops the endpoint even when the container cannot answer).</summary>
+    public static string Disconnect(string network, string container, bool force, string dockerHead = "docker")
+        => force
+            ? ConnectVerb("disconnect", network, container, dockerHead).Replace(" network disconnect ", " network disconnect -f ", StringComparison.Ordinal)
+            : ConnectVerb("disconnect", network, container, dockerHead);
+
+    // ---------------------------------------------------------------- the networks API (apiVersion 14)
+
+    /// <summary>The label with the mark of the tool that made a network (the same mark as on volumes).</summary>
+    public const string ManagedByLabel = "matdock.managedBy";
+
+    /// <summary>The label with one line of words about a network.</summary>
+    public const string DescriptionLabel = "matdock.description";
+
+    /// <summary>The label compose puts on the networks of a project.</summary>
+    public const string ComposeProjectLabel = "com.docker.compose.project";
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_.-]{0,62}\z")]
+    private static partial Regex NewNameRegex();
+
+    [GeneratedRegex(@"^[a-zA-Z0-9_.-]{1,64}\z")]
+    private static partial Regex ManagedByRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z")]
+    private static partial Regex LabelKeyRegex();
+
+    /// <summary>A name the API gives a new network: lowercase letters, digits and - _ ., starting with a letter or a digit, at most 63 characters.</summary>
+    public static bool IsValidNewName(string? name) => !string.IsNullOrEmpty(name) && NewNameRegex().IsMatch(name);
+
+    /// <summary>The mark of the tool that made a network: letters, digits and . _ -, at most 64 characters.</summary>
+    public static bool IsValidManagedBy(string? managedBy) => !string.IsNullOrEmpty(managedBy) && ManagedByRegex().IsMatch(managedBy);
+
+    /// <summary>
+    /// Makes a bridge network with labels: <c>network create --driver bridge [--internal] [--subnet ..] [--gateway ..] --label 'k=v' .. 'name'</c>.
+    /// The name, the addresses and the label keys are checked, the label values quoted.
+    /// </summary>
+    public static string CreateBridge(string name, bool @internal, NetworkIpam? ipam, IReadOnlyList<(string Key, string Value)> labels, string dockerHead = "docker")
+    {
+        if (!IsValidNetworkRef(name))
+        {
+            throw new ArgumentException($"Invalid network name: '{name}'.", nameof(name));
+        }
+        if (ipam is not null && ipam.Problem("bridge") is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(ipam));
+        }
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append(VolumeCommands.PathPrefix).Append(dockerHead).Append(" network create --driver bridge");
+        if (@internal)
+        {
+            sb.Append(" --internal");
+        }
+
+        if (ipam is { IsEmpty: false })
+        {
+            sb.Append(ipam.Arguments());
+        }
+
+        foreach (var (key, value) in labels)
+        {
+            if (!LabelKeyRegex().IsMatch(key ?? string.Empty))
+            {
+                throw new ArgumentException($"Invalid label: '{key}'.", nameof(labels));
+            }
+
+            sb.Append(" --label ").Append(VolumeFileCommands.ShellQuote(key + "=" + (value ?? string.Empty)));
+        }
+
+        sb.Append(" '").Append(name).Append('\'');
+        return sb.ToString();
+    }
+
+    /// <summary>Every network as <c>docker network inspect</c> says it (one JSON array with the addresses, the labels and the running containers), <c>[]</c> without networks.
+    /// A network removed between <c>ls</c> and <c>inspect</c> makes it exit 1 with the others still printed (<see cref="NetworkInventory.InspectUsable"/>).</summary>
+    public static string InspectAll(string dockerHead = "docker")
+        => VolumeCommands.PathPrefix + "ids=$(" + dockerHead + " network ls -q --no-trunc) || exit 1; if [ -z \"$ids\" ]; then echo '[]'; else "
+           + dockerHead + " network inspect $ids; fi";
+
+    /// <summary>Every container (running or not) with the names of its networks: <c>name&lt;TAB&gt;net1,net2</c> per line (a stopped container keeps its networks).</summary>
+    public static string ContainerNetworks(string dockerHead = "docker")
+        => VolumeCommands.PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Networks}}'";
+
+    /// <summary>One container's name and the names of its networks, <c>/name net1 net2</c>; fails when there is no such container.</summary>
+    public static string ContainerNetworksOf(string container, string dockerHead = "docker")
+    {
+        if (!IsValidNetworkRef(container))
+        {
+            throw new ArgumentException($"Invalid container id/name: '{container}'.", nameof(container));
+        }
+
+        return VolumeCommands.PathPrefix + dockerHead + " container inspect '" + container + "' --format '{{.Name}}{{range $k, $v := .NetworkSettings.Networks}} {{$k}}{{end}}'";
+    }
+
     private static string ConnectVerb(string verb, string network, string container, string dockerHead)
     {
         if (!IsValidNetworkRef(network))
