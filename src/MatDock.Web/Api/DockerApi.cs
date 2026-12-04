@@ -12,7 +12,7 @@ public sealed class PullImageBody
 }
 
 /// <summary>
-/// <c>/api/v1</c> for the engine itself: the environments, and the containers, images, volumes, networks and events of one environment
+/// <c>/api/v1</c> for the engine itself: the environments, and the containers, images, volumes and events of one environment (the networks: <see cref="NetworksApi"/>)
 /// (<c>?environment=</c> id or name, the local one without it). The same services as the pages; what a page refuses, this refuses too.
 /// </summary>
 public static class DockerApi
@@ -34,8 +34,6 @@ public static class DockerApi
 
         // The volumes and their files: VolumesApi.
 
-        api.MapGet("/networks", ListNetworksAsync).WithSummary("The networks of an environment.");
-        api.MapDelete("/networks/{name}", RemoveNetworkAsync).WithSummary("Removes a network no container uses.");
 
         api.MapGet("/events", ListEventsAsync).WithSummary("The events of the engine of the last hours (hours 1-168, type, container).");
     }
@@ -248,30 +246,6 @@ public static class DockerApi
         }
 
         var (ok, message) = await connection.RemoveImageAsync(environments.BuildSettings(env), reference.Trim(), force, http.RequestAborted);
-        return ok ? ApiResults.Ok(new { ok, message }) : ApiResults.Conflict(message);
-    }
-
-    private static async Task<IResult> ListNetworksAsync(HttpContext http, EnvironmentService environments, IEnvironmentConnectionService connection)
-    {
-        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
-        if (env is null)
-        {
-            return error!;
-        }
-
-        var (networks, unused) = await connection.ListNetworksWithUsageAsync(environments.BuildSettings(env), http.RequestAborted);
-        return ApiResults.Ok(networks.Select(n => new { id = n.Id, name = n.Name, driver = n.Driver, scope = n.Scope, @internal = n.Internal, predefined = n.IsPredefined, inUse = !unused.Contains(n.Name) }));
-    }
-
-    private static async Task<IResult> RemoveNetworkAsync(HttpContext http, string name, EnvironmentService environments, IEnvironmentConnectionService connection)
-    {
-        var (env, error) = await MatDockApi.ResolveEnvironmentAsync(http, environments);
-        if (env is null)
-        {
-            return error!;
-        }
-
-        var (ok, message) = await connection.RemoveNetworkAsync(environments.BuildSettings(env), name, http.RequestAborted);
         return ok ? ApiResults.Ok(new { ok, message }) : ApiResults.Conflict(message);
     }
 

@@ -204,10 +204,10 @@ public sealed class FolderVolumesApiTests
     }
 
     [Fact]
-    public async Task The_api_version_is_13()
+    public async Task The_api_version_is_13_or_later()
     {
         using var site = new MatDockFactory();
         var status = await ReadAsync(await site.Api(MatDockFactory.EngineKey).GetAsync("/api/v1/status"));
-        Assert.Equal(13, status.GetProperty("apiVersion").GetInt32());
+        Assert.True(status.GetProperty("apiVersion").GetInt32() >= 13, "Folder volumes came with apiVersion 13.");
     }
 }

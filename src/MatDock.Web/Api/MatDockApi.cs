@@ -27,8 +27,12 @@ public static class MatDockApi
     /// volumes (POST /volumes/transfer), a zip of files and folders and a search below a folder. 12: the update details of MatOS: why an image could not
     /// be compared, the images in the update overview, a check of named stacks only. 13: a folder of the host as a volume (kind folder with folderPath:
     /// the local driver binds it, the path checked, mounted once when it is made and refused when it is not there; read back from type=none, o=bind,
-    /// also for one made by hand; tested and changed like a share) and GET /volumes/{name}/space, the size and free space of the filesystem of a volume).</summary>
-    public const int ApiVersion = 13;
+    /// also for one made by hand; tested and changed like a share) and GET /volumes/{name}/space, the size and free space of the filesystem of a volume.
+    /// 14: the networks of MatOS: GET /networks with subnet, gateway, builtIn, managedBy, description, composeProject, labels and every container on it
+    /// (running ones with their IPv4 address, stopped ones without), GET /networks/{name}, POST /networks (a bridge network with the labels
+    /// matdock.managedBy and matdock.description, a subnet, gateway and internal when asked), DELETE /networks/{name}?managedBy= (never while a container
+    /// is on it, never bridge/host/none, another mark or a compose project's network without its mark), POST /networks/{name}/connect and /disconnect).</summary>
+    public const int ApiVersion = 14;
 
     public const string BasePath = "/api/v1";
 
@@ -51,6 +55,7 @@ public static class MatDockApi
         EnvironmentsApi.Map(api);
         BackupTargetsApi.Map(api);
         VolumesApi.Map(api);
+        NetworksApi.Map(api);
         VolumeBackupsApi.Map(api);
 
     }
