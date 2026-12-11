@@ -21,7 +21,8 @@ public sealed class ApiKeyService
     public Task<List<ApiKey>> GetAllAsync(CancellationToken ct = default)
         => _db.ApiKeys.AsNoTracking().OrderBy(k => k.Name).ToListAsync(ct);
 
-    public Task<bool> AnyAsync(CancellationToken ct = default) => _db.ApiKeys.AnyAsync(ct);
+    /// <summary>Whether a key that can open the API exists (the keys of devices open only <c>/api/v1/device</c>, so without others the API stays off).</summary>
+    public Task<bool> AnyAsync(CancellationToken ct = default) => _db.ApiKeys.AnyAsync(k => k.Scope != ApiKeyScope.Device, ct);
 
     /// <summary>Makes a key; answers it (only now) or why not.</summary>
     public async Task<(bool Ok, string Message, string? Key)> CreateAsync(string? name, ApiKeyScope scope, DateTime? expiresAtUtc, CancellationToken ct = default)
@@ -37,10 +38,23 @@ public sealed class ApiKeyService
             return (false, "The expiry lies in the past.", null);
         }
 
-        var key = KeyStart + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        _db.ApiKeys.Add(new ApiKey { Name = name, Prefix = key[..12], KeyHash = Hash(key), Scope = scope, ExpiresAt = expiresAtUtc });
+        // The key of a device comes only from its sign-in (DeviceSignInService), bound to the person who allowed it.
+        if (scope is not (ApiKeyScope.Read or ApiKeyScope.Full or ApiKeyScope.Bridge))
+        {
+            return (false, "Choose what the key may do: read, everything or bridge.", null);
+        }
+
+        var (key, prefix, hash) = NewKey();
+        _db.ApiKeys.Add(new ApiKey { Name = name, Prefix = prefix, KeyHash = hash, Scope = scope, ExpiresAt = expiresAtUtc });
         await _db.SaveChangesAsync(ct);
         return (true, "Key made. Copy it now: it is not shown again.", key);
+    }
+
+    /// <summary>A new key (<c>mdk_</c> and 32 random bytes), the start shown in the lists and the hash that is stored.</summary>
+    public static (string Key, string Prefix, string Hash) NewKey()
+    {
+        var key = KeyStart + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return (key, key[..12], Hash(key));
     }
 
     public async Task<bool> RevokeAsync(long id, CancellationToken ct = default)

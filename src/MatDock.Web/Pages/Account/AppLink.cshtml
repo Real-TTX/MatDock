@@ -1,0 +1,72 @@
+@page "/Account/Apps/Link"
+@model MatDock.Web.Pages.Account.AppLinkModel
+@{
+    ViewData["Title"] = "Connect an app";
+    ViewData["Width"] = "narrow";
+    var device = Model.Device;
+}
+
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
+
+<div class="mat-stack">
+    @if (Model.Connected)
+    {
+        <section class="mat-card">
+            <div class="mat-card__head"><icon name="check-circle" /><h2 class="mat-card__title">Connected</h2></div>
+            <div class="mat-card__body mat-stack">
+                <p>You can close this tab and go back to the app: it shows your environments in a moment.</p>
+                <p class="mat-hint">Disconnect it any time under your profile, tab Apps.</p>
+            </div>
+        </section>
+        <mat-form-buttons>
+            <a class="mat-btn mat-btn--secondary" href="/Account/Profile?tab=apps"><icon name="plug" /><span>Connected apps</span></a>
+        </mat-form-buttons>
+    }
+    else if (device is not null)
+    {
+        <form method="post" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <input type="hidden" name="Code" value="@device.UserCode" />
+            <section class="mat-card">
+                <div class="mat-card__head"><icon name="plug" /><h2 class="mat-card__title">Allow @device.AppName on “@device.DeviceName”?</h2></div>
+                <div class="mat-card__body mat-stack">
+                    <p class="mat-mono md-device-code" aria-label="Code">@device.UserCode</p>
+                    <p>Allow it only if the app shows exactly this code.</p>
+                    <p class="mat-hint">@device.AppName may then open the Docker API of the environments here as you – containers, images, volumes, networks, a shell in a container – until you disconnect it under your profile, tab Apps.</p>
+                    @if (!Model.CanAllow)
+                    {
+                        <div class="mat-alert mat-alert--warning" role="alert">
+                            <icon name="alert" />
+                            <div class="mat-alert__body">Only an administrator of MatDock can connect an app: its key opens the Docker API of the environments, as much as the terminal. Ask an administrator, or deny it.</div>
+                        </div>
+                    }
+                </div>
+            </section>
+            <mat-form-buttons>
+                @if (Model.CanAllow)
+                {
+                    <button type="submit" asp-page-handler="Allow" class="mat-btn mat-btn--primary"><icon name="check" /><span>Allow</span></button>
+                }
+                <button type="submit" asp-page-handler="Deny" class="mat-btn mat-btn--secondary"><icon name="x" /><span>Deny</span></button>
+            </mat-form-buttons>
+        </form>
+    }
+    else
+    {
+        <form method="get" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <section class="mat-card">
+                <div class="mat-card__head"><icon name="key" /><h2 class="mat-card__title">Connect an app</h2></div>
+                <div class="mat-card__body mat-stack">
+                    <p class="mat-hint">Type the code the app shows, for example WXYZ-1234.</p>
+                    <mat-field label="Code" asp-for="Code" required="true">
+                        <input asp-for="Code" class="mat-input mat-mono" maxlength="12" autocomplete="off" required />
+                    </mat-field>
+                </div>
+            </section>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="arrow-right" /><span>Next</span></button>
+            </mat-form-buttons>
+        </form>
+    }
+</div>

@@ -10,6 +10,15 @@ namespace MatDock.Core.Execution;
 public sealed class HostSessionFactory : IHostSessionFactory, IDisposable
 {
     private readonly SshConnectionPool _ssh;
+
+    /// <summary>
+    /// The SSH connections of the Docker API tunnels (<see cref="DockerTunnel"/>), apart from <see cref="_ssh"/>. A tunnel holds its channel as long as
+    /// the app keeps its connection – ThixDock keeps up to six for its calls, and one more for each stream of events, logs or stats and each terminal –
+    /// so in the shared pool a few tunnels would take the channels the dashboard, the metrics and the alerts use and push those onto extra logins. In a
+    /// pool of their own they share their own connections (four channels each, well under OpenSSH's MaxSessions of ten), and MatDock's own commands
+    /// keep theirs.
+    /// </summary>
+    private readonly SshConnectionPool _tunnels;
     private readonly string? _localStacksPath;
 
     /// <param name="sshClientFactory">Opens the SSH connections of remote environments.</param>
@@ -18,18 +27,26 @@ public sealed class HostSessionFactory : IHostSessionFactory, IDisposable
     public HostSessionFactory(ISshClientFactory sshClientFactory, AppPaths? paths = null)
     {
         _ssh = new SshConnectionPool(sshClientFactory);
+        _tunnels = new SshConnectionPool(sshClientFactory);
         _localStacksPath = paths?.StacksPath;
     }
 
     public IHostSession Create(SshConnectionSettings settings)
-        => settings.IsBridge ? new BridgeHostSession(settings) : CreateDirect(settings);
+        => settings.IsBridge ? new BridgeHostSession(settings) : CreateDirect(settings, _ssh);
 
-    private IHostSession CreateDirect(SshConnectionSettings settings)
+    public IHostSession CreateForTunnel(SshConnectionSettings settings)
+        => settings.IsBridge ? new BridgeHostSession(settings) : CreateDirect(settings, _tunnels);
+
+    private IHostSession CreateDirect(SshConnectionSettings settings, SshConnectionPool ssh)
         => settings.IsTcp
             ? LocalHostSession.ForDockerApi(_localStacksPath, settings)
             : settings.IsLocal
                 ? new LocalHostSession(_localStacksPath)
-                : _ssh.Create(settings);
+                : ssh.Create(settings);
 
-    public void Dispose() => _ssh.Dispose();
+    public void Dispose()
+    {
+        _ssh.Dispose();
+        _tunnels.Dispose();
+    }
 }

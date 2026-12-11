@@ -276,7 +276,8 @@ app.UseWebSockets(new WebSocketOptions
     KeepAliveTimeout = TimeSpan.FromSeconds(30),
 });
 app.UseRouting();
-// Whatever is not a read may have changed a host: the lists that are kept for a moment are read anew afterwards (HostChanges).
+// Whatever is not a read may have changed a host: the lists that are kept for a moment are read anew afterwards (HostChanges). The sign-in of an app
+// changes no host (and polls every five seconds); its Docker tunnel notes the change itself when it ends.
 app.Use(async (context, next) =>
 {
     try
@@ -285,7 +286,8 @@ app.Use(async (context, next) =>
     }
     finally
     {
-        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method))
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && !HttpMethods.IsOptions(context.Request.Method)
+            && !MatDock.Web.Api.DeviceApi.Covers(context.Request.Path.Value ?? string.Empty))
         {
             MatDock.Core.Execution.HostChanges.Note();
         }
@@ -336,6 +338,8 @@ app.MapPost("/webhooks/stacks/{token}", MatDock.Web.Sync.WebhookStackEndpoint.Ha
 // (MatDock__Api__Key) is the guard; without a configured key every call answers 503.
 app.MapMatDockApi();
 app.MapBridgeApi();
+// The API of an app a person signs in from in the browser (ThixDock): /api/v1/device, only with the key of a device (and the sign-in without one).
+app.MapDeviceApi();
 // The MCP server: every request needs a key (Authorization: Bearer or X-Api-Key), checked before the endpoint.
 app.MapMatDockMcp();
 // What /api/v1 offers, for a client generator or a person: open, it holds no data.

@@ -371,3 +371,5 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-update-blocked { font-family: var(--mat-font); white-space: normal; }
 /* A pill that carries its own icon (Used, OK, Active …) does not draw the dot as well: one sign per state. */
 .mat-pill:has(> .mat-icon)::before { content: none; }
+/* The code of an app that signs in (Account/Apps/Link): what the person compares with the app, large and spaced. */
+.md-device-code { font-size: 1.75rem; letter-spacing: 0.15em; margin: 0; }

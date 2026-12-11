@@ -12,6 +12,13 @@ namespace MatDock.Core.Execution;
 public interface IHostSessionFactory
 {
     IHostSession Create(SshConnectionSettings settings);
+
+    /// <summary>
+    /// A session for one connection of a Docker API tunnel (<see cref="DockerTunnel"/>), which holds its channel as long as the app keeps the connection
+    /// (minutes, for a stream of events or logs). By default the same as <see cref="Create"/>; <see cref="HostSessionFactory"/> takes SSH ones from a
+    /// pool of their own.
+    /// </summary>
+    IHostSession CreateForTunnel(SshConnectionSettings settings) => Create(settings);
 }
 
 public interface IHostSession : IDisposable

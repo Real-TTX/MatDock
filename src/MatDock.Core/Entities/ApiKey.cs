@@ -14,6 +14,12 @@ public enum ApiKeyScope
     /// Docker socket, so no other key opens it (not even the engine key), and this one opens nothing else.
     /// </summary>
     Bridge = 2,
+
+    /// <summary>
+    /// The key of a device a person signed in from an app (ThixDock, <c>/api/v1/device/start</c>): it opens only <c>/api/v1/device</c> (the environments
+    /// and their Docker API), always as that person, who must still be an administrator. No other endpoint takes it, and no other key opens those.
+    /// </summary>
+    Device = 3,
 }
 
 /// <summary>
@@ -36,4 +42,13 @@ public class ApiKey : AuditableEntity
     public DateTime? ExpiresAt { get; set; }
 
     public DateTime? LastUsedAt { get; set; }
+
+    /// <summary>A <see cref="ApiKeyScope.Device"/> key: the person it belongs to (null for the keys of System → API keys).</summary>
+    public long? UserId { get; set; }
+
+    /// <summary>A <see cref="ApiKeyScope.Device"/> key: the app that signed in ("thixdock").</summary>
+    public string? Client { get; set; }
+
+    /// <summary>A <see cref="ApiKeyScope.Device"/> key: the computer the app runs on ("ANNA-PC").</summary>
+    public string? DeviceName { get; set; }
 }

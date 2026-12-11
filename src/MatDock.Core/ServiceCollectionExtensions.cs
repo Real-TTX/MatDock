@@ -36,6 +36,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<AuthService>();
         services.AddScoped<SessionService>();
         services.AddScoped<UserService>();
+        // Apps a person signs in from (ThixDock): the sign-in of a device, its key and the check of every call.
+        services.AddScoped<Devices.DeviceSignInService>();
+        services.AddScoped<Devices.ConnectedAppService>();
         services.AddScoped<EnvironmentService>();
         services.AddScoped<IEnvironmentConnectionService, EnvironmentConnectionService>();
         services.AddScoped<Volumes.VolumeMigrationService>();

@@ -31,8 +31,13 @@ public static class MatDockApi
     /// 14: the networks of MatOS: GET /networks with subnet, gateway, builtIn, managedBy, description, composeProject, labels and every container on it
     /// (running ones with their IPv4 address, stopped ones without), GET /networks/{name}, POST /networks (a bridge network with the labels
     /// matdock.managedBy and matdock.description, a subnet, gateway and internal when asked), DELETE /networks/{name}?managedBy= (never while a container
-    /// is on it, never bridge/host/none, another mark or a compose project's network without its mark), POST /networks/{name}/connect and /disconnect).</summary>
-    public const int ApiVersion = 14;
+    /// is on it, never bridge/host/none, another mark or a compose project's network without its mark), POST /networks/{name}/connect and /disconnect).
+    /// 15: ThixDock: the sign-in of a device in the browser, its key that opens only /api/v1/device, the environments it may use and their Docker API
+    /// over a WebSocket, see <see cref="DeviceApi"/>).</summary>
+    public const int ApiVersion = 15;
+
+    /// <summary>What this MatDock can do besides its numbered API, as <c>GET /status</c> names it (<c>thixdock</c>: <see cref="DeviceApi"/>).</summary>
+    public static readonly IReadOnlyList<string> Features = ["thixdock"];
 
     public const string BasePath = "/api/v1";
 
@@ -69,6 +74,7 @@ public static class MatDockApi
             app = "matdock",
             version = AppVersion.Informational,
             apiVersion = ApiVersion,
+            features = Features,
             environments = all.Select(e => new
             {
                 id = e.Id,

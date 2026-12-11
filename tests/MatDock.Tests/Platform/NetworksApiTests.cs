@@ -385,10 +385,10 @@ public sealed class NetworksApiTests
     }
 
     [Fact]
-    public async Task The_api_version_is_14()
+    public async Task The_api_version_is_at_least_14()
     {
         using var site = new MatDockFactory();
         var status = await ReadAsync(await site.Api(MatDockFactory.EngineKey).GetAsync("/api/v1/status"));
-        Assert.Equal(14, status.GetProperty("apiVersion").GetInt32());
+        Assert.True(status.GetProperty("apiVersion").GetInt32() >= 14);
     }
 }

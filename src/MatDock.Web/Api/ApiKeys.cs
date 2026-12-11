@@ -60,6 +60,13 @@ public static class ApiKeys
         var keys = http.RequestServices.GetService<ApiKeyService>();
         if (caller is null && keys is not null && await keys.FindAsync(presented, http.RequestAborted) is { } key)
         {
+            // The key of a signed-in app (ThixDock) opens only /api/v1/device (DeviceApi), always as its person.
+            if (key.Scope == ApiKeyScope.Device)
+            {
+                return (null, ApiResults.Error(StatusCodes.Status403Forbidden,
+                    $"The key '{key.Name}' belongs to an app a person signed in (Profile → Apps): it opens only /api/v1/device."));
+            }
+
             caller = new ApiCaller(key.Name, key.Scope == ApiKeyScope.Full, key.Scope == ApiKeyScope.Bridge);
             http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, caller.Actor)], Scheme));
         }

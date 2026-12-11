@@ -4,8 +4,10 @@
 @{
     ViewData["Title"] = "Profile";
     ViewData["Width"] = "narrow";
-    // Land on the password tab when a change is required or the last submit failed.
+    // Land on the password tab when a change is required or the last submit failed; on the apps when asked (?tab=apps, a disconnect).
     var pwActive = Model.MustChange || !ViewData.ModelState.IsValid;
+    var appsActive = !pwActive && Model.AppsActive;
+    var generalActive = !pwActive && !appsActive;
 }
 
 @if (Model.MustChange)
@@ -19,11 +21,12 @@
 
 <div class="mat-stack" data-tabs>
     <div class="mat-tabs" role="tablist" aria-label="Profile">
-        <button type="button" class="mat-tab" role="tab" id="tab-general" aria-controls="panel-general" aria-selected="@(pwActive ? "false" : "true")" tabindex="@(pwActive ? "-1" : "0")"><icon name="user" /><span>General</span></button>
+        <button type="button" class="mat-tab" role="tab" id="tab-general" aria-controls="panel-general" aria-selected="@(generalActive ? "true" : "false")" tabindex="@(generalActive ? "0" : "-1")"><icon name="user" /><span>General</span></button>
         <button type="button" class="mat-tab" role="tab" id="tab-password" aria-controls="panel-password" aria-selected="@(pwActive ? "true" : "false")" tabindex="@(pwActive ? "0" : "-1")"><icon name="key" /><span>Password</span></button>
+        <button type="button" class="mat-tab" role="tab" id="tab-apps" aria-controls="panel-apps" aria-selected="@(appsActive ? "true" : "false")" tabindex="@(appsActive ? "0" : "-1")"><icon name="plug" /><span>Apps</span></button>
     </div>
 
-    <div class="mat-card" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden="@(pwActive ? "hidden" : null)">
+    <div class="mat-card" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden="@(generalActive ? null : "hidden")">
         <div class="mat-card__head"><icon name="user" /><span class="mat-card__title">Account</span></div>
         <div class="mat-card__body">
             <dl class="mat-kv">
@@ -54,6 +57,35 @@
                     <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 </mat-form-buttons>
             </form>
+        </div>
+    </div>
+
+    @* The apps the person allowed in the browser (ThixDock, Account/Apps/Link): each opens the Docker API of the environments as the person. *@
+    <div class="mat-card" role="tabpanel" id="panel-apps" aria-labelledby="tab-apps" hidden="@(appsActive ? null : "hidden")">
+        <div class="mat-card__head"><icon name="plug" /><span class="mat-card__title">Connected apps</span></div>
+        <div class="mat-card__body mat-stack">
+            <p class="mat-hint">Apps you allowed in the browser, such as ThixDock: each opens the Docker API of the environments as you, as long as you are an administrator. A disconnected app loses its access at once.</p>
+            @if (Model.Apps.Count == 0)
+            {
+                <p class="mat-muted">No app is connected.</p>
+            }
+            else
+            {
+                <ul class="md-devices">
+                    @foreach (var app in Model.Apps)
+                    {
+                        <li>
+                            <icon name="plug" />
+                            <span>@app.AppName · @app.DeviceName</span>
+                            <small class="mat-muted">connected @app.Connected.ToUserTime().ToString("dd.MM.yyyy")@(app.LastUsed is { } used ? " · last used " + used.ToUserTime().ToString("dd.MM.yyyy HH:mm") : string.Empty)</small>
+                            <form method="post" asp-page-handler="Disconnect" data-confirm="Disconnect @app.AppName on “@app.DeviceName”? It loses its access at once.">
+                                <input type="hidden" name="id" value="@app.Id" />
+                                <button type="submit" class="mat-btn mat-btn--danger mat-btn--icon mat-btn--sm" aria-label="Disconnect @app.AppName on @app.DeviceName" data-tip="Disconnect"><icon name="trash" /></button>
+                            </form>
+                        </li>
+                    }
+                </ul>
+            }
         </div>
     </div>
 </div>

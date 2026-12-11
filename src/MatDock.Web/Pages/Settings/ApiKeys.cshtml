@@ -40,9 +40,15 @@
                             {
                                 var expired = k.ExpiresAt <= DateTime.UtcNow;
                                 <tr>
-                                    <td data-label="Name">@k.Name</td>
+                                    <td data-label="Name">
+                                        @k.Name
+                                        @if (k.UserId is { } owner)
+                                        {
+                                            <br /><small class="mat-muted">connected by @(Model.Owners.TryGetValue(owner, out var ownerName) ? ownerName : "a removed user")</small>
+                                        }
+                                    </td>
                                     <td data-label="Key" class="mat-mono mat-muted">@k.Prefix…</td>
-                                    <td data-label="May"><span class="mat-pill @(k.Scope switch { ApiKeyScope.Full => "mat-pill--warn", ApiKeyScope.Bridge => "mat-pill--error", _ => "mat-pill--plain" })" title="@(k.Scope == ApiKeyScope.Bridge ? "Another MatDock runs Docker commands on the environments here" : null)">@(k.Scope switch { ApiKeyScope.Full => "Everything", ApiKeyScope.Bridge => "Bridge", _ => "Read" })</span></td>
+                                    <td data-label="May"><span class="mat-pill @(k.Scope switch { ApiKeyScope.Full => "mat-pill--warn", ApiKeyScope.Bridge or ApiKeyScope.Device => "mat-pill--error", _ => "mat-pill--plain" })" title="@(k.Scope switch { ApiKeyScope.Bridge => "Another MatDock runs Docker commands on the environments here", ApiKeyScope.Device => "An app a person signed in (ThixDock) opens the Docker API of the environments as that person", _ => null })">@(k.Scope switch { ApiKeyScope.Full => "Everything", ApiKeyScope.Bridge => "Bridge", ApiKeyScope.Device => "App", _ => "Read" })</span></td>
                                     <td data-label="Last used" class="mat-nowrap">@(k.LastUsedAt?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</td>
                                     <td data-label="Expires" class="mat-nowrap">
                                         @if (k.ExpiresAt is { } e)

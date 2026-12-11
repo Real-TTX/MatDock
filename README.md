@@ -38,6 +38,8 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 - A **system view** per environment: what `docker info` and `docker version` say, the disk usage per kind, a **cleanup**
   (stopped containers, images, networks, build cache – never volumes) and **usage charts** of the host (6 h to 30 days)
 - An **events page** (`docker events` of one or all environments): window, type, only problems, a container, search
+- **ThixDock** on the desktop (Windows, macOS) signs in in the browser and shows every environment as an engine of its own,
+  through a Docker API tunnel MatDock opens – administrators only (see [ThixDock](#thixdock-the-environments-on-the-desktop))
 
 **Dashboard**
 - Environment tiles with **live CPU / RAM / disk** usage (the dashboard, environments, containers and stack pages
@@ -399,7 +401,7 @@ MatDock stacks and uses MatDock's backups and schedules, so everything stays vis
 
 | Method and path | |
 |---|---|
-| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (14), `environments` |
+| `GET /api/v1/status` | `ok`, `app`, `version`, `apiVersion` (15), `features` (`thixdock`: the API of a signed-in app, see [ThixDock](#thixdock-the-environments-on-the-desktop)), `environments` |
 | `GET /api/v1/environments` | every environment with type, host, `port` and `username` (SSH), `description`, `managedBy`, `publicKey` (the public half of a key MatDock generated, to put into `authorized_keys` again; never the private key), status, `message` of the last check, Docker version and its last reading (CPU, memory, disk, running containers) |
 | `GET /api/v1/host` | a live reading of the host (at most a few seconds old): `cores`, `cpuPercent`, `load1`, `memoryTotalBytes`, `memoryUsedBytes`, `memoryPercent`, `diskTotalBytes`, `diskUsedBytes`, `diskPercent`, `uptimeSeconds`, `containersRunning`, `dockerVersion`, `at` (null values while the first reading is on its way) |
 | `GET /api/v1/containers?maxAge=` | the containers with state, stack, service, ports, CPU (`cpuPercent` of one core, `cpuOfHostPercent` of the host, `hostCores`), memory, and network and disk I/O since the container started (`netRxBytes`, `netTxBytes`, `blockReadBytes`, `blockWriteBytes`); `maxAge` (3-30 seconds, default 30) is how old the shared `docker stats` may be |
@@ -480,6 +482,43 @@ answers the last reading of the sampler (every 5 minutes): `matdock_environment_
 
 **Redeploy webhook:** `POST /webhooks/stacks/{token}` (switched on per stack on its Updates page; the address is the secret)
 pulls and redeploys the stack with the backup and the health check of its update rule.
+
+## ThixDock: the environments on the desktop
+
+ThixDock, the Docker manager for Windows and macOS, connects to a MatDock and shows
+its environments as engines of its own: containers, logs, a terminal in a container, files, images, volumes and networks –
+everything ThixDock does with a Docker engine, it does with an environment of MatDock, without SSH keys or open Docker ports
+on the desktop.
+
+- **Signing in:** in ThixDock add a MatDock connection with MatDock's address and click *Sign in in the browser*. ThixDock
+  shows a code (`WXYZ-1234`) and opens MatDock's confirm page `/Account/Apps/Link?code=…` (behind the normal sign-in, also
+  through MatIdentity). Compare the code and allow it; ThixDock gets its own key (`mdk_…`) and never sees a password.
+- **Administrators only:** the key opens the Docker API of the environments – as much as the terminal – so only an
+  administrator can allow a device, and every call checks again that its person still is one (a demoted or switched-off
+  account is refused at once). A user or viewer sees the confirm page but can only deny.
+- **Connected apps:** *Profile → Apps* lists the apps a person connected (app, device, connected, last used) and disconnects
+  them; an app can also disconnect itself. *System → API keys* lists them too, with their owner
+  (marked *App*), and revokes them. At most 20 per person; signing in again on the same device replaces the old key.
+- **What goes through:** each connection of ThixDock is a WebSocket on which MatDock runs `docker system dial-stdio` on the
+  environment's host (over SSH with the environment's key and sudo, on the local socket, or against its TCP/TLS Docker API)
+  and passes the bytes both ways – the plain Docker Engine API, nothing translated. SSH tunnels use SSH connections of their
+  own (four channels each), so they never take the ones MatDock's own work shares. An environment reached through a bridge
+  cannot be used: connect ThixDock to the MatDock at the end of the bridge.
+- **Audit:** the activity log has connecting, denying and disconnecting an app, not what goes through the tunnel: a change made
+  in ThixDock (a container stopped, an image pulled) is not in MatDock's activity log. The lists MatDock keeps for a moment
+  are read anew when a tunnel ends.
+- Serve MatDock over **HTTPS** (a reverse proxy that passes WebSockets, as the terminal needs too).
+
+| Method and path | |
+|---|---|
+| `POST /api/v1/device/start` | no key: `{client, deviceName}` → `{deviceCode, userCode, verificationUrl, interval, expiresIn}` (5 s, 600 s); only the hash of the device code is kept; rate limited like the other anonymous endpoints |
+| `POST /api/v1/device/poll` | no key: `{deviceCode}` → `428 {"error":"authorization_pending"}` while the person decides, `200 {token, accountName}` once after it was allowed, `400 {"error":"access_denied"}` when denied, `400 {"error":"expired_token"}` when expired, unknown or fetched already |
+| `GET /api/v1/device/environments` | the key of a device (`Authorization: Bearer mdk_…`): `{accountName, environments: [{id, name, connection, host, enabled, canConnect, reason}]}` by name; `canConnect` false with the `reason` for a switched-off environment and one reached through a bridge |
+| `GET /api/v1/device/environments/{id}/docker` | the key of a device; a WebSocket: binary messages carry the bytes of `docker system dial-stdio` both ways; a Close of the app ends only the input (the answer still comes), the end of the output closes it (`1000`, or `1011` with the reason when the command failed or the host went away). Before the upgrade `401`, `403`, `404`, `409` (switched off, a bridge) and `400` for a request that is no WebSocket |
+| `DELETE /api/v1/device/key` | the key of a device: the app disconnects itself → `204` |
+
+The key of a device opens nothing but these (`403` elsewhere, also on the bridge, `/metrics` and `/mcp`), and no other key
+opens them: neither the engine key nor a named key (`403`); without a key or with an unknown one `401`.
 
 ## MCP: MatDock for an AI client
 

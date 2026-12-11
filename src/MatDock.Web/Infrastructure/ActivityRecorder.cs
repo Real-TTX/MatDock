@@ -108,13 +108,17 @@ public sealed class ActivityPageFilter : IAsyncPageFilter
     }
 }
 
-/// <summary>Writes the changing calls of the APIs (/api/v1 and the platform's /api/configure and /api/actions) into the activity log.</summary>
+/// <summary>
+/// Writes the changing calls of the APIs (/api/v1 and the platform's /api/configure and /api/actions) into the activity log. The API of a signed-in app
+/// (<see cref="Api.DeviceApi"/>) records its own lines: its sign-in polls every five seconds and changes nothing.
+/// </summary>
 public static class ActivityApiRecorder
 {
     public static IApplicationBuilder UseApiActivity(this IApplicationBuilder app) => app.Use(async (http, next) =>
     {
         var path = http.Request.Path.Value ?? string.Empty;
         var recorded = !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method) && !HttpMethods.IsOptions(http.Request.Method)
+                       && !Api.DeviceApi.Covers(path)
                        && (path.StartsWith("/api/v1/", StringComparison.OrdinalIgnoreCase)
                            || path.StartsWith("/api/actions/", StringComparison.OrdinalIgnoreCase)
                            || path.Equals("/api/configure", StringComparison.OrdinalIgnoreCase));

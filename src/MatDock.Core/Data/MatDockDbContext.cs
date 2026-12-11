@@ -40,6 +40,7 @@ public class MatDockDbContext : DbContext
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<Docker.MetricSample> MetricSamples => Set<Docker.MetricSample>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<DeviceLink> DeviceLinks => Set<DeviceLink>();
     public DbSet<ScheduledTask> ScheduledTasks => Set<ScheduledTask>();
     public DbSet<ActivityEntry> ActivityEntries => Set<ActivityEntry>();
     public DbSet<ImageScan> ImageScans => Set<ImageScan>();
@@ -284,7 +285,24 @@ public class MatDockDbContext : DbContext
             e.Property(x => x.Prefix).HasMaxLength(16).IsRequired();
             e.Property(x => x.KeyHash).HasMaxLength(64).IsRequired();
             e.Property(x => x.Scope).HasConversion<int>();
+            e.Property(x => x.Client).HasMaxLength(40);
+            e.Property(x => x.DeviceName).HasMaxLength(120);
             e.HasIndex(x => x.KeyHash).IsUnique().HasFilter("\"UpdateState\" <> 0");
+            e.HasIndex(x => x.UserId);
+            e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<DeviceLink>(e =>
+        {
+            e.ToTable("DeviceLink");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DeviceCodeHash).HasMaxLength(64).IsRequired();
+            e.Property(x => x.UserCode).HasMaxLength(9).IsRequired();
+            e.Property(x => x.Client).HasMaxLength(40).IsRequired();
+            e.Property(x => x.DeviceName).HasMaxLength(120).IsRequired();
+            e.Property(x => x.State).HasConversion<int>();
+            e.HasIndex(x => x.DeviceCodeHash).IsUnique();
+            e.HasIndex(x => x.UserCode);
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
         });
 
