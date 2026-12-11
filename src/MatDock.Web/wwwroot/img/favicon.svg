@@ -1,7 +1,23 @@
-<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MatDock">
-  <rect width="32" height="32" rx="7" fill="#0d1520"/>
-  <rect x="7" y="10.5" width="6" height="6" rx="1" fill="#3b82f6"/>
-  <rect x="13.5" y="10.5" width="6" height="6" rx="1" fill="#14b8a6"/>
-  <rect x="20" y="10.5" width="6" height="6" rx="1" fill="#f59e0b"/>
-  <path d="M6 23c2 0 2 1.6 4 1.6S14 23 16 23s2 1.6 4 1.6S24 23 26 23" stroke="#38bdf8" stroke-width="2" fill="none" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- MatDock: gestapelte Container auf einem Schiffsrumpf. Icon system (Matthix.Apps proposals/icon-system): main colour #1D78BE. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.55" y2="1">
+      <stop offset="0" stop-color="#4CA6E4"/>
+      <stop offset="1" stop-color="#0266A8"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E5F2FF"/>
+    </linearGradient>
+    <filter id="lift" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#012A4A" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#tile)"/>
+  <path d="M50 170H206Q211 170 209 175L196 200Q194 204 188 204H68Q62 204 60 200L47 175Q45 170 50 170Z" fill="#FFFFFF" fill-opacity="0.4"/>
+  <g fill="url(#paper)" filter="url(#lift)"><rect x="60" y="120" width="66" height="42" rx="8"/><rect x="130" y="120" width="66" height="42" rx="8"/><rect x="95" y="74" width="66" height="42" rx="8"/></g>
+  <path d="M76.5 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M93 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M109.5 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/>
+  <path d="M146.5 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M163 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M179.5 130V152" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/>
+  <path d="M111.5 84V106" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M128 84V106" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/><path d="M144.5 84V106" stroke="#035085" stroke-opacity="0.22" stroke-width="6" stroke-linecap="round"/>
+  <rect x="60" y="120" width="66" height="42" rx="8" fill="#035085" fill-opacity="0.22"/>
 </svg>
