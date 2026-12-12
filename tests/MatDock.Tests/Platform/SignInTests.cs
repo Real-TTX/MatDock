@@ -176,7 +176,7 @@ public sealed class IdentityAutoSignInTests(IdentityFactory site) : IClassFixtur
     public async Task A_new_person_gets_an_account_with_the_role_and_a_session_with_the_id_token()
     {
         var (target, setCookie, browser) = await SignIn.MatIdentitySignInAsync(site,
-            new MatIdentityPerson("sub-new", "new@example.com", "New Person", "newperson", "admin", "id-token-new", new()));
+            new MatIdentityPerson("sub-new", "new@example.com", "New Person", "newperson", "admin", "id-token-new", new()) { EmailVerified = true });
 
         Assert.Equal("/", target);
         Assert.Contains(SignIn.SessionCookie + "=", setCookie);
@@ -190,7 +190,7 @@ public sealed class IdentityAutoSignInTests(IdentityFactory site) : IClassFixtur
 
         // The next sign-in finds the account by sub and follows the role.
         var (again, _, _) = await SignIn.MatIdentitySignInAsync(site,
-            new MatIdentityPerson("sub-new", "new@example.com", "New Person", "newperson", "user", "id-token-2", new()));
+            new MatIdentityPerson("sub-new", "new@example.com", "New Person", "newperson", "user", "id-token-2", new()) { EmailVerified = true });
         Assert.Equal("/", again);
         Assert.Equal(UserRole.User, SignIn.UserOf(site, user.Id).Role);
         Assert.Equal(1, site.Db(db => db.Users.Count(u => u.ExternalSubject == "sub-new")));
@@ -199,7 +199,7 @@ public sealed class IdentityAutoSignInTests(IdentityFactory site) : IClassFixtur
     [Fact]
     public async Task Without_a_role_claim_the_local_role_stays()
     {
-        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-norole", null, "No Role", "norole", null, null, new()));
+        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-norole", null, "No Role", "norole", null, null, new()) { EmailVerified = true });
         var id = site.Db(db => db.Users.Single(u => u.ExternalSubject == "sub-norole").Id);
         site.Db(db =>
         {
@@ -207,21 +207,21 @@ public sealed class IdentityAutoSignInTests(IdentityFactory site) : IClassFixtur
             return db.SaveChanges();
         });
 
-        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-norole", null, "No Role", "norole", null, null, new()));
+        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-norole", null, "No Role", "norole", null, null, new()) { EmailVerified = true });
         Assert.Equal(UserRole.Admin, SignIn.UserOf(site, id).Role);
     }
 
     [Fact]
     public async Task A_disabled_account_is_refused()
     {
-        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-off", null, "Off", "offperson", null, null, new()));
+        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-off", null, "Off", "offperson", null, null, new()) { EmailVerified = true });
         site.Db(db =>
         {
             db.Users.Single(u => u.ExternalSubject == "sub-off").IsActive = false;
             return db.SaveChanges();
         });
 
-        var (target, setCookie, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-off", null, "Off", "offperson", null, null, new()));
+        var (target, setCookie, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-off", null, "Off", "offperson", null, null, new()) { EmailVerified = true });
         Assert.Equal("/Account/AccessDenied", target);
         Assert.DoesNotContain(SignIn.SessionCookie + "=", setCookie);
     }
@@ -230,7 +230,7 @@ public sealed class IdentityAutoSignInTests(IdentityFactory site) : IClassFixtur
     public async Task The_sign_out_ends_the_session_at_matidentity_too()
     {
         var (_, _, browser) = await SignIn.MatIdentitySignInAsync(site,
-            new MatIdentityPerson("sub-out", null, "Out", "outperson", null, "id-token-out", new()));
+            new MatIdentityPerson("sub-out", null, "Out", "outperson", null, "id-token-out", new()) { EmailVerified = true });
         var index = await browser.GetAsync("/");
         Assert.Equal(HttpStatusCode.OK, index.StatusCode);
 
@@ -255,7 +255,7 @@ public sealed class LastAdminTests
     public async Task The_last_administrator_keeps_the_role()
     {
         using var site = new IdentityFactory();
-        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-boss", null, "Boss", "boss", "admin", null, new()));
+        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-boss", null, "Boss", "boss", "admin", null, new()) { EmailVerified = true });
         var id = site.Db(db => db.Users.Single(u => u.ExternalSubject == "sub-boss").Id);
         site.Db(db =>
         {
@@ -267,7 +267,7 @@ public sealed class LastAdminTests
             return db.SaveChanges();
         });
 
-        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-boss", null, "Boss", "boss", "user", null, new()));
+        await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-boss", null, "Boss", "boss", "user", null, new()) { EmailVerified = true });
         Assert.Equal(UserRole.Admin, SignIn.UserOf(site, id).Role);
     }
 }

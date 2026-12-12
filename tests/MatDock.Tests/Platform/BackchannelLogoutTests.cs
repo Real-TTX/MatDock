@@ -99,7 +99,7 @@ public sealed class BackchannelLogoutTests
     private static MatIdentityPerson Person(string subject, string sessionId)
     {
         var name = subject["sub-".Length..];
-        return new MatIdentityPerson(subject, name + "@example.com", name, name, "user", "id-token-" + sessionId, new()) { SessionId = sessionId };
+        return new MatIdentityPerson(subject, name + "@example.com", name, name, "user", "id-token-" + sessionId, new()) { SessionId = sessionId, EmailVerified = true };
     }
 
     private static async Task AssertSignedOutAsync(HttpClient browser)

@@ -28,7 +28,7 @@ public sealed class PlatformDefinitionTests(MatDockFactory site) : IClassFixture
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         var app = root.GetProperty("app");
-        Assert.Equal(1, root.GetProperty("contract").GetInt32());
+        Assert.Equal(2, root.GetProperty("contract").GetInt32());
         Assert.Equal("matdock", app.GetProperty("id").GetString());
         Assert.Equal("#1d78be", app.GetProperty("accent").GetString());
         Assert.Equal(AppVersion.Informational, app.GetProperty("version").GetString());

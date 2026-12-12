@@ -8,6 +8,8 @@
     <!-- MatPlatform (the copy in MatPlatform/): tokens of MatIdentity on /api and the sign-in through MatIdentity. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
+    <!-- Microsoft.IdentityModel.Tokens brings Microsoft.Bcl.Cryptography 10.0.2 (GHSA-jhxf-6qff-p2jg): pinned to the patched release (MatPlatform 2.6.0). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <!-- The description of /api/v1 (/api/v1/openapi.json). -->
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
     <!-- The MCP server at /mcp: MatDock as tools for an AI client (Claude Code, Claude Desktop), with the same keys as the API. -->

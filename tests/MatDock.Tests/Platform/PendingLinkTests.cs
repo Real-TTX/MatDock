@@ -118,7 +118,7 @@ public sealed class PendingLinkTests
         var claimedId = SignIn.AddUser(site, "victim@example.com", ClaimedPassword);
 
         var (target, setCookie, _) = await SignIn.MatIdentitySignInAsync(site,
-            new MatIdentityPerson("sub-mail", "Victim@Example.com", "Victim", null, null, null, new()));
+            new MatIdentityPerson("sub-mail", "Victim@Example.com", "Victim", null, null, null, new()) { EmailVerified = true });
 
         Assert.Equal("/Account/Login?local=1&link=1", target);
         Assert.DoesNotContain(SignIn.SessionCookie + "=", setCookie);
@@ -133,7 +133,7 @@ public sealed class PendingLinkTests
         SignIn.AddUser(site, "alice@example.com", ClaimedPassword);
         var users = site.Db(db => db.Users.Count());
 
-        var (several, _, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-alice", "alice@example.com", "Alice", "alice", null, null, new()));
+        var (several, _, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-alice", "alice@example.com", "Alice", "alice", null, null, new()) { EmailVerified = true });
         Assert.Equal("/Account/AccessDenied", several);
 
         var bobId = SignIn.AddUser(site, "bob", ClaimedPassword);
@@ -142,7 +142,7 @@ public sealed class PendingLinkTests
             db.Users.Single(u => u.Id == bobId).ExternalSubject = "sub-bob-original";
             return db.SaveChanges();
         });
-        var (elsewhere, _, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-bob-other", null, "Bob", "bob", null, null, new()));
+        var (elsewhere, _, _) = await SignIn.MatIdentitySignInAsync(site, new MatIdentityPerson("sub-bob-other", null, "Bob", "bob", null, null, new()) { EmailVerified = true });
         Assert.Equal("/Account/AccessDenied", elsewhere);
 
         Assert.Equal(users + 1, site.Db(db => db.Users.Count()));
@@ -175,7 +175,7 @@ public sealed class PendingLinkTests
         return site;
     }
 
-    private static MatIdentityPerson Person() => new("sub-victim", "victim@example.com", "Victim", ClaimedName, "admin", "id-token-victim", new()) { SessionId = "sid-victim" };
+    private static MatIdentityPerson Person() => new("sub-victim", "victim@example.com", "Victim", ClaimedName, "admin", "id-token-victim", new()) { SessionId = "sid-victim", EmailVerified = true };
 
     private static async Task AssertIgnoredAsync(IdentityFactory site, long claimedId, string cookieValue)
     {
