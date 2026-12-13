@@ -1,0 +1,19 @@
+x-matdock:
+  name: Website
+  icon: globe
+  description: The static homepage
+  url: /
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - site:/usr/share/nginx/html
+    networks: [default, proxy]
+    restart: unless-stopped
+volumes:
+  site:
+networks:
+  proxy:
+    external: true

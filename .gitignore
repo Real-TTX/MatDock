@@ -27,3 +27,7 @@ matdock-design.db*
 # ---- OS ----
 Thumbs.db
 .DS_Store
+
+# ---- the pictures of the README (tests/e2e/readme-shots.js) ----
+tests/e2e/node_modules/
+tests/e2e/.readme-shots-state.json

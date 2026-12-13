@@ -1,0 +1,15 @@
+x-matdock:
+  name: Vaultwarden
+  icon: lock
+  description: Passwords of the team
+  url: /
+services:
+  vaultwarden:
+    image: vaultwarden/server:latest
+    ports:
+      - "8082:80"
+    volumes:
+      - vw-data:/data
+    restart: unless-stopped
+volumes:
+  vw-data:

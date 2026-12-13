@@ -1,0 +1,15 @@
+x-matdock:
+  name: Intranet
+  icon: home
+  description: Office start page and links
+  url: /
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8081:80"
+    volumes:
+      - pages:/usr/share/nginx/html
+    restart: unless-stopped
+volumes:
+  pages:

@@ -1,0 +1,39 @@
+x-matdock:
+  name: Gitea
+  icon: git
+  description: Git hosting for the family projects
+  url: /
+services:
+  gitea:
+    image: gitea/gitea:1.22
+    environment:
+      GITEA__database__DB_TYPE: postgres
+      GITEA__database__HOST: db:5432
+      GITEA__database__NAME: gitea
+      GITEA__database__USER: gitea
+      GITEA__database__PASSWD: gitea-demo
+    ports:
+      - "3000:3000"
+      - "2222:22"
+    volumes:
+      - gitea-data:/data
+    networks: [default, proxy]
+    depends_on: [db]
+    restart: unless-stopped
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gitea
+      POSTGRES_PASSWORD: gitea-demo
+      POSTGRES_DB: gitea
+    expose:
+      - "5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    restart: unless-stopped
+volumes:
+  gitea-data:
+  db-data:
+networks:
+  proxy:
+    external: true

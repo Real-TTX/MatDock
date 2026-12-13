@@ -1,0 +1,8 @@
+{
+  "name": "matdock-e2e",
+  "private": true,
+  "description": "The pictures of the README from a throwaway demo installation (scripts/readme-shots.sh): node readme-shots.js [base url].",
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

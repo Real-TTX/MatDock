@@ -159,7 +159,7 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 
 ## Screenshots
 
-All screenshots show a demo installation with invented hosts and stacks.
+All screenshots show a demo installation with invented hosts and stacks. It is repeatable: `./scripts/readme-shots.sh up` starts two throwaway Docker hosts (homelab, office), a restic REST server and MatDock on a Docker host over SSH, `seed` fills it (the stacks of `tests/e2e/demo`), `shoot` takes every picture with Playwright's headless shell, `down` removes all of it.
 
 ### Stacks – expandable to the containers, with aggregated resources
 
