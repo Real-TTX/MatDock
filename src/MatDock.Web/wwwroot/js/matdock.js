@@ -178,11 +178,19 @@
             wrap.appendChild(pre);
             wrap.appendChild(ta);
 
-            function render() { code.innerHTML = hl(ta.value) + "\n"; }
+            // The coloured copy covers only the textarea's client box: a scrollbar that takes room (macOS with a mouse or
+            // "always show scroll bars", Windows) makes that box smaller, and without this the copy scrolled less far than the
+            // text, so at the end of a long file the caret stood a line above the text one sees.
+            function fit() {
+                pre.style.right = (ta.offsetWidth - ta.clientWidth) + "px";
+                pre.style.bottom = (ta.offsetHeight - ta.clientHeight) + "px";
+            }
+            function render() { code.innerHTML = hl(ta.value) + "\n"; fit(); }
             function sync() { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; }
 
             ta.addEventListener("input", function () { render(); sync(); });
             ta.addEventListener("scroll", sync);
+            if (window.ResizeObserver) { new ResizeObserver(function () { fit(); sync(); }).observe(ta); }
             // Tab inserts two spaces instead of moving focus (indentation-friendly).
             ta.addEventListener("keydown", function (e) {
                 if (e.key === "Tab" && !e.shiftKey) {
@@ -194,6 +202,7 @@
                 }
             });
             render();
+            sync();
         });
     })();
 

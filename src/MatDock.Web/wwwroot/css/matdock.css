@@ -213,7 +213,8 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-row-toggle[aria-expanded="true"] .mat-icon { transform: rotate(90deg); }
 .mat-table tr.md-stack-detail > td { background: var(--mat-surface-2); }
 
-/* Code editor (matdock.js): a transparent textarea over a highlighted copy of its text; both share font and padding. */
+/* Code editor (matdock.js): a transparent textarea over a highlighted copy of its text; both share font and padding. The copy
+   leaves out the textarea's scrollbars (fit() sets its right and bottom), so both scroll exactly as far. */
 .md-code { position: relative; border: 1px solid var(--mat-border-strong); border-radius: var(--mat-radius); background: var(--mat-surface); overflow: hidden; }
 .md-code:focus-within { border-color: var(--mat-accent); box-shadow: var(--mat-focus-ring); }
 .md-code > .md-code__hl, .md-code > textarea {
@@ -227,10 +228,12 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-code > textarea:focus { outline: none; box-shadow: none; }
 .md-code > textarea::placeholder { color: var(--mat-text-faint); }
 
-/* Stack editor: compose and .env side by side on wide screens. */
+/* Stack editor: room for a real compose file and its .env; side by side, at the same height, on wide screens. */
+.md-code > textarea[data-code="yaml"] { min-height: min(32rem, 70vh); }
+.md-code > textarea[data-code="env"] { min-height: min(16rem, 50vh); }
 @media (min-width: 1280px) {
     .md-compose:not([hidden]) { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--mat-space-4); align-items: start; }
-    .md-compose textarea[data-code="yaml"] { min-height: 26rem; }
+    .md-compose .md-code > textarea { min-height: min(36rem, 72vh); }
 }
 
 /* App Store picker in the stack editor. */
