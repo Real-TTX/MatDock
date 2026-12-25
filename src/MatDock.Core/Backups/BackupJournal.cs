@@ -1,0 +1,89 @@
+using MatDock.Core.Data;
+using MatDock.Core.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace MatDock.Core.Backups;
+
+/// <summary>The open steps of the backups and restores that run (<see cref="BackupStep"/>).</summary>
+public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> logger)
+{
+    /// <summary>This process: steps of another one were left behind.</summary>
+    public static readonly string Run = Guid.NewGuid().ToString("N");
+
+    /// <summary>Writes steps down before they are taken. Throws when it cannot: then the step must not be taken.</summary>
+    public async Task<List<BackupStep>> OpenAsync(long environmentId, BackupStepKind kind, IEnumerable<string> values, long? targetId = null)
+    {
+        var steps = values.Select(v => new BackupStep
+        {
+            RunId = Run, EnvironmentId = environmentId, Kind = kind, Value = v, BackupTargetId = targetId, CreateDate = DateTime.UtcNow,
+        }).ToList();
+        if (steps.Count > 0)
+        {
+            db.BackupSteps.AddRange(steps);
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+
+        return steps;
+    }
+
+    public async Task<BackupStep> OpenAsync(long environmentId, BackupStepKind kind, string value, long? targetId = null)
+        => (await OpenAsync(environmentId, kind, [value], targetId))[0];
+
+    /// <summary>
+    /// Why the data of these volumes must be left alone now, or null: a restore exchanges it, or one that was cut off is still to be taken back. A backup would
+    /// read half of it, and taking back would remove what another restore wrote.
+    /// </summary>
+    public async Task<string?> BusyAsync(long environmentId, IReadOnlyCollection<string> volumes, CancellationToken ct = default)
+    {
+        var open = await db.BackupSteps.AsNoTracking()
+            .Where(s => s.EnvironmentId == environmentId && s.Kind == BackupStepKind.UndoRestore)
+            .Select(s => s.Value)
+            .ToListAsync(ct);
+        return open.Select(v => v.Split('|')[0]).FirstOrDefault(volumes.Contains) is { } volume
+            ? $"'{volume}' is being restored or put back right now. Try again in a moment."
+            : null;
+    }
+
+    /// <summary>Marks steps as over; the caller saves them together with what they led to.</summary>
+    public void Close(IEnumerable<BackupStep> steps) => db.BackupSteps.RemoveRange(steps);
+
+    /// <summary>The steps are over. Never throws: a row that stays is settled at the next start, which does no harm.</summary>
+    public Task DoneAsync(params IReadOnlyCollection<BackupStep> steps) => SaveAsync(steps, s => db.BackupSteps.Remove(s));
+
+    /// <summary>The steps could not be taken back now: the recovery tries again.</summary>
+    public Task LeaveAsync(params IReadOnlyCollection<BackupStep> steps) => SaveAsync(steps, s => s.RunId = string.Empty);
+
+    /// <summary>Turns steps into another kind, all at once or none (a restore that is through no longer goes back).</summary>
+    public async Task TurnIntoAsync(IReadOnlyCollection<BackupStep> steps, BackupStepKind kind)
+    {
+        foreach (var step in steps)
+        {
+            step.Kind = kind;
+        }
+
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private async Task SaveAsync(IReadOnlyCollection<BackupStep> steps, Action<BackupStep> change)
+    {
+        if (steps.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var step in steps)
+            {
+                change(step);
+            }
+
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The steps of a backup could not be written down; they are settled at the next start.");
+        }
+    }
+}

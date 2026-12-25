@@ -21,6 +21,9 @@ public sealed class MatDockOptions
     /// <summary>Timeout (seconds) for a full volume migration; migrations can take a while.</summary>
     public int MigrationTimeoutSeconds { get; set; } = 3600;
 
+    /// <summary>A backup or restore may take as long as it needs; it fails when no data moved for this long (seconds).</summary>
+    public int BackupStallSeconds { get; set; } = 900;
+
     /// <summary>Tiny helper image used on the remote hosts to tar/untar volume contents.</summary>
     public string HelperImage { get; set; } = "busybox";
 

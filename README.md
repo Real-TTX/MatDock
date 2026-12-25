@@ -105,6 +105,9 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 - Create volumes, backup and restore
 
 **Backups**
+- Consistent: the whole stack is stopped once for all its volumes and started again when the last one is read
+- A restore checks every archive (SHA-256) and unpacks it next to the data of today first; when one volume fails, everything goes back
+- Survives a stop in the middle: the next start starts the app again and takes back what was half done
 - **Scheduled jobs** (cron) with retention, plus a full **history**
 - **Targets**: the local data volume, a **NAS via SMB**, a **WebDAV folder** (Nextcloud, ownCloud, a NAS; streamed, the folder is made when missing), an **SFTP folder** (any SSH server; password or key, the host key pinned on first use), an **FTP folder** (plain FTP, or FTPS explicit with AUTH TLS or implicit on 990; passive mode, written under a temporary name and renamed into place, the TLS certificate pinned on first use so a self-signed one works) or a **restic repository** (encrypted, deduplicated, on S3/B2/Azure/GCS, a REST server or a path) – browse the archives actually present
   at a target and **restore even backups written by another/older MatDock**

@@ -38,15 +38,21 @@ public static partial class ContainerCommands
     }
 
     /// <summary>All containers of a compose project (stack). Project name is validated like a container id.</summary>
-    public static string ListByProject(string dockerHead, string project)
+    public static string ListByProject(string dockerHead, string project, bool runningOnly = false)
     {
         if (!IsValidId(project))
         {
             throw new ArgumentException($"Invalid project name: '{project}'.", nameof(project));
         }
 
-        return VolumeCommands.PathPrefix + dockerHead + " ps -a --filter label=com.docker.compose.project='" + project + "' --format '{{json .}}'";
+        return VolumeCommands.PathPrefix + dockerHead + " ps " + (runningOnly ? string.Empty : "-a ") + "--filter label=com.docker.compose.project='" + project + "' --format '{{json .}}'";
     }
+
+    /// <summary>What containers need of their stack: <c>id|project/service|depends_on</c> per line (<see cref="ContainerQuiesce.StopOrder"/>).</summary>
+    public static string Dependencies(string dockerHead, IEnumerable<string> ids)
+        => VolumeCommands.PathPrefix + dockerHead + " inspect --type container --format '{{.Id}}|{{index .Config.Labels \"com.docker.compose.project\"}}/"
+            + "{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.depends_on\"}}' "
+            + string.Join(' ', ids.Select(i => "'" + Checked(i) + "'"));
 
     /// <summary>One container by id (as a docker ps JSON line).</summary>
     public static string Get(string dockerHead, string id)

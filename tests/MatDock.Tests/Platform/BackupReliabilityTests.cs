@@ -1,0 +1,276 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using MatDock.Core.Backups;
+using MatDock.Core.Containers;
+using MatDock.Core.Data;
+using MatDock.Core.Entities;
+using MatDock.Core.Environments;
+using MatDock.Core.Volumes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace MatDock.Tests.Platform;
+
+/// <summary>
+/// What a backup and a restore promise: an app is held still once and as a whole, an archive is checked before anything changes, a restore that does not work
+/// goes back, and what a stopped MatDock left open is settled by the next one.
+/// </summary>
+public sealed class BackupReliabilityTests : IDisposable
+{
+    private const string Web = "aaaaaaaaaaaa";
+    private const string Database = "bbbbbbbbbbbb";
+    private static readonly string Archive = "the data" + new string('\0', 512 - 8 + 1024);
+
+    private readonly MatDockFactory _app = new();
+    private readonly long _envId;
+    private readonly IServiceScope _scope;
+    private readonly DockerEnvironment _env;
+    private Func<string, string?>? _more;
+
+    public BackupReliabilityTests()
+    {
+        _envId = _app.AddLocalEnvironment("box");
+        _app.Hosts.StreamResults = true;
+        _app.Hosts.Containers.Add(Line(Database, "shop-db-1", "db"));
+        _app.Hosts.Containers.Add(Line(Web, "shop-web-1", "web"));
+        _app.Hosts.Respond = c => _more?.Invoke(c)
+            ?? (c.Contains("depends_on", StringComparison.Ordinal) ? $"{Database}00|shop/db|\n{Web}00|shop/web|db:service_healthy:true\n"
+                : c.Contains(".Mounts", StringComparison.Ordinal) ? Mount(c.Contains(Web, StringComparison.Ordinal) ? "shop_files" : "shop_db")
+                : c.Contains(" ps ", StringComparison.Ordinal) ? string.Join("\n", _app.Hosts.Containers)
+                : c.Contains(" -cf - ", StringComparison.Ordinal) ? Archive
+                : null);
+        _scope = _app.Services.CreateScope();
+        _env = _scope.ServiceProvider.GetRequiredService<EnvironmentService>().GetAsync(_envId).GetAwaiter().GetResult()!;
+    }
+
+    private BundleBackupService Bundles => _scope.ServiceProvider.GetRequiredService<BundleBackupService>();
+
+    private MatDockDbContext Db => _scope.ServiceProvider.GetRequiredService<MatDockDbContext>();
+
+    private List<string> Ran => _app.Hosts.Commands;
+
+    public void Dispose()
+    {
+        _scope.Dispose();
+        _app.Dispose();
+    }
+
+    private static string Line(string id, string name, string service) => JsonSerializer.Serialize(new
+    {
+        ID = id, Names = name, Image = "shop:1", State = "running", Status = "Up 1 hour",
+        Labels = $"com.docker.compose.project=shop,com.docker.compose.service={service}",
+    });
+
+    private static string Mount(string volume) => $$"""[{"Type":"volume","Name":"{{volume}}","Destination":"/data","RW":true}]""";
+
+    private int At(string part) => Ran.FindIndex(c => c.Contains(part, StringComparison.Ordinal));
+
+    private int Count(string part) => Ran.Count(c => c.Contains(part, StringComparison.Ordinal));
+
+    private string FileOf(VolumeBackup backup) => Directory.GetFiles(Path.Combine(_app.Services.GetRequiredService<Core.Configuration.AppPaths>().BackupsPath), backup.FileName).Single();
+
+    private async Task<long> BackUpAsync()
+    {
+        var result = await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true);
+        Assert.True(result.Ok, result.Message);
+        return result.BackupId!.Value;
+    }
+
+    [Fact]
+    public async Task The_whole_app_is_stopped_once_the_web_before_its_database_and_started_the_other_way_round()
+    {
+        var id = await BackUpAsync();
+
+        Assert.Equal(1, Count($"stop '{Web}'") + Count($"stop {Web}"));
+        Assert.Equal(1, Count($"stop '{Database}'") + Count($"stop {Database}"));
+        var order = Ran.Where(c => c.Contains(" stop ", StringComparison.Ordinal) || c.Contains(" start ", StringComparison.Ordinal) || c.Contains(" -cf - ", StringComparison.Ordinal))
+            .Select(c => c.Contains(" -cf - ", StringComparison.Ordinal) ? "tar" : (c.Contains(" stop ", StringComparison.Ordinal) ? "stop " : "start ") + (c.Contains(Web, StringComparison.Ordinal) ? "web" : "db")).ToList();
+        Assert.Equal(["stop web", "stop db", "tar", "tar", "start db", "start web"], order);
+
+        var backup = (await Bundles.GetBundleAsync(id))!;
+        Assert.True(backup.Consistent);
+        Assert.Equal(2, backup.VolumeCount);
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+
+        var expected = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Archive)));
+        Assert.All(await Db.VolumeBackups.ToListAsync(), v => Assert.Equal(expected, v.Sha256));
+    }
+
+    [Fact]
+    public async Task A_container_that_does_not_stop_is_started_again_too_and_the_backup_does_not_claim_one_moment()
+    {
+        _app.Hosts.Fails = c => c.Contains(" stop ", StringComparison.Ordinal) && c.Contains(Database, StringComparison.Ordinal);
+        var id = await BackUpAsync();
+
+        var backup = (await Bundles.GetBundleAsync(id))!;
+        Assert.False(backup.Consistent);
+        Assert.Contains("could not be stopped", backup.Message);
+        Assert.Contains(Ran, c => c.Contains(" start ", StringComparison.Ordinal) && c.Contains(Database, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_target_that_does_not_answer_is_said_and_stops_nothing()
+    {
+        var target = new BackupTarget { Name = "NAS", Type = BackupTargetType.Ftp, FtpHost = "127.0.0.1", FtpPort = 9 };
+        Db.BackupTargets.Add(target);
+        await Db.SaveChangesAsync();
+
+        var result = await Bundles.CreateBundleAsync(_env, "shop", target, stopContainers: true);
+
+        Assert.False(result.Ok);
+        Assert.Contains("'NAS' cannot be reached", result.Message);
+        Assert.Contains("Nothing was backed up", result.Message);
+        Assert.Equal(-1, At(" stop "));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_damaged_archive_is_found_before_the_app_is_stopped_or_data_changed(bool cut)
+    {
+        var id = await BackUpAsync();
+        var file = FileOf(await Db.VolumeBackups.OrderBy(v => v.Id).LastAsync());
+        var bytes = await File.ReadAllBytesAsync(file);
+        bytes[3] ^= 1;
+        await File.WriteAllBytesAsync(file, cut ? bytes[..700] : bytes);
+        Ran.Clear();
+
+        var (ok, message, _) = await Bundles.RestoreAsync(id, _env, backupCurrentFirst: false);
+
+        Assert.False(ok);
+        Assert.Contains("is damaged", message);
+        Assert.Contains("Nothing was changed.", message);
+        Assert.Equal(-1, At(" stop "));
+        Assert.Equal(-1, At("rm -rf /to/"));
+        Assert.Equal(-1, At("mkdir \"$O.part\""));
+        Assert.Equal(2, Count("mv \"$O\" \"$O.part\"; fi;")); // both unpacked copies are taken away again
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_restore_that_fails_at_the_second_volume_puts_both_back_and_starts_the_app()
+    {
+        var id = await BackUpAsync();
+        Ran.Clear();
+        var swaps = 0;
+        _app.Hosts.Fails = c => c.Contains("mkdir \"$O.part\"", StringComparison.Ordinal) && ++swaps == 2;
+
+        var (ok, message, _) = await Bundles.RestoreAsync(id, _env, backupCurrentFirst: false);
+
+        Assert.False(ok);
+        Assert.Contains("Nothing was changed.", message);
+        Assert.Equal(2, Count("mv \"$O\" \"$O.part\"; fi;"));
+        Assert.True(At(" start ") > Ran.FindLastIndex(c => c.Contains("mv \"$O\" \"$O.part\"; fi;", StringComparison.Ordinal)));
+        Assert.Equal(-1, At("cd /to && rm -rf"));
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Data_that_cannot_be_put_back_now_keeps_the_app_stopped_until_the_recovery_did_it()
+    {
+        var id = await BackUpAsync();
+        Ran.Clear();
+        _app.Hosts.Fails = c => c.Contains("mkdir \"$O.part\"", StringComparison.Ordinal) || c.Contains("mv \"$O\" \"$O.part\"; fi;", StringComparison.Ordinal);
+
+        var (ok, message, _) = await Bundles.RestoreAsync(id, _env, backupCurrentFirst: false);
+        Assert.False(ok);
+        Assert.Contains("MatDock keeps trying", message);
+        Assert.Equal(-1, At(" start "));
+
+        // Until then nobody else touches the data.
+        Assert.Contains("right now", (await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true)).Message);
+        Assert.Contains("right now", (await Bundles.RestoreAsync(id, _env, backupCurrentFirst: false)).Message);
+
+        var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
+        Assert.True(await recovery.SettleAsync() > 0);
+        Assert.Equal(-1, At(" start "));
+
+        _app.Hosts.Fails = null;
+        Assert.Equal(0, await recovery.SettleAsync());
+        Assert.Equal(2, Count(" start "));
+    }
+
+    [Fact]
+    public async Task What_a_stopped_MatDock_left_open_is_settled()
+    {
+        var good = await BackUpAsync();
+        var kept = await Db.VolumeBackups.FirstAsync();
+        var half = Path.Combine(_app.Services.GetRequiredService<Core.Configuration.AppPaths>().BackupsPath, "1_shop_db_20261225010101_0011aabb.tar");
+        await File.WriteAllTextAsync(half, "half");
+        Db.StackBackups.Add(new StackBackup { EnvironmentId = _envId, EnvironmentName = "box", StackName = "shop", Status = StackBackupStatus.Running });
+        Db.BackupSteps.AddRange(
+            Step(BackupStepKind.StartContainer, Web), Step(BackupStepKind.StartContainer, Database),
+            Step(BackupStepKind.RemoveArchive, Path.GetFileName(half)), Step(BackupStepKind.RemoveArchive, kept.FileName),
+            Step(BackupStepKind.RemoveHelper, "matdock-backup-001122334455"));
+        await Db.SaveChangesAsync();
+        Ran.Clear();
+
+        var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
+        Assert.Equal(1, await recovery.CloseInterruptedAsync());
+        Assert.Equal(0, await recovery.SettleAsync());
+
+        Assert.False(File.Exists(half));
+        Assert.True(File.Exists(FileOf(kept)));
+        Assert.True(At($"rm -f 'matdock-backup-001122334455'") >= 0);
+        var starts = Ran.Where(c => c.Contains(" start ", StringComparison.Ordinal)).ToList();
+        Assert.Contains(Database, starts[0]);
+        Assert.Contains(Web, starts[1]);
+
+        var interrupted = (await Bundles.GetBundlesAsync()).Single(b => b.Id != good);
+        Assert.Equal(StackBackupStatus.Failed, interrupted.Status);
+        Assert.Equal(BackupRecovery.InterruptedMessage, interrupted.Message);
+        Assert.Null((await Bundles.DeleteBundleAsync(interrupted.Id)).Error);
+
+        BackupStep Step(BackupStepKind kind, string value) => new() { RunId = "another", EnvironmentId = _envId, Kind = kind, Value = value, CreateDate = DateTime.UtcNow };
+    }
+
+    [Fact]
+    public async Task Too_little_room_for_a_restore_is_said_before_anything_changes()
+    {
+        var id = await BackUpAsync();
+        Ran.Clear();
+        _more = c => c.Contains("df -kP", StringComparison.Ordinal) ? "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 99 1 99% /data"
+            : c.Contains("du -sk", StringComparison.Ordinal) ? "0\t/data" : null;
+
+        var (ok, message, _) = await Bundles.RestoreAsync(id, _env, backupCurrentFirst: false);
+
+        Assert.False(ok);
+        Assert.Contains("not enough free space", message);
+        Assert.Equal(-1, At(" stop "));
+    }
+
+    [Fact]
+    public void An_archive_of_an_older_backup_must_at_least_end_as_a_tar()
+    {
+        using var whole = new TarMeter();
+        foreach (var part in Encoding.UTF8.GetBytes(Archive).Chunk(700))
+        {
+            whole.Add(part);
+        }
+
+        Assert.Null(whole.Problem(null, null));
+        Assert.NotNull(whole.Problem(null, 99));
+
+        using var cut = new TarMeter();
+        cut.Add(Encoding.UTF8.GetBytes(Archive)[..1024]);
+        Assert.NotNull(cut.Problem(null, null));
+    }
+
+    [Fact]
+    public async Task A_transfer_has_no_limit_but_fails_when_nothing_moves()
+    {
+        var pipe = new System.IO.Pipelines.Pipe();
+        await pipe.Writer.WriteAsync(new byte[10]);
+        await Assert.ThrowsAsync<TimeoutException>(() => StreamPump.CopyAsync(pipe.Reader.AsStream(), Stream.Null, TimeSpan.FromMilliseconds(100), null));
+    }
+
+    [Fact]
+    public void Containers_that_need_each_other_in_a_circle_still_get_an_order()
+    {
+        DockerContainer[] both = [new() { Id = Web, Name = "a" }, new() { Id = Database, Name = "b" }];
+        Assert.Equal(2, ContainerQuiesce.StopOrder(both, $"{Web}|p/a|b:x:true\n{Database}|p/b|a:x:true").Count);
+        Assert.Equal(both, ContainerQuiesce.StopOrder(both, string.Empty));
+    }
+}

@@ -7,16 +7,23 @@ public sealed class BackupResult
     public long BytesTransferred { get; init; }
     public long? BackupId { get; init; }
 
+    /// <summary>The archive that was written: its file name at the target and its SHA-256.</summary>
+    public string? FileName { get; init; }
+
+    public string? Sha256 { get; init; }
+
     /// <summary>Left out on purpose (its data lives elsewhere, see <see cref="Docker.DockerVolumeDetail.HoldsDataElsewhere"/>): neither a backup nor a failure.</summary>
     public bool Skipped { get; init; }
 
     public static BackupResult Skip(string message) => new() { Success = false, Skipped = true, Message = message };
 
-    public static BackupResult Ok(long bytes, long backupId, string? warning = null) => new()
+    public static BackupResult Ok(long bytes, long backupId, string? warning = null, string? fileName = null, string? sha256 = null) => new()
     {
         Success = true,
         BytesTransferred = bytes,
         BackupId = backupId,
+        FileName = fileName,
+        Sha256 = sha256,
         Message = warning is null
             ? $"Backup created - {VolumeMigrationResult.FormatBytes(bytes)}."
             : $"Backup created - {VolumeMigrationResult.FormatBytes(bytes)}. ⚠ {warning}"

@@ -103,6 +103,7 @@ builder.Services.AddOpenApi("v1", options =>
 builder.Services.AddSingleton<MatDock.Web.Support.Toolkit>();
 // Every timed task (backups, bundles, sync jobs, prune, reports) runs through the Schedules; webhooks start syncs directly.
 builder.Services.AddHostedService<ScheduleRunnerService>();
+builder.Services.AddHostedService<BackupRecoveryService>();
 builder.Services.AddHostedService<EnvironmentHealthMonitor>();
 builder.Services.AddHostedService<ContainerAlertMonitor>();
 builder.Services.AddHostedService<UpdateAutomationService>();
@@ -353,6 +354,12 @@ app.MapMatPlatform();
 // Database migration + first-run seed
 // ---------------------------------------------------------------------------
 await DbBootstrapper.InitializeAsync(app.Services, app.Logger);
+
+// A backup that a stopped MatDock left behind does not run any more; what it left open is settled by BackupRecoveryService.
+using (var scope = app.Services.CreateScope())
+{
+    await scope.ServiceProvider.GetRequiredService<MatDock.Core.Backups.BackupRecovery>().CloseInterruptedAsync();
+}
 
 // One-time (idempotent) unification: mirror existing backup schedules and sync-job cron into the
 // generic Schedules so a single runner drives their timing. Originals are kept (reversible).

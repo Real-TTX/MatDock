@@ -249,6 +249,39 @@ namespace MatDock.Core.Data.Migrations
                     b.ToTable("BackupSchedule", (string)null);
                 });
 
+            modelBuilder.Entity("MatDock.Core.Entities.BackupStep", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("BackupTargetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreateDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("EnvironmentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RunId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("BackupStep", (string)null);
+                });
+
             modelBuilder.Entity("MatDock.Core.Entities.BackupTarget", b =>
                 {
                     b.Property<long>("Id")
@@ -1972,6 +2005,10 @@ namespace MatDock.Core.Data.Migrations
 
                     b.Property<long?>("ScheduledTaskId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
 
                     b.Property<long>("SizeBytes")
                         .HasColumnType("INTEGER");

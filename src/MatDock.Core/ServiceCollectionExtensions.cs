@@ -42,6 +42,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<EnvironmentService>();
         services.AddScoped<IEnvironmentConnectionService, EnvironmentConnectionService>();
         services.AddScoped<Volumes.VolumeMigrationService>();
+        services.AddScoped<Backups.BackupJournal>();
+        services.AddScoped<Backups.BackupRecovery>();
+        services.AddScoped<Volumes.VolumeRestorer>();
         services.AddScoped<Volumes.VolumeBackupService>();
         services.AddScoped<Volumes.VolumeFileService>();
         services.AddScoped<Volumes.VolumeInventory>();

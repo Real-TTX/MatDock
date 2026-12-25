@@ -34,5 +34,8 @@ public class VolumeBackup : AuditableEntity
 
     public long SizeBytes { get; set; }
 
+    /// <summary>SHA-256 of the archive as it was written (lowercase hex), checked before a restore; null for a backup of an older MatDock.</summary>
+    public string? Sha256 { get; set; }
+
     public string? Note { get; set; }
 }

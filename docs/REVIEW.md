@@ -392,3 +392,21 @@ readable lines again by `ComposeProgressLines`); a pull on the Images page is th
 stdin, with a plain `docker pull` where compose is older, and may take 30 minutes. A live region whose run has ended is no longer read
 again (before, the finished card was fetched every few seconds for as long as the page was open), and the Images page reads itself
 once more for the list with the new image.
+
+**Backups one can rely on (December 2026).** Tried for real, four things did not hold: two volumes of one stack were of different moments (each stopped
+the containers for itself), a damaged archive was only found after the volume had been emptied, a MatDock killed in the middle left the app stopped and
+the backup *running*, and a target that was down was reported as *Volumes backed up, but ...*. Now:
+
+- `AppPause` holds a stack still once and as a whole, in the order of `depends_on`, and starts it the other way round, over a connection of its own. The target
+  is asked first, so one that is down costs the app nothing. A container that stops too slowly is started again too.
+- Every archive has a SHA-256 (`VolumeBackup.Sha256`, `sha256` in the manifest; an older backup is checked for its length and the end of its tar).
+- `VolumeRestorer` unpacks all archives into `.matdock-new-<id>` of their volumes while the app runs, stops it, moves the old data to `.matdock-old-<id>` and the
+  new to its place (`VolumeSwapCommands`), and removes the old only when all volumes are through. Any failure before goes back. Without room for both it checks the
+  archive completely, then replaces in place; without room for that it refuses.
+- `BackupJournal` (table `BackupStep`, migration `BackupReliability`) holds every open step: a stopped container, a half archive, a helper, a restore.
+  `BackupRecovery` settles what another process left, at the start and every minute until the host or target answers (given up after 7 days). While a volume waits
+  for that, or is being restored, its backups and restores are refused.
+- No limit of an hour for a transfer any more: `MatDock__BackupStallSeconds` (900) is how long nothing may move. Migration keeps `MigrationTimeoutSeconds`.
+
+Tested with real containers: the counters an app writes into two volumes are equal in one backup, a changed byte and a cut archive change nothing, a volume that
+refuses the exchange brings both back, MatDock killed in a backup and in a restore.

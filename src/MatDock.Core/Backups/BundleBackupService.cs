@@ -43,6 +43,9 @@ public sealed class BundleManifest
 
     public List<BundleService> Services { get; set; } = new();
     public List<BundleVolume> Volumes { get; set; } = new();
+
+    /// <summary>Volumes of the stack that could not be backed up (the backup counts as failed); null when all are there.</summary>
+    public List<string>? Missing { get; set; }
 }
 
 public sealed class BundleService
@@ -57,6 +60,9 @@ public sealed class BundleVolume
     public string Name { get; set; } = string.Empty;
     public string File { get; set; } = string.Empty;
     public long SizeBytes { get; set; }
+
+    /// <summary>SHA-256 of the archive, checked before a restore; null in a bundle of an older MatDock.</summary>
+    public string? Sha256 { get; set; }
 }
 
 /// <summary>
@@ -83,6 +89,7 @@ public sealed class BundleBackupService
     private readonly VolumeBackupService _volumeBackupService;
     private readonly IBackupStorageFactory _storageFactory;
     private readonly ILogger<BundleBackupService> _logger;
+    private readonly BackupJournal _journal;
     private readonly Security.StackSecretsInterceptor? _secrets;
 
     public BundleBackupService(
@@ -91,10 +98,12 @@ public sealed class BundleBackupService
         StackService stackService,
         VolumeBackupService volumeBackupService,
         IBackupStorageFactory storageFactory,
+        BackupJournal journal,
         ILogger<BundleBackupService> logger,
         Security.StackSecretsInterceptor? secrets = null)
     {
         _secrets = secrets;
+        _journal = journal;
         _db = db;
         _containerService = containerService;
         _stackService = stackService;
@@ -131,7 +140,6 @@ public sealed class BundleBackupService
             Status = StackBackupStatus.Running,
             BackupTargetId = target?.Id,
             BackupTargetName = target?.Name ?? "Local",
-            Consistent = stopContainers,
             Note = string.IsNullOrWhiteSpace(note) ? null : Truncate(note.Trim(), 500),
             ScheduledTaskId = scheduledTaskId,
         };
@@ -192,6 +200,17 @@ public sealed class BundleBackupService
             }
         }
 
+        if (await _journal.BusyAsync(env.Id, volumeSet, ct) is { } busy)
+        {
+            return (false, busy);
+        }
+
+        // Before anything is stopped or read: a target that does not answer costs the app nothing.
+        if (await _volumeBackupService.TargetProblemAsync(target, ct) is { } unreachable)
+        {
+            return (false, $"{unreachable} Nothing was backed up.");
+        }
+
         // Prefer the real stored compose (and .env) of a managed inline stack; otherwise reconstruct a best-effort one.
         var stack = (await _stackService.GetAllAsync(ct)).FirstOrDefault(s =>
             s.EnvironmentId == env.Id && string.Equals(s.Name, projectName, StringComparison.OrdinalIgnoreCase));
@@ -212,26 +231,57 @@ public sealed class BundleBackupService
 
         var ts = DateTime.UtcNow;
         var volumes = new List<BundleVolume>();
-        int ok = 0, fail = 0;
+        int ok = 0;
+        var missing = new List<string>();
         var skipped = new List<string>();
-        foreach (var vol in volumeSet)
+        var warnings = new List<string>();
+        string? firstError = null;
+
+        // The app as a whole and once, not volume by volume: its database and its files are of the same moment.
+        var pause = stopContainers ? await _volumeBackupService.PauseAsync(env, projectName, volumeSet, ct) : null;
+        record.Consistent = stopContainers && (pause is null || pause.Complete);
+        try
         {
-            var res = await _volumeBackupService.BackupAsync(env, vol, target, scheduleId: null, ct: ct, stopContainers: stopContainers,
-                stackBackupId: record.Id, skipDataElsewhere: true);
-            if (res.Skipped)
+            if (pause?.Problem is { } problem)
             {
-                skipped.Add(vol);
+                warnings.Add($"{problem}: the data may not be of one moment.");
             }
-            else if (res.Success && res.BackupId is { } bid)
+
+            foreach (var vol in volumeSet)
             {
-                var rec = await _volumeBackupService.GetAsync(bid, ct);
-                volumes.Add(new BundleVolume { Name = vol, File = rec?.FileName ?? string.Empty, SizeBytes = res.BytesTransferred });
-                ok++;
+                ct.ThrowIfCancellationRequested();
+                var res = await _volumeBackupService.BackupAsync(env, vol, target, scheduleId: null, ct: ct, stopContainers: false,
+                    stackBackupId: record.Id, skipDataElsewhere: true);
+                if (res.Skipped)
+                {
+                    skipped.Add(vol);
+                }
+                else if (res.Success)
+                {
+                    volumes.Add(new BundleVolume { Name = vol, File = res.FileName ?? string.Empty, SizeBytes = res.BytesTransferred, Sha256 = res.Sha256 });
+                    ok++;
+                }
+                else
+                {
+                    missing.Add(vol);
+                    firstError ??= $"{vol}: {res.Message}";
+                }
             }
-            else
+        }
+        finally
+        {
+            if (pause is not null && await pause.StartAsync() is { } notStarted)
             {
-                fail++;
+                warnings.Add(notStarted);
             }
+        }
+
+        var warning = warnings.Count == 0 ? string.Empty : " ⚠ " + string.Join(" ", warnings);
+        record.VolumeCount = ok;
+        record.SizeBytes = volumes.Sum(v => v.SizeBytes);
+        if (ok == 0 && missing.Count > 0)
+        {
+            return (false, $"Nothing was backed up. {firstError}{warning}");
         }
 
         var manifest = new BundleManifest
@@ -249,7 +299,8 @@ public sealed class BundleBackupService
             Secrets = string.IsNullOrEmpty(stack?.SecretsJson) ? null : (_secrets is null ? stack.SecretsJson : _secrets.Protect(stack.SecretsJson)),
             ManagedBy = stack?.ManagedBy,
             Services = services,
-            Volumes = volumes
+            Volumes = volumes,
+            Missing = missing.Count == 0 ? null : missing
         };
 
         var manifestName = $"{projectName}_{ts:yyyyMMddHHmmss}{BackupTargetService.BundleExtension}";
@@ -265,25 +316,30 @@ public sealed class BundleBackupService
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "Bundle manifest write for {Project} failed.", projectName);
-            return (false, $"Volumes backed up, but the manifest could not be written: {ex.Message}");
+            return (false, $"The backup is not complete: {ok} volume(s) were written, then the target '{target?.Name ?? "Local"}' failed: {ex.Message}{warning}");
         }
 
         record.ManifestFileName = manifestName;
-        record.VolumeCount = ok;
-        record.SizeBytes = volumes.Sum(v => v.SizeBytes) + manifestBytes;
+        record.SizeBytes += manifestBytes;
 
         var envNote = manifest.EnvContent is { Length: > 0 } ? " + .env" : string.Empty;
         var skipNote = skipped.Count > 0 ? $" Left out (data on a share or host folder): {string.Join(", ", skipped)}." : string.Empty;
-        var summary = $"Bundle '{manifestName}': {ok}/{ok + fail} volume(s), compose ({composeSource}){envNote}, {services.Count} service(s).{skipNote}";
-        return (fail == 0, summary);
+        if (missing.Count > 0)
+        {
+            return (false, $"{ok} of {ok + missing.Count} volume(s) backed up, missing: {string.Join(", ", missing)}. {firstError}{warning}");
+        }
+
+        var summary = $"Bundle '{manifestName}': {ok}/{ok} volume(s), compose ({composeSource}){envNote}, {services.Count} service(s).{skipNote}{warning}";
+        return (true, summary);
     }
 
     /// <summary>
-    /// Restores a bundle: re-creates its volumes, then recreates the stack from the compose and deploys it. With <paramref name="volumesOnly"/> only the
-    /// volumes: the stack (compose, <c>.env</c>, deploy) is left to the caller.
+    /// Restores a bundle: its volumes, all of them or none (<see cref="VolumeRestorer"/>: checked first, the app stopped only while old and new change places,
+    /// put back when one does not work), then recreates the stack from the compose and deploys it. With <paramref name="volumesOnly"/> only the
+    /// volumes: the stack (compose, <c>.env</c>, deploy) is left to the caller, and what was stopped stays stopped.
     /// </summary>
     public async Task<(bool Ok, string Message)> RestoreBundleAsync(BackupTarget? target, string manifestFileName, DockerEnvironment targetEnv, string? overrideName, bool overwriteVolumes,
-        CancellationToken ct = default, bool volumesOnly = false)
+        CancellationToken ct = default, bool volumesOnly = false, Action<string>? log = null)
     {
         BundleManifest? manifest;
         try
@@ -311,25 +367,48 @@ public sealed class BundleBackupService
             return (false, $"A stack named '{overrideName.Trim()}' already exists on {targetEnv.Name}. Choose another name.");
         }
 
-        int ok = 0, fail = 0;
-        foreach (var v in manifest.Volumes)
+        if (manifest.Volumes.FirstOrDefault(v => string.IsNullOrEmpty(v.File)) is { } without)
         {
-            if (string.IsNullOrEmpty(v.File))
+            return (false, $"The backup has no archive for '{without.Name}'. Nothing was changed.");
+        }
+
+        var ok = manifest.Volumes.Count;
+        var restored = await _volumeBackupService.RestoreSetAsync(target,
+            new RestorePlan(manifest.Volumes.Select(v => new RestoreItem(Path.GetFileName(v.File), v.Name, v.SizeBytes, v.Sha256)).ToList())
             {
-                fail++;
-                continue;
+                Overwrite = overwriteVolumes,
+                StopApp = true,
+                Project = (string.IsNullOrWhiteSpace(overrideName) ? manifest.Name : overrideName.Trim()).ToLowerInvariant(),
+                // A volume that is not there yet comes back as compose made it (the labels of its stack), so the stack's "down --volumes" removes it later.
+                VolumesOf = manifest.Name,
+                Log = log,
+            }, targetEnv, ct);
+        if (!restored.Ok)
+        {
+            return (false, restored.Message);
+        }
+
+        var gaps = manifest.Missing is { Count: > 0 } ? $" Not in this backup: {string.Join(", ", manifest.Missing)}." : string.Empty;
+        try
+        {
+            if (volumesOnly)
+            {
+                return (true, $"Restored {ok} volume(s) on {targetEnv.Name}; the stack is left as it is.{gaps}");
             }
 
-            // A volume that is not there yet comes back as compose made it (the labels of its stack), so the stack's "down --volumes" removes it later.
-            var res = await _volumeBackupService.RestoreFromFileAsync(target, v.File, targetEnv, v.Name, overwriteVolumes, stopContainers: false, ct, manifest.Name);
-            if (res.Success) { ok++; } else { fail++; }
+            return await RestoreStackAsync(manifest, targetEnv, overrideName, ok, gaps, ct);
         }
-
-        if (volumesOnly)
+        finally
         {
-            return (fail == 0, $"Restored {ok}/{ok + fail} volume(s) on {targetEnv.Name}; the stack is left as it is.");
+            if (restored.Pause is not null)
+            {
+                await restored.Pause.LetGoAsync();
+            }
         }
+    }
 
+    private async Task<(bool Ok, string Message)> RestoreStackAsync(BundleManifest manifest, DockerEnvironment targetEnv, string? overrideName, int ok, string gaps, CancellationToken ct)
+    {
         var name = string.IsNullOrWhiteSpace(overrideName) ? manifest.Name : overrideName.Trim();
         var (bundleEnv, envNote) = BundleEnv(manifest.EnvContent);
         var deployOk = true;
@@ -355,7 +434,7 @@ public sealed class BundleBackupService
                 var (cok, cmsg, cid) = await _stackService.CreateAsync(input, ct);
                 if (!cok)
                 {
-                    return (false, $"Volumes restored ({ok}/{ok + fail}), but the stack could not be created: {cmsg}");
+                    return (false, $"Volumes restored ({ok}), but the stack could not be created: {cmsg}");
                 }
                 stackId = cid;
             }
@@ -386,7 +465,7 @@ public sealed class BundleBackupService
             deployMsg = "no compose in bundle — only volumes restored";
         }
 
-        return (fail == 0 && deployOk, $"Restored {ok}/{ok + fail} volume(s); {deployMsg}.{(envNote is null ? string.Empty : " " + envNote)}");
+        return (deployOk, $"Restored {ok} volume(s); {deployMsg}.{gaps}{(envNote is null ? string.Empty : " " + envNote)}");
     }
 
     /// <summary>The <c>.env</c> a bundle carries, decrypted. One encrypted by another MatDock (other keys) cannot be read: the stack keeps its own then.</summary>
@@ -430,8 +509,8 @@ public sealed class BundleBackupService
         => _db.StackBackups.FirstOrDefaultAsync(b => b.Id == id, ct);
 
     /// <summary>
-    /// Restores a recorded bundle into its environment: optionally backs up the current state first (abort when that
-    /// fails), stops the running containers of the stack, restores the volumes (overwriting them), writes the compose
+    /// Restores a recorded bundle into its environment: optionally backs up the current state first, the app stopped meanwhile (abort when that
+    /// fails), restores the volumes (overwriting them, see <see cref="RestoreBundleAsync"/>), writes the compose
     /// and <c>.env</c> back (re-creating the stack when it is gone) and deploys it.
     /// </summary>
     public async Task<(bool Ok, string Message, long? SafetyBackupId)> RestoreAsync(long id, DockerEnvironment env, bool backupCurrentFirst,
@@ -459,7 +538,7 @@ public sealed class BundleBackupService
         if (backupCurrentFirst && containers.Count > 0)
         {
             log?.Invoke("==> Backing up the current state first");
-            var safety = await CreateBundleAsync(env, record.StackName, target, stopContainers: false,
+            var safety = await CreateBundleAsync(env, record.StackName, target, stopContainers: true,
                 StackBackupKind.Manual, $"Before restoring backup #{record.Id}", ct: ct);
             safetyId = safety.BackupId;
             log?.Invoke(safety.Message);
@@ -469,21 +548,11 @@ public sealed class BundleBackupService
             }
         }
 
-        if (containers.Any(c => c.IsRunning))
-        {
-            log?.Invoke("==> Stopping the stack");
-            var (stopped, stopOutput) = await _stackService.ProjectStopAsync(env, record.StackName, ct);
-            if (!stopped)
-            {
-                return (false, $"The stack could not be stopped, restore aborted: {FirstLine(stopOutput)}", safetyId);
-            }
-        }
-
         log?.Invoke(volumesOnly
             ? $"==> Restoring the volumes from {record.ManifestFileName} into {env.Name}"
             : $"==> Restoring volumes and compose from {record.ManifestFileName}");
         var (ok, message) = await RestoreBundleAsync(target, record.ManifestFileName, env, overrideName: record.StackName,
-            overwriteVolumes: true, ct, volumesOnly);
+            overwriteVolumes: true, ct, volumesOnly, log);
         return (ok, message, safetyId);
     }
 

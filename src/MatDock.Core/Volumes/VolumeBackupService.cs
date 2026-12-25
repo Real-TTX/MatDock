@@ -1,5 +1,6 @@
 using MatDock.Core.Backups;
 using MatDock.Core.Configuration;
+using MatDock.Core.Containers;
 using MatDock.Core.Data;
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
@@ -27,6 +28,8 @@ public sealed class VolumeBackupService
     private readonly MatDockOptions _options;
     private readonly ILogger<VolumeBackupService> _logger;
     private readonly SelfContainer? _self;
+    private readonly BackupJournal _journal;
+    private readonly VolumeRestorer _restorer;
 
     public VolumeBackupService(
         MatDockDbContext db,
@@ -34,6 +37,8 @@ public sealed class VolumeBackupService
         EnvironmentService environmentService,
         IBackupStorageFactory storageFactory,
         IOptions<MatDockOptions> options,
+        BackupJournal journal,
+        VolumeRestorer restorer,
         ILogger<VolumeBackupService> logger,
         SelfContainer? self = null)
     {
@@ -44,6 +49,8 @@ public sealed class VolumeBackupService
         _options = options.Value;
         _logger = logger;
         _self = self;
+        _journal = journal;
+        _restorer = restorer;
     }
 
     public Task<List<VolumeBackup>> GetAllAsync(CancellationToken ct = default)
@@ -151,20 +158,25 @@ public sealed class VolumeBackupService
             return BackupResult.Fail($"Invalid volume name: '{volumeName}'.");
         }
 
+        if (await _journal.BusyAsync(environment.Id, [volumeName], ct) is { } busy)
+        {
+            return BackupResult.Fail(busy);
+        }
+
         // Unique even within the same second (avoids overwriting a concurrent backup's file).
         var fileName = BuildFileName(environment.Id, volumeName, DateTime.UtcNow, Guid.NewGuid().ToString("N")[..8]);
         var storage = _storageFactory.Create(target);
+        var stall = TimeSpan.FromSeconds(Math.Max(30, _options.BackupStallSeconds));
 
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(30, _options.MigrationTimeoutSeconds)));
-
+        BackupStep? archive = null;
+        AppPause? pause = null;
         try
         {
             var settings = _environmentService.BuildSettings(environment);
             var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
 
             using var client = _hostSessionFactory.Create(settings);
-            await client.ConnectAsync(cts.Token);
+            await client.ConnectAsync(ct);
 
             // Don't rely on tar's exit code to detect a missing volume: `docker run -v name:/x` would
             // silently CREATE an empty volume and back it up. Verify it exists first.
@@ -182,26 +194,35 @@ public sealed class VolumeBackupService
                 return BackupResult.Skip($"Volume '{volumeName}' is left out: its data lives on {detail.Elsewhere}.");
             }
 
-            // Optionally quiesce the volume's containers so the archive is a consistent snapshot.
-            var quiesce = stopContainers
-                ? Containers.ContainerQuiesce.StopRunning(client, head, volumeName, _options.SshTimeoutSeconds, _self?.Id)
-                : Containers.QuiesceResult.None;
+            // Optionally hold the volume's containers still so the archive is a consistent snapshot; not for a target that does not answer.
+            if (stopContainers)
+            {
+                if (await TargetProblemAsync(target, ct) is { } unreachable)
+                {
+                    return BackupResult.Fail(unreachable);
+                }
 
-            long bytes = 0;
-            // Named, so a transfer that is aborted (timeout, target error) can remove it: closing the SSH channel does not stop the
+                pause = await AppPause.StopAsync(_journal, _hostSessionFactory, settings, head, environment.Id, project: null, [volumeName],
+                    _self is null ? null : await _self.TargetAsync(environment.Id, settings, ct), _options.SshTimeoutSeconds, ct);
+            }
+
+            // Named, so a transfer that is aborted (a stall, target error) can remove it: closing the SSH channel does not stop the
             // container, and a helper left running keeps the volume (often a share) open.
             var helper = VolumeCommands.HelperName("backup");
+            archive = await _journal.OpenAsync(environment.Id, BackupStepKind.RemoveArchive, fileName, target?.Id);
+            var helperStep = await _journal.OpenAsync(environment.Id, BackupStepKind.RemoveHelper, helper);
+            using var meter = new TarMeter();
             var exportEnded = false;
             try
             {
                 using var exportCmd = client.CreateCommand(VolumeCommands.Export(volumeName, _options.HelperImage, head, helper));
-                exportCmd.CommandTimeout = TimeSpan.FromSeconds(Math.Max(30, _options.MigrationTimeoutSeconds));
+                exportCmd.CommandTimeout = Timeout.InfiniteTimeSpan; // as long as data moves (stall)
                 exportCmd.BufferOutput = false; // stream the tar stdout live instead of buffering it in memory
                 var async = exportCmd.BeginExecute();
 
-                await using (var destination = await storage.OpenWriteAsync(fileName, cts.Token))
+                await using (var destination = await storage.OpenWriteAsync(fileName, ct))
                 {
-                    bytes = await StreamPump.CopyAsync(exportCmd.OutputStream, destination, cts.Token);
+                    await StreamPump.CopyAsync(exportCmd.OutputStream, destination, stall, meter, ct);
                 }
 
                 exportCmd.EndExecute(async);
@@ -210,8 +231,7 @@ public sealed class VolumeBackupService
                 // died mid-transfer, which would otherwise persist a truncated archive as a valid backup.
                 if (exportCmd.ExitStatus != 0)
                 {
-                    await TryDeleteAsync(storage, fileName);
-                    return BackupResult.Fail($"Backup failed: {FirstLine(exportCmd.Error)}");
+                    throw new IOException($"the volume could not be read: {FirstLine(exportCmd.Error)}");
                 }
             }
             finally
@@ -221,9 +241,13 @@ public sealed class VolumeBackupService
                     RemoveHelper(client, head, helper, volumeName);
                 }
 
-                // Always restart whatever we stopped, even if the export failed.
-                Containers.ContainerQuiesce.Start(client, head, quiesce.StoppedIds, _options.SshTimeoutSeconds);
+                await _journal.DoneAsync(helperStep);
             }
+
+            // Always restart whatever we stopped, as soon as the data is read.
+            var problem = pause?.Problem is { } p ? p + " - snapshot may be inconsistent." : null;
+            var notStarted = pause is null ? null : await pause.StartAsync();
+            pause = null;
 
             var backup = new VolumeBackup
             {
@@ -231,7 +255,8 @@ public sealed class VolumeBackupService
                 SourceEnvironmentName = environment.Name,
                 VolumeName = volumeName,
                 FileName = fileName,
-                SizeBytes = bytes,
+                SizeBytes = meter.Length,
+                Sha256 = meter.Sha256,
                 BackupTargetId = target?.Id,
                 BackupTargetName = target?.Name ?? "Local",
                 BackupScheduleId = scheduleId,
@@ -239,20 +264,73 @@ public sealed class VolumeBackupService
                 StackBackupId = stackBackupId
             };
             _db.VolumeBackups.Add(backup);
-            await _db.SaveChangesAsync(ct);
+            _journal.Close([archive]);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch
+            {
+                // The archive goes below: a later save on this context must not name it.
+                _db.Entry(backup).State = EntityState.Detached;
+                _db.Entry(archive).State = EntityState.Unchanged;
+                throw;
+            }
 
-            return BackupResult.Ok(bytes, backup.Id, quiesce.Warning);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            await TryDeleteAsync(storage, fileName);
-            return BackupResult.Fail("Backup timed out.");
+            var warning = string.Join(" ", new[] { problem, notStarted }.Where(w => w is not null));
+            return BackupResult.Ok(meter.Length, backup.Id, warning.Length == 0 ? null : warning, fileName, backup.Sha256);
         }
         catch (Exception ex)
         {
-            await TryDeleteAsync(storage, fileName);
             _logger.LogInformation(ex, "Backup of {Volume} on env {Env} failed.", volumeName, environment.Id);
-            return BackupResult.Fail($"Error: {Innermost(ex).Message}");
+            if (archive is not null)
+            {
+                await (await TryDeleteAsync(storage, fileName) ? _journal.DoneAsync(archive) : _journal.LeaveAsync(archive));
+            }
+
+            return BackupResult.Fail(ex is OperationCanceledException ? "The backup was stopped." : $"Error: {Innermost(ex).Message}");
+        }
+        finally
+        {
+            if (pause is not null)
+            {
+                await pause.StartAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Holds a stack still as a whole for its backup: its running containers and those of others that use its volumes. A volume whose data lives elsewhere
+    /// (a share several stacks read) is not backed up and stops nobody. The caller starts it again (<see cref="AppPause.StartAsync"/>). Null: no data of its own, nothing to stop.
+    /// </summary>
+    public async Task<AppPause?> PauseAsync(DockerEnvironment environment, string project, IReadOnlyList<string> volumes, CancellationToken ct = default)
+    {
+        var settings = _environmentService.BuildSettings(environment);
+        var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
+        List<string> own;
+        using (var client = _hostSessionFactory.Create(settings))
+        {
+            await client.ConnectAsync(ct);
+            own = volumes.Where(v => VolumeCommands.IsValidVolumeName(v)
+                && DockerVolumeDetail.Parse(RunCommand(client, VolumeCommands.InspectJson(v, head)).StdOut) is not { HoldsDataElsewhere: true }).ToList();
+        }
+
+        return own.Count == 0 ? null : await AppPause.StopAsync(_journal, _hostSessionFactory, settings, head, environment.Id, project, own,
+            _self is null ? null : await _self.TargetAsync(environment.Id, settings, ct), _options.SshTimeoutSeconds, ct);
+    }
+
+    /// <summary>Why nothing can be written to a target now, or null: asked before an app is stopped for its backup.</summary>
+    public async Task<string?> TargetProblemAsync(BackupTarget? target, CancellationToken ct = default)
+    {
+        try
+        {
+            await _storageFactory.Create(target).TestAsync(ct);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation(ex, "Backup target {Target} cannot be written to.", target?.Name ?? "Local");
+            return $"The backup target '{target?.Name ?? "Local"}' cannot be reached: {Innermost(ex).Message.TrimEnd('.')}.";
         }
     }
 
@@ -276,115 +354,36 @@ public sealed class VolumeBackupService
             }
         }
 
-        return await RestoreCoreAsync(_storageFactory.Create(storageTarget), backup.FileName, target, targetVolume, overwrite, stopContainers, ct);
+        return await RestoreCoreAsync(_storageFactory.Create(storageTarget), new RestoreItem(backup.FileName, targetVolume, backup.SizeBytes, backup.Sha256),
+            target, overwrite, stopContainers, ct);
     }
 
     /// <summary>
     /// Restores an archive that is present at a target by FILE NAME (not a DB record) — used to restore
     /// backups created by an older/other MatDock instance that wrote to the same target.
     /// </summary>
-    public Task<RestoreResult> RestoreFromFileAsync(BackupTarget? storageTarget, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers = false, CancellationToken ct = default,
-        string? composeProject = null)
-        => RestoreCoreAsync(_storageFactory.Create(storageTarget), Path.GetFileName(fileName), target, targetVolume, overwrite, stopContainers, ct, composeProject);
-
-    /// <param name="composeProject">The stack the volume belongs to (a bundle): a volume that is not there yet is created with its compose labels.</param>
-    private async Task<RestoreResult> RestoreCoreAsync(IBackupStorage storage, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers, CancellationToken ct,
-        string? composeProject = null)
+    public async Task<RestoreResult> RestoreFromFileAsync(BackupTarget? storageTarget, string fileName, DockerEnvironment target, string targetVolume, bool overwrite, bool stopContainers = false, CancellationToken ct = default)
     {
-        if (!VolumeCommands.IsValidVolumeName(targetVolume))
-        {
-            return RestoreResult.Fail($"Invalid target volume name: '{targetVolume}'.");
-        }
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(30, _options.MigrationTimeoutSeconds)));
-
-        try
-        {
-            var settings = _environmentService.BuildSettings(target);
-            var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
-
-            using var client = _hostSessionFactory.Create(settings);
-            await client.ConnectAsync(cts.Token);
-
-            // Open (and thereby verify) the archive BEFORE any destructive step, so a source failure
-            // aborts the restore before the target volume is wiped.
-            await using var source = await storage.OpenReadAsync(fileName, cts.Token);
-
-            var create = RunCommand(client, VolumeCommands.CreateForStack(targetVolume, composeProject, head));
-            if (create.ExitStatus != 0)
-            {
-                return RestoreResult.Fail($"Target volume could not be created: {FirstLine(create.StdErr)}");
-            }
-
-            if (!overwrite)
-            {
-                // Fail closed: if emptiness cannot be positively verified, do not risk overwriting data.
-                var count = RunCommand(client, VolumeCommands.CountEntries(targetVolume, _options.HelperImage, head));
-                if (count.ExitStatus != 0 || !int.TryParse(count.StdOut.Trim(), out var entries))
-                {
-                    return RestoreResult.Fail($"Target volume '{targetVolume}' could not be checked - restore aborted: {FirstLine(count.StdErr)}");
-                }
-                if (entries > 0)
-                {
-                    return RestoreResult.Fail($"Target volume '{targetVolume}' already contains data. Enable \"Overwrite\" to overwrite it.");
-                }
-            }
-
-            // Optionally stop the target volume's containers so the wipe/extract is not fought by writers.
-            var quiesce = stopContainers
-                ? Containers.ContainerQuiesce.StopRunning(client, head, targetVolume, _options.SshTimeoutSeconds, _self?.Id)
-                : Containers.QuiesceResult.None;
-            if (quiesce.SelfKept)
-            {
-                // Its data written over under it would break the running MatDock.
-                Containers.ContainerQuiesce.Start(client, head, quiesce.StoppedIds, _options.SshTimeoutSeconds);
-                return RestoreResult.Fail($"MatDock itself uses the volume '{targetVolume}': restore it on the host while MatDock is stopped.");
-            }
-
-            long bytes = 0;
-            try
-            {
-                // On overwrite, wipe the target first so the restored state matches the archive exactly.
-                using var importCmd = client.CreateCommand(VolumeCommands.Import(targetVolume, _options.HelperImage, head, clearFirst: overwrite));
-                importCmd.CommandTimeout = TimeSpan.FromSeconds(Math.Max(30, _options.MigrationTimeoutSeconds));
-                // SSH.NET 2026: CreateInputStream() requires an open channel, which BeginExecute() opens
-                // synchronously — so it must be called AFTER BeginExecute(), never before.
-                var async = importCmd.BeginExecute();
-                var input = importCmd.CreateInputStream();
-
-                bytes = await StreamPump.CopyAsync(source, input, cts.Token);
-
-                input.Close();
-                importCmd.EndExecute(async);
-
-                // Require an explicit success; null exit status = command killed / channel died = failure.
-                if (importCmd.ExitStatus != 0)
-                {
-                    return RestoreResult.Fail($"Restore failed: {FirstLine(importCmd.Error)}");
-                }
-            }
-            finally
-            {
-                Containers.ContainerQuiesce.Start(client, head, quiesce.StoppedIds, _options.SshTimeoutSeconds);
-            }
-
-            return RestoreResult.Ok(bytes, quiesce.Warning);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return RestoreResult.Fail("Restore timed out.");
-        }
-        catch (FileNotFoundException)
-        {
-            return RestoreResult.Fail("The backup file no longer exists at the target.");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogInformation(ex, "Restore of '{File}' failed.", fileName);
-            return RestoreResult.Fail($"Error: {Innermost(ex).Message}");
-        }
+        var name = Path.GetFileName(fileName);
+        var targetId = storageTarget?.Id;
+        var known = await _db.VolumeBackups.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(b => b.FileName == name && b.BackupTargetId == targetId, ct);
+        return await RestoreCoreAsync(_storageFactory.Create(storageTarget), new RestoreItem(name, targetVolume, known?.SizeBytes, known?.Sha256), target, overwrite, stopContainers, ct);
     }
+
+    private async Task<RestoreResult> RestoreCoreAsync(IBackupStorage storage, RestoreItem item, DockerEnvironment target, bool overwrite, bool stopContainers, CancellationToken ct)
+    {
+        var outcome = await _restorer.RunAsync(storage, new RestorePlan([item]) { Overwrite = overwrite, StopApp = stopContainers }, target, ct);
+        if (!outcome.Ok)
+        {
+            return RestoreResult.Fail(outcome.Message);
+        }
+
+        return RestoreResult.Ok(outcome.Bytes, outcome.Pause is null ? null : await outcome.Pause.StartAsync());
+    }
+
+    /// <summary>Restores the archives of a bundle, all of them or none (<see cref="VolumeRestorer"/>).</summary>
+    public Task<RestoreOutcome> RestoreSetAsync(BackupTarget? storageTarget, RestorePlan plan, DockerEnvironment target, CancellationToken ct = default)
+        => _restorer.RunAsync(_storageFactory.Create(storageTarget), plan, target, ct);
 
     public async Task<bool> DeleteAsync(long id, CancellationToken ct = default)
     {
@@ -427,9 +426,17 @@ public sealed class VolumeBackupService
         }
     }
 
-    private static async Task TryDeleteAsync(Backups.IBackupStorage storage, string fileName)
+    private static async Task<bool> TryDeleteAsync(Backups.IBackupStorage storage, string fileName)
     {
-        try { await storage.DeleteAsync(fileName); } catch { /* best effort cleanup */ }
+        try
+        {
+            await storage.DeleteAsync(fileName);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false; // best effort cleanup
+        }
     }
 
     private static Exception Innermost(Exception ex)

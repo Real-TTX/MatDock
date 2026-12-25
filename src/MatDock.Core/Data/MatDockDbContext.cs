@@ -25,6 +25,7 @@ public class MatDockDbContext : DbContext
     public DbSet<DockerEnvironment> Environments => Set<DockerEnvironment>();
     public DbSet<VolumeBackup> VolumeBackups => Set<VolumeBackup>();
     public DbSet<StackBackup> StackBackups => Set<StackBackup>();
+    public DbSet<BackupStep> BackupSteps => Set<BackupStep>();
     public DbSet<BackupTarget> BackupTargets => Set<BackupTarget>();
     public DbSet<BackupSchedule> BackupSchedules => Set<BackupSchedule>();
     public DbSet<NotificationSettings> NotificationSettings => Set<NotificationSettings>();
@@ -107,6 +108,7 @@ public class MatDockDbContext : DbContext
             e.Property(x => x.SourceEnvironmentName).HasMaxLength(200);
             e.Property(x => x.VolumeName).HasMaxLength(255).IsRequired();
             e.Property(x => x.FileName).HasMaxLength(300).IsRequired();
+            e.Property(x => x.Sha256).HasMaxLength(64);
             e.HasIndex(x => x.VolumeName);
             e.HasIndex(x => x.StackBackupId);
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
@@ -127,6 +129,15 @@ public class MatDockDbContext : DbContext
             e.HasIndex(x => new { x.EnvironmentId, x.StackName });
             e.HasIndex(x => x.ScheduledTaskId);
             e.HasQueryFilter(x => x.UpdateState != UpdateState.Deleted);
+        });
+
+        modelBuilder.Entity<BackupStep>(e =>
+        {
+            e.ToTable("BackupStep");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RunId).HasMaxLength(32).IsRequired();
+            e.Property(x => x.Kind).HasConversion<int>();
+            e.Property(x => x.Value).HasMaxLength(300).IsRequired();
         });
 
         modelBuilder.Entity<BackupTarget>(e =>
