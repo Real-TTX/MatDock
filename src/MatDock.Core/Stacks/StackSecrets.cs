@@ -123,7 +123,7 @@ public static partial class StackVariables
     public sealed record Use(string Name, int Line, bool Required, bool HasDefault);
 
     // $$ is an escaped dollar; ${NAME...} or $NAME.
-    [GeneratedRegex(@"\$\$|\$\{(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<op>:?[-?+])?[^}]*\}|\$(?<bare>[A-Za-z_][A-Za-z0-9_]*)")]
+    [GeneratedRegex(@"\$\$|\$\{(?<name>(?>[A-Za-z_][A-Za-z0-9_]*))(?<op>:?[-?+])?[^}]*\}|\$(?<bare>[A-Za-z_][A-Za-z0-9_]*)")]
     private static partial Regex ReferenceRegex();
 
     /// <summary>The uses of variables in a compose file (comments skipped).</summary>

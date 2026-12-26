@@ -41,15 +41,15 @@ public sealed record ComposeVolumes(IReadOnlySet<string> Own, IReadOnlyList<stri
         var containers = new List<string>();
         foreach (var service in services?.Children.Values.OfType<YamlMappingNode>() ?? [])
         {
-            if (Merged(service, "extends") is YamlMappingNode extends && Child(extends, "file") is not null)
+            if (ComposeYaml.Merged(service, "extends") is YamlMappingNode extends && Child(extends, "file") is not null)
             {
                 return null;
             }
 
-            folders.AddRange(List(Merged(service, "volumes")).Select(mount => WritesTo(mount, depth)).OfType<string>());
-            folders.AddRange(List(Merged(service, "volumes_from")).Select(Text).OfType<string>()
+            folders.AddRange(List(ComposeYaml.Merged(service, "volumes")).Select(mount => WritesTo(mount, depth)).OfType<string>());
+            folders.AddRange(List(ComposeYaml.Merged(service, "volumes_from")).Select(Text).OfType<string>()
                 .Where(from => from.StartsWith("container:", StringComparison.Ordinal) && !IsReadOnly(from)));
-            if (Text(Merged(service, "container_name")) is { Length: > 0 } name)
+            if (Text(ComposeYaml.Merged(service, "container_name")) is { Length: > 0 } name)
             {
                 containers.Add(name);
             }
@@ -79,8 +79,8 @@ public sealed record ComposeVolumes(IReadOnlySet<string> Own, IReadOnlyList<stri
     {
         if (mount is YamlMappingNode map)
         {
-            var source = Text(Merged(map, "source") ?? Merged(map, "src"));
-            return source is null || Text(Merged(map, "type")) is "image" or "npipe" or "tmpfs" || bool.TryParse(Text(Merged(map, "read_only")), out var readOnly) && readOnly
+            var source = Text(ComposeYaml.Merged(map, "source") ?? ComposeYaml.Merged(map, "src"));
+            return source is null || Text(ComposeYaml.Merged(map, "type")) is "image" or "npipe" or "tmpfs" || bool.TryParse(Text(ComposeYaml.Merged(map, "read_only")), out var readOnly) && readOnly
                 || !IsOutside(source, depth) ? null : source;
         }
 
@@ -134,16 +134,6 @@ public sealed record ComposeVolumes(IReadOnlySet<string> Own, IReadOnlyList<stri
         YamlSequenceNode list => list.Children,
         _ => throw new YamlException("Not a list."),
     };
-
-    /// <summary>A setting, also when it comes from a shared part of the file (<c>&lt;&lt;: *common</c>).</summary>
-    private static YamlNode? Merged(YamlMappingNode map, string key, int depth = 0)
-        => depth > 20 ? throw new YamlException("A part of the file holds itself.")
-            : Child(map, key) ?? Child(map, "<<") switch
-            {
-                YamlMappingNode from => Merged(from, key, depth + 1),
-                YamlSequenceNode several => several.Children.OfType<YamlMappingNode>().Select(from => Merged(from, key, depth + 1)).FirstOrDefault(found => found is not null),
-                _ => null,
-            };
 
     private static YamlNode? Child(YamlMappingNode map, string key) => map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;
 }

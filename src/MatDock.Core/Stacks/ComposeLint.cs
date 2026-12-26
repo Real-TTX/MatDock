@@ -135,11 +135,14 @@ public static partial class ComposeLint
         foreach (var group in ports.GroupBy(p => (p.Port, p.Protocol)))
         {
             var uses = group.ToList();
+            var first = new Dictionary<string, int>(StringComparer.Ordinal) { [uses[0].Ip] = 0 }; // the first use of each address; "" is all of them
             for (var i = 1; i < uses.Count; i++)
             {
-                var clash = uses.Take(i).FirstOrDefault(u => u.Ip == uses[i].Ip || u.Ip.Length == 0 || uses[i].Ip.Length == 0);
-                if (clash.Service is not null)
+                var earlier = uses[i].Ip.Length == 0 ? 0 : Math.Min(first.GetValueOrDefault(uses[i].Ip, i), first.GetValueOrDefault(string.Empty, i));
+                first.TryAdd(uses[i].Ip, i);
+                if (earlier < i)
                 {
+                    var clash = uses[earlier];
                     findings.Add(new LintFinding("DUPLICATE_HOST_PORT", LintSeverity.Error,
                         $"Host port {group.Key.Port}/{group.Key.Protocol} is published twice (also by '{clash.Service}', line {clash.Line}).", uses[i].Line, uses[i].Service));
                 }
@@ -152,16 +155,14 @@ public static partial class ComposeLint
             }
         }
 
-        foreach (var volume in declaredVolumes.Where(v => !usedVolumes.Contains(v)))
+        foreach (var (volume, key) in KeyNodes(Child(root, "volumes")).Where(v => !usedVolumes.Contains(v.Name)))
         {
-            findings.Add(new LintFinding("UNUSED_VOLUME", LintSeverity.Suggestion, $"Volume '{volume}' is declared but no service uses it.",
-                Line(KeyOf((YamlMappingNode)Child(root, "volumes")!, volume)!)));
+            findings.Add(new LintFinding("UNUSED_VOLUME", LintSeverity.Suggestion, $"Volume '{volume}' is declared but no service uses it.", Line(key)));
         }
 
-        foreach (var network in declaredNetworks.Where(n => n != "default" && !usedNetworks.Contains(n)))
+        foreach (var (network, key) in KeyNodes(Child(root, "networks")).Where(n => n.Name != "default" && !usedNetworks.Contains(n.Name)))
         {
-            findings.Add(new LintFinding("UNUSED_NETWORK", LintSeverity.Suggestion, $"Network '{network}' is declared but no service uses it.",
-                Line(KeyOf((YamlMappingNode)Child(root, "networks")!, network)!)));
+            findings.Add(new LintFinding("UNUSED_NETWORK", LintSeverity.Suggestion, $"Network '{network}' is declared but no service uses it.", Line(key)));
         }
 
         if (defined is not null)
@@ -377,7 +378,7 @@ public static partial class ComposeLint
     /// <summary>A key that compose does not know, with a fix when it is close to one it knows.</summary>
     private static LintFinding Unknown(string name, YamlNode key, IReadOnlySet<string> known, string? service, string what)
     {
-        var best = known.Select(k => (Key: k, Distance: Distance(name.ToLowerInvariant(), k))).Where(k => k.Distance <= 2 && k.Distance < name.Length / 2 + 1)
+        var best = known.Where(k => Math.Abs(k.Length - name.Length) <= 2).Select(k => (Key: k, Distance: Distance(name.ToLowerInvariant(), k))).Where(k => k.Distance <= 2 && k.Distance < name.Length / 2 + 1)
             .OrderBy(k => k.Distance).FirstOrDefault().Key;
         var line = Line(key);
         return best is null
@@ -420,7 +421,8 @@ public static partial class ComposeLint
             {
                 var stream = Load(yaml);
                 if (stream?.Documents[0].RootNode is not YamlMappingNode root || Child(root, "services") is not YamlMappingNode services
-                    || KeyOf(services, parts[1]) is not { } key || Child(services, parts[1]) is not YamlMappingNode service || service.Children.Count == 0)
+                    || KeyOf(services, parts[1]) is not { } key || Child(services, parts[1]) is not YamlMappingNode service || service.Children.Count == 0
+                    || key.Start.Line > lines.Count)
                 {
                     return null;
                 }
@@ -510,8 +512,10 @@ public static partial class ComposeLint
 
     private static YamlNode? KeyOf(YamlMappingNode map, string key) => map.Children.Keys.FirstOrDefault(k => Scalar(k) == key);
 
-    private static HashSet<string> Keys(YamlNode? node)
-        => node is YamlMappingNode map ? map.Children.Keys.Select(Scalar).Where(k => k is not null).Cast<string>().ToHashSet(StringComparer.Ordinal) : [];
+    private static HashSet<string> Keys(YamlNode? node) => KeyNodes(node).Select(k => k.Name).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The keys of a map with their nodes (nothing for something else).</summary>
+    private static IEnumerable<(string Name, YamlNode Node)> KeyNodes(YamlNode? node) => node is YamlMappingNode ? Entries(node) : [];
 
     /// <summary>The names of a list (<c>- a</c>) or the keys of a map (<c>a: {...}</c>), with their nodes.</summary>
     private static IEnumerable<(string Name, YamlNode Node)> Entries(YamlNode? node)

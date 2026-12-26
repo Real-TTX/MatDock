@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -8,7 +10,7 @@ namespace MatDock.Core.Stacks;
 /// (<c>./data:/data</c>, <c>build: .</c>, <c>env_file: app.env</c>) would then point there, at empty folders instead of the data. This turns every relative
 /// host path into an absolute one in the original folder, editing the text in place (comments and formatting stay).
 /// </summary>
-public static class ComposeRelocate
+public static partial class ComposeRelocate
 {
     /// <summary>The file with its relative paths made absolute against <paramref name="folder"/> (a POSIX path on the host), and how many it changed.</summary>
     public static (string Yaml, int Changed) Absolutize(string yaml, string folder)
@@ -33,10 +35,10 @@ public static class ComposeRelocate
         {
             foreach (var service in services.Children.Values.OfType<YamlMappingNode>())
             {
-                Volumes(Child(service, "volumes"), folder, edits);
-                Build(Child(service, "build"), folder, edits);
-                Files(Child(service, "env_file"), folder, edits);
-                if (Child(service, "extends") is YamlMappingNode extends && Child(extends, "file") is YamlScalarNode file && IsRelative(file.Value))
+                Volumes(ComposeYaml.Merged(service, "volumes"), folder, edits);
+                Build(ComposeYaml.Merged(service, "build"), folder, edits);
+                Files(ComposeYaml.Merged(service, "env_file"), folder, edits);
+                if (ComposeYaml.Merged(service, "extends") is YamlMappingNode extends && Child(extends, "file") is YamlScalarNode file && IsRelative(file.Value))
                 {
                     edits.Add((file, Join(folder, file.Value!)));
                 }
@@ -57,7 +59,9 @@ public static class ComposeRelocate
             }
         }
 
-        return (Apply(yaml, edits), edits.Count);
+        // A part with an anchor is one place in the text, however many services use it.
+        edits = edits.DistinctBy(e => (e.Node.Start.Line, e.Node.Start.Column)).ToList();
+        return Apply(yaml, edits);
     }
 
     private static void Volumes(YamlNode? node, string folder, List<(YamlScalarNode, string)> edits)
@@ -152,42 +156,53 @@ public static class ComposeRelocate
         return "/" + string.Join('/', parts);
     }
 
-    /// <summary>Replaces each scalar's text on its line (the scalars of a compose file are one line each; others are left alone), from the end backwards.</summary>
-    private static string Apply(string yaml, List<(YamlScalarNode Node, string Value)> edits)
+    /// <summary>Replaces each scalar's text on its line (the scalars of a compose file are one line each; others are left alone).</summary>
+    private static (string Yaml, int Changed) Apply(string yaml, List<(YamlScalarNode Node, string Value)> edits)
     {
         if (edits.Count == 0)
         {
-            return yaml;
+            return (yaml, 0);
         }
 
         var newline = yaml.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var lines = yaml.Replace("\r\n", "\n").Split('\n');
-        foreach (var (node, value) in edits.OrderByDescending(e => e.Node.Start.Line).ThenByDescending(e => e.Node.Start.Column))
+        var changed = 0;
+        foreach (var onLine in edits.Where(e => e.Node.Start.Line == e.Node.End.Line && e.Node.Start.Line >= 1 && e.Node.Start.Line <= lines.Length)
+                     .GroupBy(e => e.Node.Start.Line))
         {
-            if (node.Start.Line != node.End.Line || node.Start.Line < 1 || node.Start.Line > lines.Length)
+            var line = lines[onLine.Key - 1];
+            var text = new StringBuilder();
+            var done = 0;
+            foreach (var (node, value) in onLine.OrderBy(e => e.Node.Start.Column))
             {
-                continue;
+                var from = (int)node.Start.Column - 1;
+                var to = (int)node.End.Column - 1;
+                if (from < done || to > line.Length || from >= to)
+                {
+                    continue;
+                }
+
+                // The node starts at its anchor or tag (&data ./data:/data), which stays.
+                from += Properties().Match(line, from, to - from).Length;
+                text.Append(line, done, from - done).Append(Quote(value, node.Style));
+                done = to;
+                changed++;
             }
 
-            var line = lines[node.Start.Line - 1];
-            var from = (int)node.Start.Column - 1;
-            var to = (int)node.End.Column - 1;
-            if (from < 0 || to > line.Length || from >= to)
-            {
-                continue;
-            }
-
-            lines[node.Start.Line - 1] = line[..from] + Quote(value, node.Style) + line[to..];
+            lines[onLine.Key - 1] = text.Append(line, done, line.Length - done).ToString();
         }
 
-        return string.Join(newline, lines);
+        return (string.Join(newline, lines), changed);
     }
+
+    [GeneratedRegex(@"\G(?:[&!]\S*\s+)*")]
+    private static partial Regex Properties();
 
     private static string Quote(string value, ScalarStyle style) => style switch
     {
         ScalarStyle.SingleQuoted => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'",
         ScalarStyle.DoubleQuoted => "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"",
-        _ => value.IndexOfAny([' ', '#', '"', '\'', '{', '}', '[', ']', ',', '&', '*', '!', '|', '>', '%', '@', '`']) >= 0 ? "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"" : value,
+        _ => value.IndexOfAny([' ', '#', '"', '\'', '{', '}', '[', ']', ',', '&', '*', '!', '|', '>', '%', '@', '`']) >= 0 ? Quote(value, ScalarStyle.DoubleQuoted) : value,
     };
 
     private static YamlNode? Child(YamlMappingNode map, string key) => map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;

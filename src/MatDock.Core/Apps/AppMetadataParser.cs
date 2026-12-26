@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MatDock.Core.Stacks;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -37,7 +38,7 @@ public static class AppMetadataParser
             // Read the whole document as an untyped map (dictionary keys are literal — the "x-matdock"
             // extension field survives), then re-serialize that node and map it to AppMetadata. Avoids
             // alias/naming-convention pitfalls on the compose root.
-            var root = RawYaml.Deserialize<Dictionary<string, object?>>(composeYaml);
+            var root = RawYaml.Deserialize<Dictionary<string, object?>>(new BoundedYamlParser(composeYaml));
             if (root is null || !root.TryGetValue("x-matdock", out var node) || node is null)
             {
                 return null;
@@ -63,7 +64,7 @@ public static class AppMetadataParser
         {
             var meta = fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                 ? JsonSerializer.Deserialize<AppMetadata>(content, JsonOpts)
-                : Yaml.Deserialize<AppMetadata>(content);
+                : Yaml.Deserialize<AppMetadata>(new BoundedYamlParser(content));
             return Clean(meta);
         }
         catch

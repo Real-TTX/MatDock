@@ -462,3 +462,12 @@ at that moment made it fail within milliseconds. EF Core would have set WAL, but
 the file first. `SqliteSetup` now switches to WAL at every start (also a database that exists) and sets `busy_timeout` on every connection. The backup of
 MatDock itself (`VACUUM INTO`) reads the WAL too, an archive of the volume holds all files of the database, and the restore of the backup puts away `-wal`,
 `-shm` and `-journal` of the old one. `SqliteConcurrencyTests` failed before.
+
+**Compose files that keep a core busy (December 2026).** Three small texts did, for seconds up to hours: lists of aliases as a key (YamlDotNet compares keys by
+all they hold, twice as much with every line), merges of merges, and a sidecar file that only opens brackets (its deserializer has no limit of depth).
+`BoundedYamlParser` now sits between the text and YamlDotNet for every reader (`ComposeYaml.Load`, `AppMetadataParser`) and refuses, with the line, what is
+nested deeper than 100 levels or grows by more than 100,000 nodes through its aliases, and what compose refuses anyway: a list or a map as a key (a `{{ name }}`
+without quotes is one), a part that holds itself, an alias above its anchor. The 714 different
+YAML files on the development machine read as before. The check of a large file no longer takes the square of its size (unused volumes, ports, misspelt keys).
+Found on the way: taking over a compose file from the host broke a path that several services share through an anchor (`/srv/appsrv/app`), and left one that
+comes with `<<: *base` relative, so it pointed at an empty folder. `ComposeRelocate` now follows merges and changes every place once.
