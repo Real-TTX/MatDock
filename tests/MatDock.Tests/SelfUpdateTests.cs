@@ -200,10 +200,10 @@ public class SelfUpdateTests
             Assert.Equal(0, exit);
             Assert.Contains(SelfHandover.Marker, output);
             var run = File.ReadAllText(log).Split("\n\n").Single(c => c.StartsWith("run\n", StringComparison.Ordinal)).Split('\n');
-            Assert.Equal(new[] { "run", "-d", "--rm", "--name", "matdock-self-update", "--no-healthcheck", "--volumes-from", SelfId, "-e", "DB_PASSWORD", "-e", "API_TOKEN",
-                "--entrypoint", "sh", "sha256:abc", "-c" }, run[..16]);
-            var inner = run[16];
-            Assert.Equal(new[] { Path.Combine(stacks, "matdock"), "-p", "matdock" }, run[17..]); // no override file: $cf is empty
+            Assert.Equal(new[] { "run", "-d", "--rm", "--label", "matdock.helper=1", "--name", "matdock-self-update", "--no-healthcheck", "--volumes-from", SelfId, "-e", "DB_PASSWORD", "-e", "API_TOKEN",
+                "--entrypoint", "sh", "sha256:abc", "-c" }, run[..18]);
+            var inner = run[18];
+            Assert.Equal(new[] { Path.Combine(stacks, "matdock"), "-p", "matdock" }, run[19..]); // no override file: $cf is empty
             Assert.DoesNotContain("p a$s", File.ReadAllText(log)); // the values only by name
 
             // The helper's script itself: with $0 = the folder and compose's words after it.

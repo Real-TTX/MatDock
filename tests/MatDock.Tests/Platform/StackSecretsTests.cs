@@ -158,8 +158,11 @@ public sealed class StackSecretsTests : IClassFixture<StackSecretsTests.Site>
         var dir = Directory.CreateTempSubdirectory("matdock-secrets").FullName;
         try
         {
-            // The "docker" of this test prints the variable compose would see and comments out the rest of the command.
-            var command = StackCommands.Deploy("printenv DB_PASSWORD; printenv WITH_STAR; #", "app");
+            // The "docker" of this test prints the variables compose would see and its words; it knows no paused container.
+            var docker = Path.Combine(dir, "docker");
+            File.WriteAllText(docker, "#!/bin/sh\nif [ \"$1\" = compose ]; then printenv DB_PASSWORD; printenv WITH_STAR; echo \"$@\"; fi\nexit 0\n");
+            File.SetUnixFileMode(docker, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var command = StackCommands.Deploy(docker, "app");
             var stdin = StackCommands.FilesOnStdin("services: {}\n", null, null, "DB_PASSWORD=p@ss w0rd'$x\nWITH_STAR=*\n");
             var (exit, output) = Run(command, dir, stdin);
             Assert.Equal(0, exit);
@@ -177,7 +180,7 @@ public sealed class StackSecretsTests : IClassFixture<StackSecretsTests.Site>
             var tar = new MemoryStream();
             tar.Write(StackCommands.ExportsLine("DB_PASSWORD=from-git\n"));
             MatDock.Core.Git.RepoTar.Write(repo, tar);
-            var git = StackCommands.GitSync("printenv DB_PASSWORD; echo", "gitapp", "deploy/compose.yml", DeployOptions.None, null, null,
+            var git = StackCommands.GitSync(docker, "gitapp", "deploy/compose.yml", DeployOptions.None, null, null,
                 "deploy/.env.prod", "deploy/.env", exportsOnStdin: true);
             var (gitExit, gitOutput) = Run(git, dir, tar.ToArray());
             Assert.Equal(0, gitExit);
