@@ -454,3 +454,11 @@ the backup *running*, and a target that was down was reported as *Volumes backed
 
 Tested with real containers: the counters an app writes into two volumes are equal in one backup, a changed byte and a cut archive change nothing, a volume that
 refuses the exchange brings both back, MatDock killed in a backup and in a restore.
+
+**"database is locked" (December 2026).** Entries of the activity log and the result of a backup got lost with SQLite error 5. No transaction held a lock
+for long: MatDock opens none of its own. EF Core writes a single row as one `INSERT … RETURNING`, whose commit comes with the last step of the statement,
+and Microsoft.Data.Sqlite repeats only the first step. In the old journal mode a commit needs every reader gone, so any page, chart or self-backup reading
+at that moment made it fail within milliseconds. EF Core would have set WAL, but only for a file it creates itself, and since October `MigrationLock` opens
+the file first. `SqliteSetup` now switches to WAL at every start (also a database that exists) and sets `busy_timeout` on every connection. The backup of
+MatDock itself (`VACUUM INTO`) reads the WAL too, an archive of the volume holds all files of the database, and the restore of the backup puts away `-wal`,
+`-shm` and `-journal` of the old one. `SqliteConcurrencyTests` failed before.

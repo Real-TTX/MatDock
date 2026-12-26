@@ -22,6 +22,12 @@ public static class DbBootstrapper
             logger.LogWarning("Removed a migration lock left behind by a process that was stopped while it migrated the database.");
         }
 
+        var mode = await SqliteSetup.EnableWalAsync(db.Database);
+        if (mode != "wal")
+        {
+            logger.LogWarning("The database is in journal mode {Mode}, not WAL (the file system cannot do it, or another process holds the file): writing waits for reading.", mode);
+        }
+
         await db.Database.MigrateAsync();
 
         // A .env written by an older MatDock is still plain text in the database: encrypt it now (the interceptor does it from here on).

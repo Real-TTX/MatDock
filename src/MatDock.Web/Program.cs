@@ -59,7 +59,7 @@ if (builder.Configuration["MatDock:KeyCertificate"] is { Length: > 0 } keyCertif
 
 // The .env of the stacks is encrypted in the database and decrypted when read (StackSecretsInterceptor).
 builder.Services.AddDbContext<MatDockDbContext>((sp, options) =>
-    options.UseSqlite(appPaths.SqliteConnectionString)
+    options.UseMatDockSqlite(appPaths.SqliteConnectionString)
         .AddInterceptors(MatDock.Core.Security.StackSecretsInterceptor.Shared));
 
 builder.Services.AddHttpContextAccessor();

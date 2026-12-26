@@ -373,7 +373,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build    
 
 ```
 /data
-├─ matdock.db            SQLite database
+├─ matdock.db            SQLite database, with matdock.db-wal and matdock.db-shm next to it
 ├─ config/               JSON configuration
 ├─ dataprotection-keys/  session & secret keys (survive restarts)
 ├─ backups/              local backup archives
@@ -381,6 +381,10 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build    
 ```
 
 Stacks on SSH hosts keep their files on the host in `~/.matdock/stacks/<name>`.
+
+The database runs in WAL mode: what was written last can be in `matdock.db-wal` only. To copy it by hand, stop MatDock and copy the files
+together (or the whole volume), or use *Settings → Backup*, which makes a consistent copy while MatDock runs. The volume belongs on a disk
+of the host: SQLite cannot use WAL on a network share.
 
 ## API (for Mattiverse)
 

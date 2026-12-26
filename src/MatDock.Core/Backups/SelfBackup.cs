@@ -275,7 +275,7 @@ public static class SelfBackupRestore
         var keep = Path.Combine(paths.DataPath, $"before-restore-{stamp}");
         Directory.CreateDirectory(keep);
 
-        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+        foreach (var suffix in new[] { string.Empty, "-wal", "-shm", "-journal" })
         {
             var current = paths.DatabasePath + suffix;
             if (File.Exists(current))
