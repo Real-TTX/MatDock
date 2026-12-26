@@ -1,0 +1,167 @@
+@model ToolbarModel
+@*
+    The toolbar of a list (LIST-02, LIST-03, DIALOG-02): the search is a field, Filter and Sort open a dialog, then the count and the views; the filters
+    in effect follow as chips. The fields stand outside the one GET form they belong to (form="…"), so every dialog sends the complete state. A link
+    with data-list-link gets the search typed in the page (matdock.js). Use it as <mat-table-toolbar model="…" /> or as the first child of .mat-list.
+*@
+@if (!Model.Visible)
+{
+    return;
+}
+@{
+    var id = Model.Id;
+    var form = id + "-form";
+    var dialogFilters = Model.Filters.Where(f => !f.LinkOnly).ToList();
+    var filtered = dialogFilters.Count(f => f.Active);
+
+    // The buttons of a dialog; the way back only while it has something to take back.
+    async Task Foot(bool set, string url)
+    {
+        <div class="mat-dialog__foot">
+            <div class="mat-btn-row mat-btn-row--plain">
+                <button type="submit" form="@form" class="mat-btn mat-btn--primary"><icon name="check" /><span>Apply</span></button>
+                <button type="button" class="mat-btn mat-btn--secondary" data-dialog-close>Cancel</button>
+                @if (set)
+                {
+                    <span class="mat-btn-row__spacer"></span>
+                    <a class="mat-btn mat-btn--ghost mat-btn--end" href="@url" data-list-link>Reset</a>
+                }
+            </div>
+        </div>
+    }
+
+    async Task ViewButton(string view, string label, string icon)
+    {
+        var current = Model.View == view;
+        <a href="@Model.UrlWith(ToolbarModel.ViewParameter, view == "list" ? "" : view)" class="mat-btn mat-btn--sm mat-btn--icon @(current ? "is-active" : "")" aria-current="@(current ? "true" : null)" title="@label" aria-label="@label" data-list-link><icon name="@icon" /></a>
+    }
+}
+<div class="mat-toolbar md-toolbar" role="toolbar" aria-label="Tools of the list">
+    <div class="mat-input-icon mat-toolbar__search">
+        <icon name="search" />
+        <input type="search" id="@id-q" name="@ToolbarModel.SearchParameter" form="@form" value="@Model.Search" class="mat-input" placeholder="Search" aria-label="Search the @Model.Plural"
+               autocomplete="off" enterkeyhint="search" data-shortcut="/" data-filter-input="@Model.FilterList" />
+    </div>
+    <span class="mat-toolbar__spacer"></span>
+    <span class="mat-toolbar__info" id="@id-info" aria-live="polite" data-live="@Model.Live">
+        <span data-filter-count data-total="@Model.Total" data-one="@Model.Noun" data-many="@Model.Plural">@Model.CountText</span>
+        @if (Model.Notice is { } notice)
+        {
+            <text>· <a href="@notice.Url" data-list-link>@notice.Text</a></text>
+        }
+    </span>
+    @if (dialogFilters.Count > 0 || Model.Sorts.Count > 0 || Model.View is not null)
+    {
+        <div class="mat-toolbar__end">
+            @if (dialogFilters.Count > 0)
+            {
+                <button type="button" class="mat-btn mat-btn--ghost mat-toolbar__btn @(filtered > 0 ? "is-active" : "")" data-dialog-open="@id-filter" aria-haspopup="dialog">
+                    <icon name="sliders" /><span>Filter</span>
+                    @if (filtered > 0)
+                    {
+                        <span class="mat-badge">@filtered</span>
+                    }
+                </button>
+            }
+            @if (Model.Sorts.Count > 0)
+            {
+                <button type="button" class="mat-btn mat-btn--ghost mat-toolbar__btn @(Model.SortActive ? "is-active" : "")" data-dialog-open="@id-sort" aria-haspopup="dialog">
+                    <icon name="sort" /><span>Sort</span>
+                    @if (Model.SortActive)
+                    {
+                        <small>@Model.Sorts.First(s => s.Value == Model.Sort.Key).Label<span class="mat-sr-only">, @(Model.Sort.Descending ? "descending" : "ascending")</span></small>
+                        <icon name="@(Model.Sort.Descending ? "arrow-down" : "arrow-up")" class="md-toolbar__dir" />
+                    }
+                </button>
+            }
+            @if (Model.View is not null)
+            {
+                <div class="mat-btn-group" role="group" aria-label="View">
+                    @{ await ViewButton("list", "List", "list"); }
+                    @{ await ViewButton("gallery", "Tiles", "grid"); }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@if (Model.ActiveFilters > 0)
+{
+    <div class="mat-chips" role="group" aria-label="Filters in effect">
+        @foreach (var f in Model.Filters.Where(f => f.Active))
+        {
+            <span class="mat-chip">@f.Label: @f.SelectedLabel<a class="mat-chip__x" href="@Model.UrlWithout(f.Name)" aria-label="Remove the filter @f.Label" data-list-link><icon name="x" /></a></span>
+        }
+    </div>
+}
+
+<form id="@form" method="get" action="@Context.Request.Path" class="md-list-form" hidden>
+    @foreach (var (name, value) in Model.Kept.Concat(Model.Filters.Where(f => f.LinkOnly && f.Active).Select(f => new KeyValuePair<string, string>(f.Name, f.Selected!))))
+    {
+        <input type="hidden" name="@name" value="@value" />
+    }
+</form>
+
+@if (dialogFilters.Count > 0)
+{
+    <dialog class="mat-dialog mat-dialog--sm" id="@id-filter" aria-labelledby="@id-filter-title">
+        <div class="mat-dialog__form">
+            <div class="mat-dialog__head">
+                <icon name="sliders" />
+                <h2 class="mat-dialog__title" id="@id-filter-title">Filter</h2>
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-dialog__close" data-dialog-close aria-label="Close"><icon name="x" /></button>
+            </div>
+            <div class="mat-dialog__body mat-form">
+                @foreach (var f in dialogFilters)
+                {
+                    <div class="mat-field">
+                        <label class="mat-label" for="@id-f-@f.Name">@f.Label</label>
+                        <select class="mat-select" id="@id-f-@f.Name" name="@f.Name" form="@form" data-default="@f.Default">
+                            @if (f.AllLabel is not null)
+                            {
+                                <option value="">@f.AllLabel</option>
+                            }
+                            @foreach (var o in f.Options)
+                            {
+                                <option value="@o.Value" selected="@(o.Value == (string.IsNullOrEmpty(f.Selected) ? f.Default : f.Selected))">@o.Label</option>
+                            }
+                        </select>
+                    </div>
+                }
+            </div>
+            @{ await Foot(filtered > 0, Model.UrlWithoutFilters); }
+        </div>
+    </dialog>
+}
+
+@if (Model.Sorts.Count > 0)
+{
+    <dialog class="mat-dialog mat-dialog--sm" id="@id-sort" aria-labelledby="@id-sort-title">
+        <div class="mat-dialog__form">
+            <div class="mat-dialog__head">
+                <icon name="sort" />
+                <h2 class="mat-dialog__title" id="@id-sort-title">Sort</h2>
+                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-dialog__close" data-dialog-close aria-label="Close"><icon name="x" /></button>
+            </div>
+            <div class="mat-dialog__body mat-form">
+                <fieldset class="mat-field mat-fieldset">
+                    <legend class="mat-label">Sort by</legend>
+                    <div class="mat-options">
+                        @foreach (var o in Model.Sorts)
+                        {
+                            <label class="mat-option"><input type="radio" name="@ToolbarModel.SortParameter" value="@o.Value" form="@form" data-default="@Model.Sorts[0].Value" checked="@(Model.Sort.Key == o.Value)" /><span>@o.Label</span></label>
+                        }
+                    </div>
+                </fieldset>
+                <fieldset class="mat-field mat-fieldset">
+                    <legend class="mat-label">Order</legend>
+                    <div class="mat-options">
+                        <label class="mat-option"><input type="radio" name="@ListSort.DirectionParameter" value="@ListSort.Up" form="@form" data-default="@ListSort.Up" checked="@(!Model.Sort.Descending)" /><span>Ascending</span></label>
+                        <label class="mat-option"><input type="radio" name="@ListSort.DirectionParameter" value="@ListSort.Down" form="@form" data-default="@ListSort.Up" checked="@Model.Sort.Descending" /><span>Descending</span></label>
+                    </div>
+                </fieldset>
+            </div>
+            @{ await Foot(Model.SortActive, Model.UrlWithout(ToolbarModel.SortParameter)); }
+        </div>
+    </dialog>
+}

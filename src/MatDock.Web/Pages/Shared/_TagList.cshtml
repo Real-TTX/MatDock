@@ -5,6 +5,6 @@
     foreach (var t in tags)
     {
         var colour = Model.Colors.TryGetValue(t, out var c) ? c : null;
-        <a class="mat-tag" href="@Model.Filter@Uri.EscapeDataString(t)" data-colour="@colour" title="Only stacks tagged @t">@t</a>
+        <a class="mat-tag" href="@Model.Filter@Uri.EscapeDataString(t)" data-colour="@colour" title="Only stacks tagged @t" data-list-link>@t</a>
     }
 }

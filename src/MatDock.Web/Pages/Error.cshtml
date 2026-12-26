@@ -1,18 +1,8 @@
 @page
 @model ErrorModel
 @{
-    ViewData["Title"] = "Error";
+    ViewData["Title"] = "Something went wrong";
     Layout = "_Bare";
 }
 
-<div class="mat-auth__card">
-    <div class="mat-empty">
-        <div class="mat-empty__icon"><icon name="alert" /></div>
-        <h1 class="mat-empty__title">Something went wrong</h1>
-        @if (Model.ShowRequestId)
-        {
-            <p class="mat-mono">Request-ID: @Model.RequestId</p>
-        }
-        <a href="/" class="mat-btn mat-btn--primary"><icon name="dashboard" /><span>Go to dashboard</span></a>
-    </div>
-</div>
+<partial name="_ErrorCard" model='new ErrorCard("Error 500", "alert", "Something went wrong", "MatDock could not finish this. Its log says why.", Model.RetryUrl, Model.RequestId)' />

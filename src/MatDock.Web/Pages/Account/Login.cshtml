@@ -61,12 +61,17 @@
         <form method="post" class="mat-form" id="login-form">
             <input type="hidden" asp-for="ReturnUrl" />
 
-            <mat-field label="Username" asp-for="Input.Username">
-                <input asp-for="Input.Username" class="mat-input" autocomplete="username" autofocus />
+            @* After a refused sign-in the name stands there already: the password is what to type again. *@
+            @{ var again = !string.IsNullOrEmpty(Model.Input.Username) && !string.IsNullOrEmpty(Model.ErrorMessage); }
+            <mat-field label="Username" asp-for="Input.Username" required="false">
+                <input asp-for="Input.Username" class="mat-input" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus="@(again ? null : "autofocus")" />
             </mat-field>
 
-            <mat-field label="Password" asp-for="Input.Password">
-                <input asp-for="Input.Password" type="password" class="mat-input" autocomplete="current-password" />
+            <mat-field label="Password" asp-for="Input.Password" required="false">
+                <div class="mat-input-icon mat-input-icon--end">
+                    <input asp-for="Input.Password" type="password" class="mat-input" autocomplete="current-password" autofocus="@(again ? "autofocus" : null)" />
+                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm mat-input-icon__btn" data-password-toggle="Input_Password" aria-pressed="false" aria-label="Show the password" data-tip="Show or hide"><icon name="eye" class="mat-toggle-on" /><icon name="eye-off" class="mat-toggle-off" /></button>
+                </div>
             </mat-field>
 
             <label class="mat-check">

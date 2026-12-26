@@ -85,7 +85,7 @@ public class UpdatePinningTests
     // ---- pinning a service ----
 
     private static StackService Service(TestDatabase db)
-        => new(db.Context, new NoHostSessionFactory(), null!, null!, null!, null!, new NoopScheduleEventBus(),
+        => new(db.Context, new NoHostSessionFactory(), null!, null!, null!, null!, null!, new NoopScheduleEventBus(),
             Options.Create(new MatDockOptions()), NullLogger<StackService>.Instance);
 
     private static async Task<long> AddStackAsync(TestDatabase db)

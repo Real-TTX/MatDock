@@ -3,7 +3,7 @@
 @{
     ViewData["Title"] = "New network";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Networks", $"/Networks?EnvId={Model.Input.EnvironmentId}") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Networks", EnvSelection.List(HttpContext, "/Networks", Model.Input.EnvironmentId)) };
 }
 
 <div class="mat-card">
@@ -21,8 +21,8 @@
                     </select>
                 </mat-field>
 
-                <mat-field label="Name" asp-for="Input.Name" hint="Letters, digits, . _ - (must start alphanumeric).">
-                    <input asp-for="Input.Name" class="mat-input" placeholder="e.g. app-net" />
+                <mat-field label="Name" asp-for="Input.Name" required="true" hint="Letters, digits, . _ - (must start alphanumeric).">
+                    <input asp-for="Input.Name" class="mat-input" required placeholder="e.g. app-net" />
                 </mat-field>
 
                 <mat-field label="Driver" asp-for="Input.Driver">
@@ -41,7 +41,7 @@
 
             <div class="mat-accordion">
                 <details class="mat-accordion__item" open="@(Model.HasAddresses ? "open" : null)">
-                    <summary>Addresses@Ui.Icon("chevron-down", "mat-accordion__chev")</summary>
+                    <summary>Addresses<icon name="chevron-down" class="mat-accordion__chev" /></summary>
                     <div class="mat-accordion__body mat-form__grid">
                         <mat-field label="Subnet" asp-for="Input.Subnet" hint="IPv4, like 172.30.0.0/24. Empty: Docker picks one.">
                             <input asp-for="Input.Subnet" class="mat-input mat-mono" placeholder="172.30.0.0/24" spellcheck="false" />
@@ -65,7 +65,7 @@
 
             <mat-form-buttons>
                 <button type="submit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Create network</span></button>
-                <a href="/Networks?EnvId=@Model.Input.EnvironmentId" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="@EnvSelection.List(HttpContext, "/Networks", Model.Input.EnvironmentId)" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
             </mat-form-buttons>
         </form>
     </div>

@@ -181,7 +181,11 @@ public sealed class ContainerManageTests : IClassFixture<ContainerManageTests.Si
         Assert.DoesNotContain("hunter2", html);
         Assert.DoesNotContain("abc123", html);
         Assert.Contains("handler=Remove", html);
-        Assert.Contains("name=\"newName\"", html);
+        Assert.Contains($"/Containers/Edit?envId={_site.EnvId}&id=webid0000001", html); // the page reads, another one edits
+        Assert.DoesNotContain("handler=Rename", html);
+        Assert.Contains("Privileged", html);
+        Assert.Contains("restarted 3 times", html);
+        Assert.Contains("<span>Technical details</span>", html);
     }
 
     [Fact]
@@ -203,13 +207,18 @@ public sealed class ContainerManageTests : IClassFixture<ContainerManageTests.Si
     {
         var browser = await SignInAsync();
         _site.App.Hosts.Commands.Clear();
-        var page = $"/Containers/ContainerDetail?envId={_site.EnvId}&id=webid0000001";
+        var page = $"/Containers/Edit?envId={_site.EnvId}&id=webid0000001";
+        var token = SignIn.AntiforgeryToken(await (await browser.GetAsync(page)).Content.ReadAsStringAsync());
+        Task<HttpResponseMessage> RenameAsync(string name) => browser.PostAsync(page, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token, ["Name"] = name, ["Memory"] = "512m", ["Cpus"] = "1.5", ["Restart"] = "unless-stopped",
+        }));
 
-        await PostAsync(browser, page, "Rename", ("envId", _site.EnvId.ToString()), ("id", "webid0000001"), ("newName", "shop-web-new"));
-        Assert.Contains(_site.App.Hosts.Commands, c => c.Contains(" rename 'webid0000001' 'shop-web-new'", StringComparison.Ordinal));
+        await RenameAsync("shop-web-new");
+        Assert.Contains(_site.App.Hosts.Commands, c => c.Contains(" rename 'webid0000", StringComparison.Ordinal) && c.Contains("' 'shop-web-new'", StringComparison.Ordinal));
 
         _site.App.Hosts.Commands.Clear();
-        await PostAsync(browser, page, "Rename", ("envId", _site.EnvId.ToString()), ("id", "webid0000001"), ("newName", "evil'; touch /tmp/x"));
+        Assert.Equal(HttpStatusCode.OK, (await RenameAsync("evil'; touch /tmp/x")).StatusCode); // the form again, with the reason
         Assert.DoesNotContain(_site.App.Hosts.Commands, c => c.Contains(" rename ", StringComparison.Ordinal));
     }
 

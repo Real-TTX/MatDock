@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MatDock.Core.Docker;
 
 namespace MatDock.Core.Volumes;
 
@@ -33,7 +34,7 @@ public static partial class VolumeSwapCommands
         }
 
         var folder = "/to/.matdock-new-" + Checked(id);
-        return VolumeCommands.PathPrefix + $"{dockerHead} run --rm -i --log-driver none --name '{helper}' -v '{volume}':/to '{image}' sh -c "
+        return VolumeCommands.PathPrefix + $"{dockerHead} {HelperContainers.Run} -i --log-driver none --name '{helper}' -v '{volume}':/to '{image}' sh -c "
             + VolumeFileCommands.ShellQuote($"mkdir \"{folder}\" && exec tar -C \"{folder}\" -xf -");
     }
 
@@ -59,13 +60,13 @@ public static partial class VolumeSwapCommands
     public static string Used(string volume, string image, string dockerHead)
     {
         VolumeCommands.EnsureValid(volume, image);
-        return VolumeCommands.PathPrefix + $"{dockerHead} run --rm --log-driver none -v '{volume}':/data:ro '{image}' du -sk /data";
+        return VolumeCommands.PathPrefix + $"{dockerHead} {HelperContainers.Run} --log-driver none -v '{volume}':/data:ro '{image}' du -sk /data";
     }
 
     private static string Run(string volume, string image, string id, string dockerHead, string script)
     {
         VolumeCommands.EnsureValid(volume, image);
-        return VolumeCommands.PathPrefix + $"{dockerHead} run --rm --log-driver none -v '{volume}':/to '{image}' sh -c "
+        return VolumeCommands.PathPrefix + $"{dockerHead} {HelperContainers.Run} --log-driver none -v '{volume}':/to '{image}' sh -c "
             + VolumeFileCommands.ShellQuote($"N=.matdock-new-{Checked(id)}; O=.matdock-old-{Checked(id)}; " + script);
     }
 

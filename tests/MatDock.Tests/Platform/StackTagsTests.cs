@@ -146,25 +146,29 @@ public sealed class StackTagsTests : IClassFixture<StackTagsTests.Site>
         }
 
         var (browser, html) = await AdminAsync("/Settings/Tags");
-        Assert.Contains("value=\"old\"", html);
         var oldId = _site.App.Db(db => db.Tags.Single(t => t.Name == "old").Id);
-        var rename = await browser.PostAsync("/Settings/Tags?handler=Rename", new FormUrlEncodedContent(new Dictionary<string, string>
+        Assert.Contains($"/Settings/TagEdit?id={oldId}", html);
+        var rename = await browser.PostAsync($"/Settings/TagEdit?id={oldId}", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(html),
-            ["id"] = oldId.ToString(),
-            ["name"] = "new",
+            ["Name"] = "new",
+            ["Color"] = "#12AB34",
         }));
         Assert.Equal(HttpStatusCode.Redirect, rename.StatusCode);
         Assert.Equal("new, keep", _site.App.Db(db => db.Stacks.Single(s => s.Name == "rename-a").Tags));
         Assert.Equal("new", _site.App.Db(db => db.Stacks.Single(s => s.Name == "rename-b").Tags));
 
-        var colour = await browser.PostAsync("/Settings/Tags?handler=Save", new FormUrlEncodedContent(new Dictionary<string, string>
+        Assert.Equal("#12ab34", _site.App.Db(db => db.Tags.Single(t => t.Name == "new").Color));
+
+        // A name that is taken and a colour that is none are said at their fields, and nothing is saved.
+        var refused = await browser.PostAsync($"/Settings/TagEdit?id={oldId}", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(html),
-            ["name"] = "new",
-            ["color"] = "#12AB34",
+            ["Name"] = "keep",
+            ["Color"] = "red",
         }));
-        Assert.Equal(HttpStatusCode.Redirect, colour.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("There is a tag keep already.", await refused.Content.ReadAsStringAsync());
         Assert.Equal("#12ab34", _site.App.Db(db => db.Tags.Single(t => t.Name == "new").Color));
 
         var delete = await browser.PostAsync("/Settings/Tags?handler=Delete", new FormUrlEncodedContent(new Dictionary<string, string>

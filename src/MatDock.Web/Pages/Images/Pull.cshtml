@@ -1,0 +1,36 @@
+@page
+@model MatDock.Web.Pages.Images.PullModel
+@{
+    ViewData["Title"] = "Pull image";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Images", EnvSelection.List(HttpContext, "/Images", Model.EnvironmentId ?? 0)) };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <div class="mat-form__grid">
+                <mat-field label="Environment" asp-for="EnvironmentId" required="true">
+                    <select asp-for="EnvironmentId" class="mat-select">
+                        @if (Model.Environments.Count > 1)
+                        {
+                            <option value="">Choose an environment</option>
+                        }
+                        @foreach (var env in Model.Environments)
+                        {
+                            <option value="@env.Id">@env.Name</option>
+                        }
+                    </select>
+                </mat-field>
+                <mat-field label="Image" asp-for="Reference" required="true" hint="Like nginx:1.27 or registry.example.com/team/app:2.">
+                    <input asp-for="Reference" class="mat-input mat-mono" placeholder="nginx:latest" spellcheck="false" autocapitalize="none" autocomplete="off" required autofocus />
+                </mat-field>
+            </div>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="download" /><span>Pull</span></button>
+                <a href="@EnvSelection.List(HttpContext, "/Images", Model.EnvironmentId ?? 0)" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

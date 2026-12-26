@@ -2,6 +2,7 @@
 @model MatDock.Web.Pages.Settings.Proxies.IndexModel
 @{
     ViewData["Title"] = "Proxies";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings") };
 }
 
 <partial name="_SystemTabs" />
@@ -9,11 +10,19 @@
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
     <mat-table-body>
-    @if (Model.Connections.Count == 0)
+    @if (Model.Total == 0)
     {
-        <div class="mat-empty"><div class="mat-empty__icon"><icon name="route" /></div><p class="mat-empty__title">@(Model.Total == 0 ? "No reverse proxies yet." : "No reverse proxies found.")</p></div>
+        <div class="mat-empty mat-empty--first">
+            <div class="mat-empty__icon"><icon name="route" /></div>
+            <p class="mat-empty__title">No proxies yet.</p>
+            <a href="/Settings/Proxies/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New proxy</span></a>
+        </div>
+    }
+    else if (Model.Connections.Count == 0)
+    {
+        <partial name="_NothingMatches" model="Model.Toolbar" />
     }
     else
     {
@@ -29,7 +38,7 @@
                     <td data-label="Name"><a href="/Settings/Proxies/Edit?id=@c.Id"><strong>@c.Name</strong></a></td>
                     <td data-label="Provider">@c.Provider</td>
                     <td class="mat-text-wrap" data-label="URL"><span class="mat-mono">@c.Url</span></td>
-                    <td data-label="Status"><span class="mat-pill @(c.Enabled ? "mat-pill--ok" : "mat-pill--plain")">@(c.Enabled ? "enabled" : "disabled")</span></td>
+                    <td data-label="Status"><status-pill of="@StatusView.Enabled(c.Enabled)" /></td>
                 </tr>
             }
         </tbody>

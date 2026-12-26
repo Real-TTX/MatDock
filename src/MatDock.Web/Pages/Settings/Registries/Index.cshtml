@@ -2,6 +2,7 @@
 @model MatDock.Web.Pages.Settings.Registries.IndexModel
 @{
     ViewData["Title"] = "Registries";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings") };
 }
 
 <partial name="_SystemTabs" />
@@ -9,11 +10,19 @@
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
     <mat-table-body>
-    @if (Model.Registries.Count == 0)
+    @if (Model.Total == 0)
     {
-        <div class="mat-empty"><div class="mat-empty__icon"><icon name="registry" /></div><p class="mat-empty__title">@(Model.Total == 0 ? "No registries yet." : "No registries found.")</p></div>
+        <div class="mat-empty mat-empty--first">
+            <div class="mat-empty__icon"><icon name="registry" /></div>
+            <p class="mat-empty__title">No registries yet.</p>
+            <a href="/Settings/Registries/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New registry</span></a>
+        </div>
+    }
+    else if (Model.Registries.Count == 0)
+    {
+        <partial name="_NothingMatches" model="Model.Toolbar" />
     }
     else
     {
@@ -28,8 +37,8 @@
                 <tr>
                     <td data-label="Name"><a href="/Settings/Registries/Edit?id=@r.Id"><strong>@r.Name</strong></a></td>
                     <td class="mat-text-wrap" data-label="Host"><span class="mat-mono">@r.Host</span></td>
-                    <td data-label="User">@r.Username</td>
-                    <td data-label="Status"><span class="mat-pill @(r.Enabled ? "mat-pill--ok" : "mat-pill--plain")">@(r.Enabled ? "enabled" : "disabled")</span></td>
+                    <td data-label="User">@(string.IsNullOrEmpty(r.Username) ? "–" : r.Username)</td>
+                    <td data-label="Status"><status-pill of="@StatusView.Enabled(r.Enabled)" /></td>
                 </tr>
             }
         </tbody>

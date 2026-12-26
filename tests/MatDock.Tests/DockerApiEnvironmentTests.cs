@@ -80,7 +80,7 @@ public class DockerApiEnvironmentTests
     public void Host_readings_come_from_a_container_on_that_host()
     {
         var cmd = HostStats.BuildCommandInContainer("docker", "busybox");
-        Assert.Contains("docker run --rm 'busybox' sh -c ", cmd);
+        Assert.Contains("docker run --rm --label matdock.helper=1 'busybox' sh -c ", cmd);
         Assert.Contains("/proc/meminfo", cmd);
         Assert.EndsWith("echo CONTAINERS=$(docker ps -q 2>/dev/null | wc -l | tr -d ' ')", cmd);
     }

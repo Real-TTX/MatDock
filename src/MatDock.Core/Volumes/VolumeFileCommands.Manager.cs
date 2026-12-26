@@ -1,3 +1,5 @@
+using MatDock.Core.Docker;
+
 namespace MatDock.Core.Volumes;
 
 /// <summary>
@@ -127,7 +129,7 @@ public static partial class VolumeFileCommands
     /// removes the source after a copy that worked.
     /// </summary>
     public static string Transfer(string dockerHead, string image, string fromVolume, string fromRel, string toVolume, string toRel, bool move)
-        => VolumeCommands.PathPrefix + dockerHead + " run --rm -v " + ShellQuote(fromVolume) + (move ? ":/src" : ":/src:ro") + " -v " + ShellQuote(toVolume) + ":/dst "
+        => VolumeCommands.PathPrefix + dockerHead + " " + HelperContainers.Run + " -v " + ShellQuote(fromVolume) + (move ? ":/src" : ":/src:ro") + " -v " + ShellQuote(toVolume) + ":/dst "
            + ShellQuote(image) + " sh -c " + ShellQuote(TransferScript) + " sh "
            + ShellQuote(fromRel.Length == 0 ? "/src" : "/src/" + fromRel) + " " + ShellQuote(toRel.Length == 0 ? "/dst" : "/dst/" + toRel) + " " + (move ? "move" : "copy");
 

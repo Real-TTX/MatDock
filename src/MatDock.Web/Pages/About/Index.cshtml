@@ -25,7 +25,7 @@
                 <dt>Channel</dt><dd><span class="mat-pill @(Model.Channel == "Release" ? "mat-pill--ok" : "mat-pill--plain")">@Model.Channel</span></dd>
                 @if (Model.BuildDate is { } date)
                 {
-                    <dt>Built</dt><dd>@date.ToString("dd.MM.yyyy")</dd>
+                    <dt>Built</dt><dd>@date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)</dd>
                 }
                 <dt>Runtime</dt><dd class="mat-mono">@Model.Runtime</dd>
                 <dt>System</dt><dd class="mat-mono">@Model.System</dd>

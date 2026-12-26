@@ -2,6 +2,7 @@ using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Web.Controls;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,12 +12,14 @@ namespace MatDock.Web.Pages.Environments;
 public class IndexModel : PageModel
 {
     private const int PageSize = 15;
-    private static readonly StringComparison Ic = StringComparison.OrdinalIgnoreCase;
+
+    private static readonly IReadOnlyList<SortChoice<DockerEnvironment>> SortChoices = ListView.Sorts<DockerEnvironment>(
+        ("Name", "Name", e => e.Name), ("Host", "Host", e => e.Host), ("Status", "Status", e => (int)e.Status), ("Checked", "Last checked", e => e.LastCheckedAt));
 
     private readonly EnvironmentService _environmentService;
-    private readonly MatDock.Web.Support.HostReadings _readings;
+    private readonly HostReadings _readings;
 
-    public IndexModel(EnvironmentService environmentService, MatDock.Web.Support.HostReadings readings)
+    public IndexModel(EnvironmentService environmentService, HostReadings readings)
     {
         _environmentService = environmentService;
         _readings = readings;
@@ -25,18 +28,22 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)]
     public string View { get; set; } = "list";
 
+    public bool IsGallery => string.Equals(View, "gallery", StringComparison.OrdinalIgnoreCase);
+
+    public ToolbarModel Toolbar { get; private set; } = null!;
+
     public Dictionary<long, HostStats> Stats { get; } = new();
+
+    /// <summary>How many containers run on each environment, counted like on the dashboard and on its own page; null when not known.</summary>
+    public Dictionary<long, int?> Running { get; } = new();
 
     [BindProperty(SupportsGet = true)]
     public string? Q { get; set; }
 
     [BindProperty(SupportsGet = true)]
-    public string SortKey { get; set; } = "NameAsc";
-
-    [BindProperty(SupportsGet = true)]
     public string? Status { get; set; }
 
-    [BindProperty(SupportsGet = true, Name = "page")]
+    [BindProperty(SupportsGet = true, Name = PaginationModel.PageParameter)]
     public int PageNumber { get; set; } = 1;
 
     public List<DockerEnvironment> Items { get; private set; } = new();
@@ -49,32 +56,29 @@ public class IndexModel : PageModel
     {
         var all = await _environmentService.GetAllAsync(HttpContext.RequestAborted);
         IEnumerable<DockerEnvironment> query = all;
-
-        if (!string.IsNullOrWhiteSpace(Q))
-        {
-            var s = Q.Trim();
-            query = query.Where(e =>
-                e.Name.Contains(s, Ic) ||
-                e.Host.Contains(s, Ic) ||
-                e.Username.Contains(s, Ic) ||
-                (e.Description ?? string.Empty).Contains(s, Ic));
-        }
-
         if (!string.IsNullOrWhiteSpace(Status) && Enum.TryParse<EnvironmentStatus>(Status, out var statusFilter))
         {
             query = query.Where(e => e.Status == statusFilter);
         }
 
-        var descending = SortKey.EndsWith("Desc", Ic);
-        query = SortKey switch
+        var sort = ListView.Read(Request, SortChoices);
+        var list = ListView.Apply(query, Q, SortChoices, sort, e => e.Name, e => e.Host, e => e.Username, e => e.Description);
+        Toolbar = new ToolbarModel(HttpContext)
         {
-            "HostAsc" or "HostDesc" => Order(query, e => e.Host, descending),
-            "StatusAsc" or "StatusDesc" => Order(query, e => (int)e.Status, descending),
-            "CheckedAsc" or "CheckedDesc" => Order(query, e => e.LastCheckedAt ?? DateTime.MinValue, descending),
-            _ => Order(query, e => e.Name, descending)
+            Id = "environments",
+            Noun = "environment",
+            Search = Q,
+            Filters =
+            [
+                new("Status", "Status", new[] { EnvironmentStatus.Online, EnvironmentStatus.Offline, EnvironmentStatus.Error, EnvironmentStatus.Unknown }
+                    .Select(s => new FilterOption(s.ToString(), StatusView.Environment(new DockerEnvironment { IsEnabled = true, Status = s }).Word)).ToList(), Status),
+            ],
+            Sorts = ListView.Options(SortChoices),
+            Sort = sort,
+            View = IsGallery ? "gallery" : "list",
+            Total = all.Count,
+            Matching = list.Count,
         };
-
-        var list = query.ToList();
         Pagination = new PaginationModel { Page = PageNumber, PageSize = PageSize, TotalItems = list.Count };
         Pagination.Normalize();
         Items = list
@@ -89,13 +93,15 @@ public class IndexModel : PageModel
     private async Task LoadStatsAsync(IReadOnlyList<DockerEnvironment> environments)
     {
         // Never open SSH to a deactivated host — its card renders with muted gauges instead. The last reading is shown while a new one is taken.
-        var tasks = environments.Where(e => e.IsEnabled).Select(async env => (env.Id, await _readings.StatsAsync(env, HttpContext.RequestAborted)));
-        foreach (var (id, stats) in await Task.WhenAll(tasks))
+        var tasks = environments.Where(e => e.IsEnabled).Select(async env =>
+        {
+            var running = _readings.RunningAsync(env, HttpContext.RequestAborted);
+            return (env.Id, await _readings.StatsAsync(env, HttpContext.RequestAborted), await running);
+        });
+        foreach (var (id, stats, running) in await Task.WhenAll(tasks))
         {
             Stats[id] = stats;
+            Running[id] = running;
         }
     }
-
-    private static IEnumerable<DockerEnvironment> Order<TKey>(IEnumerable<DockerEnvironment> source, Func<DockerEnvironment, TKey> key, bool descending)
-        => descending ? source.OrderByDescending(key) : source.OrderBy(key);
 }

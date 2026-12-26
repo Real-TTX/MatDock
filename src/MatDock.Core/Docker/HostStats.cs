@@ -58,7 +58,7 @@ public sealed class HostStats
             "echo MEMAVAIL=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null); " +
             "echo DISKTOTAL=$(df -kP / 2>/dev/null | awk 'NR==2{print $2}'); " +
             "echo DISKUSED=$(df -kP / 2>/dev/null | awk 'NR==2{print $3}')";
-        return MatDock.Core.Volumes.VolumeCommands.PathPrefix + dockerHead + " run --rm " + MatDock.Core.Volumes.VolumeFileCommands.ShellQuote(helperImage)
+        return MatDock.Core.Volumes.VolumeCommands.PathPrefix + dockerHead + " " + HelperContainers.Run + " " + MatDock.Core.Volumes.VolumeFileCommands.ShellQuote(helperImage)
                + " sh -c " + MatDock.Core.Volumes.VolumeFileCommands.ShellQuote(inner) + " 2>/dev/null; "
                + $"echo CONTAINERS=$({dockerHead} ps -q 2>/dev/null | wc -l | tr -d ' ')";
     }

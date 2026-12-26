@@ -82,6 +82,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 builder.Services.AddMatDockCore();
 builder.Services.AddScoped<MatDock.Web.Support.AppLaunchpadService>();
 builder.Services.AddSingleton<MatDock.Web.Support.HostReadings>();
+builder.Services.AddScoped<MatDock.Web.Support.StackHome>();
 builder.Services.AddScoped<MatDock.Web.Api.UpdateOverview>();
 builder.Services.AddScoped<MatDock.Web.Search.GlobalSearch>();
 // MatDock as an MCP server (/mcp) for an AI client, with the keys of the API (a read key sees only the tools that change nothing).
@@ -179,15 +180,18 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AllowAnonymousToPage("/Account/Login");
     options.Conventions.AllowAnonymousToPage("/Account/Logout");
     options.Conventions.AllowAnonymousToPage("/Account/AccessDenied");
+    options.Conventions.AllowAnonymousToPage("/StatusCode");
     options.Conventions.AuthorizeFolder("/Users", "AdminOnly");
     options.Conventions.AuthorizeFolder("/Updates", "AdminOnly");
     options.Conventions.AuthorizePage("/Images/Load", "AdminOnly");
+    options.Conventions.AuthorizePage("/Images/Pull", "AdminOnly");
     options.Conventions.AuthorizeFolder("/Settings", "AdminOnly");
     // The role "User" looks at everything and starts/stops/restarts containers; everything that reaches the hosts beyond
     // that is for admins. Environments hold the SSH secrets and decide which hosts MatDock drives (a Local environment is
     // the Docker socket of MatDock's own host); the list stays visible.
     options.Conventions.AuthorizePage("/Environments/Edit", "AdminOnly");
     options.Conventions.AuthorizePage("/Environments/Migrate", "AdminOnly");
+    options.Conventions.AuthorizePage("/Environments/Cleanup", "AdminOnly");
     // A volume with driver options can bind any host path (type=none, o=bind, device=/) → admins only.
     options.Conventions.AuthorizePage("/Volumes/Create", "AdminOnly");
     // Backups hold the data of every volume and the .env of the stacks; restoring overwrites volumes and stacks.
@@ -202,8 +206,12 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AuthorizePage("/Volumes/Prune", "AdminOnly");
     options.Conventions.AuthorizePage("/Networks/Prune", "AdminOnly");
     options.Conventions.AuthorizePage("/Networks/Create", "AdminOnly");
+    options.Conventions.AuthorizePage("/Networks/Connect", "AdminOnly");
     // A one-off container can mount host paths (/:/host) → admins only.
     options.Conventions.AuthorizePage("/Containers/Create", "AdminOnly");
+    // Name and limits of a container, and how many of them a service has: the actions behind them were always for admins.
+    options.Conventions.AuthorizePage("/Containers/Edit", "AdminOnly");
+    options.Conventions.AuthorizePage("/Containers/Scale", "AdminOnly");
     // Managed stacks deploy arbitrary compose (= arbitrary containers/binds) → admins only.
     options.Conventions.AuthorizeFolder("/Stacks", "AdminOnly");
     // App templates feed the stack editor (same power) → admins only.
@@ -220,12 +228,15 @@ builder.Services.AddRazorPages(options =>
     // The web terminal is an interactive shell to the host/containers → admins only.
     options.Conventions.AuthorizeFolder("/Terminal", "AdminOnly");
 })
-    // Every action of a user on a page goes into the activity log (System → Activity).
+    // Every action of a user on a page goes into the activity log (Administration → Activity).
     .AddMvcOptions(o =>
     {
         // A viewer looks and changes nothing (every POST of a page is refused, the own account aside).
         o.Filters.Add<ViewerReadOnlyFilter>();
         o.Filters.Add<ActivityPageFilter>();
+        // A list shown for one environment (?EnvId=) stays with it after an action.
+        o.Filters.Add<MatDock.Web.Controls.EnvViewFilter>();
+        o.Filters.Add<MatDock.Web.Controls.ListReturnFilter>();
     });
 
 var app = builder.Build();
@@ -275,6 +286,22 @@ app.UseWebSockets(new WebSocketOptions
     // arrives within the timeout, so the pump loops end and the SSH session is released.
     KeepAliveInterval = TimeSpan.FromSeconds(30),
     KeepAliveTimeout = TimeSpan.FromSeconds(30),
+});
+// An address without a page shows a page of the app, with the status it has. Only what a person opened in the browser: the APIs, sockets, webhooks,
+// files and the requests of the scripts keep their bare answers.
+app.UseWhen(MatDock.Web.Infrastructure.PageRequests.IsPage, pages =>
+{
+    pages.UseStatusCodePagesWithReExecute("/StatusCode/{0}");
+    pages.Use((context, next) =>
+    {
+        if (context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>() is not null)
+        {
+            // A refused form was dealt with already: only the page is to be shown, not posted to.
+            context.Request.Method = HttpMethods.Get;
+        }
+
+        return next(context);
+    });
 });
 app.UseRouting();
 // Whatever is not a read may have changed a host: the lists that are kept for a moment are read anew afterwards (HostChanges). The sign-in of an app

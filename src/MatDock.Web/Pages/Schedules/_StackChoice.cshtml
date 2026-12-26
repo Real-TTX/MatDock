@@ -1,0 +1,9 @@
+@model (string Id, IReadOnlyList<NamePicker.Choice> Choices)
+@* One stack, or all of them. *@
+<select id="@Model.Id" name="Input.BundleStack" class="mat-select">
+    <option value="">All stacks</option>
+    @foreach (var c in Model.Choices)
+    {
+        <option value="@c.Name" selected="@c.Ticked">@c.Name@(c.Found ? "" : " (not found)")</option>
+    }
+</select>

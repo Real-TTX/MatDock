@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Templates;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -49,7 +50,7 @@ public class EditModel : PageModel
             var template = await _templateService.GetAsync(id.Value, HttpContext.RequestAborted);
             if (template is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("template");
             }
 
             Input = new InputModel

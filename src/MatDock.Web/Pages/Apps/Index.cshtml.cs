@@ -16,6 +16,9 @@ public class IndexModel : PageModel
 
     public List<StackTemplate> Templates { get; private set; } = new();
 
+    /// <summary>The search field, filled from a link; the page itself hides what does not match.</summary>
+    [BindProperty(SupportsGet = true)] public string? Q { get; set; }
+
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
 

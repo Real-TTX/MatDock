@@ -249,7 +249,9 @@ public sealed class EnvironmentConnectionService : IEnvironmentConnectionService
 
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
         var result = RunCommand(client, VolumeCommands.InspectJson(volume, head), settings);
-        return result.ExitStatus != 0 ? null : ParseVolumeDetail(result.StdOut);
+        return result.ExitStatus == 0 ? ParseVolumeDetail(result.StdOut)
+            : result.StdErr.Contains("no such volume", StringComparison.OrdinalIgnoreCase) ? null
+            : throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(result.StdErr, result.StdOut));
     }
 
     private static DockerVolumeDetail? ParseVolumeDetail(string json) => DockerVolumeDetail.Parse(json);
@@ -468,7 +470,9 @@ public sealed class EnvironmentConnectionService : IEnvironmentConnectionService
 
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
         var result = RunCommand(client, NetworkCommands.InspectJson(nameOrId, head), settings);
-        return result.ExitStatus != 0 ? null : ParseNetworkDetail(result.StdOut);
+        return result.ExitStatus == 0 ? ParseNetworkDetail(result.StdOut)
+            : result.StdErr.Split('\n').Any(l => MatDock.Core.Networks.NetworkInventory.IsMissingNetwork(l.Trim())) ? null
+            : throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(result.StdErr, result.StdOut));
     }
 
     public async Task<(bool Ok, string Message)> RemoveNetworkAsync(SshConnectionSettings settings, string nameOrId, CancellationToken cancellationToken = default)

@@ -3,140 +3,114 @@
 @{
     var isAdmin = User.IsInRole("Admin");
     ViewData["Title"] = Model.NetworkName;
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Networks", $"/Networks?EnvId={Model.EnvId}") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Networks", EnvSelection.List(HttpContext, "/Networks", Model.EnvId)) };
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 @if (Model.Error is not null)
 {
     <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
 }
 
-@if (Model.Detail is null)
+@if (Model.Unread is { } unread)
+{
+    <partial name="_HostErrors" model="@(new List<HostError> { unread })" />
+}
+else if (Model.Detail is null)
 {
     <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">Network "@Model.NetworkName" was not found on this host.</div></div>
 }
 else
 {
     var d = Model.Detail;
+    var editable = isAdmin && !Model.IsPredefined;
+
+    <section class="mat-card">
+        <div class="mat-card__head"><icon name="box" /><h2 class="mat-card__title">Connected containers</h2><span class="mat-badge">@Model.Members.Count</span></div>
+        @if (Model.Members.Count == 0)
+        {
+            <div class="mat-empty"><p>No container is connected to this network.</p></div>
+        }
+        else
+        {
+            <div class="mat-table-wrap">
+                <table class="mat-table">
+                    <thead><tr><th>Container</th><th>Address</th>@if (editable) {<th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th>}</tr></thead>
+                    <tbody>
+                        @foreach (var c in Model.Members)
+                        {
+                            <tr>
+                                <td class="mat-table__primary" data-label="Container"><a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Name)">@c.Name</a></td>
+                                <td class="mat-mono" data-label="Address">@(c.Ipv4 ?? "–")</td>
+                                @if (editable)
+                                {
+                                    <td class="mat-table__cell-actions">
+                                        <div class="mat-table__actions">
+                                            <form method="post" asp-page-handler="Disconnect" data-confirm-title="Disconnect @c.Name?" data-confirm="It no longer reaches the containers on @d.Name." data-confirm-ok="Disconnect" data-confirm-danger>
+                                                <input type="hidden" name="envId" value="@Model.EnvId" />
+                                                <input type="hidden" name="network" value="@d.Name" />
+                                                <input type="hidden" name="container" value="@c.Name" />
+                                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Disconnect" aria-label="Disconnect @c.Name"><icon name="x" /></button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
 
     <section class="mat-card">
         <div class="mat-card__head"><icon name="network" /><h2 class="mat-card__title">Details</h2></div>
         <div class="mat-card__body">
             <dl class="mat-kv">
-                <dt>Name</dt><dd class="mat-mono">@d.Name</dd>
-                <dt>ID</dt><dd class="mat-mono">@d.Id</dd>
+                <dt>Environment</dt><dd>@Model.Environment?.Name</dd>
                 <dt>Driver</dt><dd>@d.Driver</dd>
-                <dt>Scope</dt><dd>@(d.Scope ?? "–")</dd>
-                <dt>Internal</dt><dd>@(d.Internal ? "yes" : "no")</dd>
-                <dt>Attachable</dt><dd>@(d.Attachable ? "yes" : "no")</dd>
-                <dt>IPv6</dt><dd>@(d.EnableIPv6 ? "yes" : "no")</dd>
                 @if (d.Subnets.Count > 0)
                 {
-                    <dt>Subnets</dt><dd class="mat-mono">@string.Join(", ", d.Subnets)</dd>
+                    <dt>@(d.Subnets.Count == 1 ? "Subnet" : "Subnets")</dt><dd class="mat-mono">@string.Join(", ", d.Subnets)</dd>
                 }
-                <dt>Created</dt><dd>@(d.CreatedAt ?? "–")</dd>
+                <dt>Created</dt><dd>@UserClock.DockerStamp(d.CreatedAt)</dd>
+                <dt>Scope</dt><dd>@(d.Scope ?? "–")</dd>
+                <dt>Internal</dt><dd>@(d.Internal ? "Yes" : "No")</dd>
+                <dt>Attachable</dt><dd>@(d.Attachable ? "Yes" : "No")</dd>
+                <dt>IPv6</dt><dd>@(d.EnableIPv6 ? "Yes" : "No")</dd>
+                <dt>ID</dt><dd class="mat-mono">@d.Id</dd>
             </dl>
         </div>
     </section>
 
-    if (d.Options.Count > 0)
+    @if (d.Options.Count > 0 || d.Labels.Count > 0)
     {
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="settings" /><h2 class="mat-card__title">Options</h2></div>
-            <div class="mat-card__body">
-                <dl class="mat-kv">
-                    @foreach (var kv in d.Options)
-                    {
-                        <dt class="mat-mono">@kv.Key</dt><dd class="mat-mono">@kv.Value</dd>
-                    }
-                </dl>
-            </div>
-        </section>
+        <div class="mat-accordion">
+            @if (d.Options.Count > 0)
+            {
+                <partial name="_KeyValues" model='("Options", d.Options.AsEnumerable())' />
+            }
+            @if (d.Labels.Count > 0)
+            {
+                <partial name="_KeyValues" model='("Labels", d.Labels.AsEnumerable())' />
+            }
+        </div>
     }
 
-    if (d.Labels.Count > 0)
+    if (editable)
     {
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="tag" /><h2 class="mat-card__title">Labels</h2></div>
-            <div class="mat-card__body">
-                <dl class="mat-kv">
-                    @foreach (var kv in d.Labels)
-                    {
-                        <dt class="mat-mono">@kv.Key</dt><dd class="mat-mono">@kv.Value</dd>
-                    }
-                </dl>
-            </div>
-        </section>
-    }
-
-    <section class="mat-card">
-        <div class="mat-card__head"><icon name="box" /><h2 class="mat-card__title">Connected containers</h2><span class="mat-badge">@d.Containers.Count</span></div>
-        @if (d.Containers.Count == 0)
-        {
-            <div class="mat-empty"><div class="mat-empty__icon"><icon name="box" /></div><p>No container is connected to this network.</p></div>
-        }
-        else
-        {
-            <ul class="md-plain-list">
-                @foreach (var c in d.Containers)
-                {
-                    <li class="md-inline-form">
-                        <a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
-                        @if (isAdmin && !Model.IsPredefined)
-                        {
-                            <form method="post" asp-page-handler="Disconnect" data-confirm="Disconnect '@c.Name' from '@d.Name'?">
-                                <input type="hidden" name="envId" value="@Model.EnvId" />
-                                <input type="hidden" name="network" value="@d.Name" />
-                                <input type="hidden" name="container" value="@c.Name" />
-                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Disconnect" aria-label="Disconnect @c.Name"><icon name="x-circle" /></button>
-                            </form>
-                        }
-                    </li>
-                }
-            </ul>
-        }
-        @if (isAdmin && !Model.IsPredefined)
-        {
-            <div class="mat-card__body">
-                <form method="post" asp-page-handler="Connect" class="md-inline-form">
-                    <input type="hidden" name="envId" value="@Model.EnvId" />
-                    <input type="hidden" name="network" value="@d.Name" />
-                    <div class="mat-input-icon">
-                        <icon name="box" />
-                        <input type="text" name="container" class="mat-input" placeholder="container name or id…" aria-label="Container to connect" required />
-                    </div>
-                    <input type="text" name="ip" class="mat-input mat-mono md-connect-ip" placeholder="fixed IP (optional)" aria-label="Fixed IP address (optional)" spellcheck="false" />
-                    <input type="text" name="aliases" class="mat-input mat-mono md-connect-ip" placeholder="aliases, comma-separated" aria-label="Aliases (optional)" spellcheck="false" />
-                    <button type="submit" class="mat-btn mat-btn--secondary"><icon name="plus" /><span>Connect</span></button>
-                </form>
-            </div>
-        }
-    </section>
-
-    if (isAdmin && !Model.IsPredefined)
-    {
-        var netInUse = d.Containers.Count > 0;
-        <form method="post" asp-page-handler="Remove" data-confirm="Delete network &quot;@d.Name&quot;?" data-confirm-danger>
-            <input type="hidden" name="envId" value="@Model.EnvId" />
-            <input type="hidden" name="network" value="@d.Name" />
-            <div class="mat-actions">
-                <button type="submit" class="mat-btn mat-btn--danger" disabled="@netInUse"
-                        title="@(netInUse ? $"In use by {d.Containers.Count} container(s)" : "Delete network")">
-                    <icon name="trash" /><span>Delete network</span>
+        <div class="mat-actions md-actions">
+            <a class="mat-btn mat-btn--secondary" href="/Networks/Connect?envId=@Model.EnvId&network=@Uri.EscapeDataString(d.Name)"><icon name="plus" /><span>Connect container</span></a>
+            <span class="mat-btn-row__spacer"></span>
+            <form method="post" asp-page-handler="Remove" data-confirm-title="Delete @d.Name?" data-confirm="No container uses it." data-confirm-ok="Delete" data-confirm-danger>
+                <input type="hidden" name="envId" value="@Model.EnvId" />
+                <input type="hidden" name="network" value="@d.Name" />
+                <button type="submit" class="mat-btn mat-btn--danger" disabled="@(Model.Members.Count > 0)"
+                        title="@(Model.Members.Count > 0 ? $"Used by {Ui.Count(Model.Members.Count, "container")}" : null)">
+                    <icon name="trash" /><span>Delete</span>
                 </button>
-            </div>
-        </form>
+            </form>
+        </div>
     }
 }

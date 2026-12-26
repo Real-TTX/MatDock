@@ -1,3 +1,5 @@
+using MatDock.Core.Docker;
+
 namespace MatDock.Core.Volumes;
 
 /// <summary>
@@ -85,7 +87,7 @@ public static partial class VolumeFileCommands
         }
 
         var mount = ShellQuote(target.Name) + (readOnly ? ":/data:ro" : ":/data");
-        return VolumeCommands.PathPrefix + dockerHead + " run --rm " + i + "-v " + mount + " " + ShellQuote(image) + " ";
+        return VolumeCommands.PathPrefix + dockerHead + " " + HelperContainers.Run + " " + i + "-v " + mount + " " + ShellQuote(image) + " ";
     }
 
     // A volume's files must not lead out of /data through a symbolic link (a link to /etc would show the helper's own files). readlink -f resolves
@@ -161,20 +163,25 @@ public static partial class VolumeFileCommands
             : Head(dockerHead, image, target, readOnly: false, stdin: false)
               + "sh -c " + Guarded(target, GuardAbove, "rm -rf -- \"$1\"") + " sh " + ShellQuote(TargetPath(target, relPath));
 
-    /// <summary>Moves or renames. In a volume both places are guarded and the target must not exist yet (exit 17): nothing is overwritten by accident.</summary>
+    /// <summary>A target that is there already stops a move or a copy (exit 17): nothing is overwritten by accident.</summary>
+    private const string TargetIsFree = "{ [ -e \"$1\" ] || [ -L \"$1\" ]; } && { echo EXISTS >&2; exit 17; }; ";
+
+    /// <summary>Moves or renames to a free name. In a volume both places are guarded.</summary>
     public static string Move(string dockerHead, string image, FileTarget target, string srcRel, string dstRel)
         => target.IsContainer
-            ? Head(dockerHead, image, target, readOnly: false, stdin: false) + "mv -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
+            ? Head(dockerHead, image, target, readOnly: false, stdin: false)
+              + "sh -c " + ShellQuote("s=\"$1\"; set -- \"$2\"; " + TargetIsFree + "mv -- \"$s\" \"$1\"") + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
             : Head(dockerHead, image, target, readOnly: false, stdin: false)
-              + "sh -c " + Guarded(target, GuardAbove, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside
-                  + "{ [ -e \"$1\" ] || [ -L \"$1\" ]; } && { echo EXISTS >&2; exit 17; }; mv -- \"$s\" \"$1\"")
+              + "sh -c " + Guarded(target, GuardAbove, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside + TargetIsFree + "mv -- \"$s\" \"$1\"")
               + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
 
+    /// <summary>Copies to a free name, like <see cref="Move(string, string, FileTarget, string, string)"/>.</summary>
     public static string Copy(string dockerHead, string image, FileTarget target, string srcRel, string dstRel)
         => target.IsContainer
-            ? Head(dockerHead, image, target, readOnly: false, stdin: false) + "cp -a -- " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
+            ? Head(dockerHead, image, target, readOnly: false, stdin: false)
+              + "sh -c " + ShellQuote("s=\"$1\"; set -- \"$2\"; " + TargetIsFree + "cp -a -- \"$s\" \"$1\"") + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel))
             : Head(dockerHead, image, target, readOnly: false, stdin: false)
-              + "sh -c " + Guarded(target, GuardSelf, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside + "cp -a -- \"$s\" \"$1\"")
+              + "sh -c " + Guarded(target, GuardSelf, "s=\"$1\"; set -- \"$2\"; above \"$1\"" + Outside + TargetIsFree + "cp -a -- \"$s\" \"$1\"")
               + " sh " + ShellQuote(TargetPath(target, srcRel)) + " " + ShellQuote(TargetPath(target, dstRel));
 
     // The same for a volume by name.

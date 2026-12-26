@@ -29,7 +29,10 @@ public class FilesModel : PageModel
     public string ContainerName { get; private set; } = string.Empty;
 
     /// <summary>What the title and the breadcrumb call the target.</summary>
-    public string DisplayName => Target.IsContainer ? (ContainerName.Length > 0 ? ContainerName : Container.Length > 12 ? Container[..12] : Container) : Volume;
+    public string DisplayName => NameOf(Volume, Container, ContainerName);
+
+    public static string NameOf(string volume, string container, string containerName)
+        => container.Length == 0 ? volume : containerName.Length > 0 ? containerName : container.Length > 12 ? container[..12] : container;
 
     public FileTarget Target => string.IsNullOrEmpty(Container) ? FileTarget.ForVolume(Volume) : FileTarget.ForContainer(Container);
 
@@ -114,8 +117,25 @@ public class FilesModel : PageModel
     public async Task<IActionResult> OnPostRenameAsync(long envId, string? volume, string? container, string? path, string target, string newName)
     {
         var (ok, msg) = await Guard(envId, () => _fileService.MoveAsync(Environment!, T(volume, container), target, Combine(path, newName), HttpContext.RequestAborted));
-        return Finish(ok, msg, envId, volume, container, path);
+        return Finish(ok, ok ? "Renamed." : msg, envId, volume, container, path);
     }
+
+    /// <summary>Moves an entry into another folder of the same volume or container, which is there already; <c>/</c> is its top.</summary>
+    public async Task<IActionResult> OnPostMoveAsync(long envId, string? volume, string? container, string? path, string target, string? folder)
+    {
+        if (VolumeFileCommands.NormalizeRelPath(folder) is not { } to || VolumeFileCommands.NormalizeRelPath(target) is not { Length: > 0 } from)
+        {
+            return Finish(false, "This folder does not exist.", envId, volume, container, path);
+        }
+
+        var name = from[(from.LastIndexOf('/') + 1)..];
+        var (ok, msg) = await Guard(envId, () => _fileService.MoveAsync(Environment!, T(volume, container), from, Combine(to, name), HttpContext.RequestAborted));
+        return Finish(ok, ok ? $"Moved to /{to}." : msg, envId, volume, container, path);
+    }
+
+    /// <summary>The name a copy is offered under: <c>app.ini</c> becomes <c>app-copy.ini</c>.</summary>
+    public static string CopyName(string name)
+        => name.LastIndexOf('.') is > 0 and var dot ? $"{name[..dot]}-copy{name[dot..]}" : name + "-copy";
 
     public async Task<IActionResult> OnPostCopyAsync(long envId, string? volume, string? container, string? path, string target, string newName)
     {
@@ -123,23 +143,36 @@ public class FilesModel : PageModel
         return Finish(ok, msg, envId, volume, container, path);
     }
 
-    public async Task<IActionResult> OnPostUploadAsync(long envId, string? volume, string? container, string? path, IFormFile? file)
+    public async Task<IActionResult> OnPostUploadAsync(long envId, string? volume, string? container, string? path, List<IFormFile>? file)
     {
         if (!await LoadEnvAsync(envId))
         {
             return Finish(false, "Environment not available.", envId, volume, container, path);
         }
 
-        if (file is null || file.Length == 0)
+        if (file is not { Count: > 0 })
         {
             return Finish(false, "No file selected.", envId, volume, container, path);
         }
 
-        // Strip any client-supplied directory components; place the file in the current folder.
-        var dest = Combine(path, System.IO.Path.GetFileName(file.FileName));
-        await using var stream = file.OpenReadStream();
-        var (ok, msg) = await _fileService.UploadAsync(Environment!, T(volume, container), dest, stream, HttpContext.RequestAborted);
-        return Finish(ok, msg, envId, volume, container, path);
+        // One that fails does not hold up the others; the answer names it.
+        var failed = new List<string>();
+        foreach (var one in file)
+        {
+            // Strip any client-supplied directory components; place the file in the current folder.
+            var name = System.IO.Path.GetFileName(one.FileName);
+            await using var stream = one.OpenReadStream();
+            var (ok, msg) = await _fileService.UploadAsync(Environment!, T(volume, container), Combine(path, name), stream, HttpContext.RequestAborted);
+            if (!ok)
+            {
+                failed.Add($"{name}: {msg}");
+            }
+        }
+
+        var message = file.Count == 1 ? failed.FirstOrDefault() ?? "Uploaded."
+            : failed.Count == 0 ? $"{file.Count} files uploaded."
+            : $"{file.Count - failed.Count} of {file.Count} files uploaded. {string.Join(" ", failed)}";
+        return Finish(failed.Count == 0, message, envId, volume, container, path);
     }
 
     public async Task<IActionResult> OnGetDownloadAsync(long envId, string? volume, string? container, string target)

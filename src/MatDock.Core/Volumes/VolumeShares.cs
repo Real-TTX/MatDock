@@ -414,7 +414,7 @@ public static partial class VolumeShares
             }
 
             var container = line[..tab].Trim();
-            foreach (var mount in line[(tab + 1)..].TrimEnd('\r').Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var mount in line[(tab + 1)..].TrimEnd('\r').Split('\t')[0].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (mount.StartsWith('/') || !VolumeCommands.IsValidVolumeName(mount))
                 {

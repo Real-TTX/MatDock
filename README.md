@@ -11,7 +11,7 @@ terminal and real backups. One container, no cloud, no agents on the hosts.
 
 </div>
 
-![The dashboard: environments, stacks, updates and running containers at the top, the apps with their status below](docs/images/dashboard.png)
+![The dashboard: environments, stacks, containers and updates at the top, then what needs attention, the hosts and the apps](docs/images/dashboard.png)
 
 ---
 
@@ -126,12 +126,12 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 - Users & roles, notifications (**SMTP, webhook, Discord, Slack, Teams, Mattermost, Telegram, Signal, ntfy, Gotify, Pushover,
   Bark, Apprise**, **push to the phone** – the installable app, switched on per device in the profile), Git credentials, tags, API keys –
   all under **System**
-- An **activity log** (System → Activity): every action of a user and every changing call of the API, with user,
+- An **activity log** (Administration → Activity): every action of a user and every changing call of the API, with user,
   target, environment and result, searchable, kept for 90 days
 - A **search** in the header bar (`/` or `Ctrl+K`): containers, stacks, images, volumes, networks, environments and pages
 - **Metrics**: hosts and containers every 5 minutes in the database (30 days, hourly after two days), `/metrics` for Prometheus
 - **MCP server** at `/mcp`: an AI client (Claude Code, Claude Desktop) looks at and runs the hosts with an API key; a read key gets only the tools that change nothing (see [MCP](#mcp-matdock-for-an-ai-client))
-- **Backup of MatDock itself** (System → MatDock backup): the database and the keys in one file encrypted with a passphrase
+- **Backup of MatDock itself** (Settings → Backup): the database and the keys in one file encrypted with a passphrase
   (AES-256-GCM), as a download or a schedule; a restore takes its place at the next start and keeps what it replaced
 
 **Schedules and alerts**
@@ -154,7 +154,7 @@ and **scheduled, restorable backups** – single volumes or whole stacks.
 - **Alerts**: event schedules for *container died* (an error exit or out of memory, not a stop), *container unhealthy*,
   a **restart loop** (n starts in m minutes), a **host over a limit** (CPU, memory, disk; global or per environment, said once
   when crossed and once when back), environment offline and failed deploys, backups and syncs – with *Send a notification*
-  the event itself is the message; switched on per event under System → Notifications
+  the event itself is the message; switched on per event under Settings → Notifications
 - Three roles: **Viewer** sees what a user sees and changes nothing; **User** also starts/stops/restarts containers;
   **Admin** does the rest (environments, stacks, volumes, files, backups, schedules, terminal, settings). The sign-in is
   locked for 15 minutes after 5 wrong passwords for one account (or 20 from one address)
@@ -182,7 +182,7 @@ row, several rows at once through the checkboxes, *Remove stopped* below; the li
 
 ### One container in detail
 
-![Container detail of gitea-gitea-1: actions on top, tabs for environment, networks, mounts, processes and inspect, the overview below](docs/images/container-detail.png)
+![Container detail of gitea-gitea-1: actions on top, tabs for variables, networks, mounts, processes and inspect, the overview below](docs/images/container-detail.png)
 
 Status, image, stack, ports, resources, restart policy, command and limits of one container – with restart, logs,
 events, shell, files, duplicate, stop and remove on top and the environment variables (secrets masked), networks,
@@ -206,7 +206,7 @@ networks meet.
 
 | File explorer | Volumes |
 |---|---|
-| ![File explorer in the volume gitea_gitea-data with its folders git, gitea and ssh](docs/images/files.png) | ![Volume list of both environments with mount point and used/unused](docs/images/volumes.png) |
+| ![File explorer in the volume gitea_gitea-data with its folders git, gitea and ssh](docs/images/files.png) | ![Volume list of both environments with the container that uses each one, its size and age](docs/images/volumes.png) |
 
 Browse a volume like a folder – edit, preview, upload and download – switch volumes from the
 dropdown, or migrate a whole volume to another host.
@@ -221,7 +221,7 @@ compose + image references) and come back as a running stack.
 
 ### Live logs
 
-![Live logs of the whole gitea stack (db and gitea) with the search "Starting" highlighted, hit 1 of 6](docs/images/logs.png)
+![Live logs of the gitea stack with the search "Starting" highlighted, 6 matches](docs/images/logs.png)
 
 `docker logs -f` in the browser – of one container or a whole stack: follow, pause, timestamps, filter to matching
 lines, and search with highlighting and next/previous.
@@ -238,16 +238,16 @@ same list (marked *External*).
 
 | Schedules | Activity |
 |---|---|
-| ![Schedules: alerts on events, nightly stack backups, prune, a weekly vulnerability scan and image updates](docs/images/schedules.png) | ![Activity log: container restarts by a user and stack changes through the API](docs/images/activity.png) |
+| ![Schedules: alerts on events, nightly stack backups, prune, a weekly vulnerability scan and image updates](docs/images/schedules.png) | ![Activity log: what a person or the API changed, where, and whether it worked](docs/images/activity.png) |
 
 Updates with a health gate, vulnerability scans, prune, backups and alerts on crashed containers, restart loops or a
 host over a limit; every action of a user and every API call is in the activity log.
 
-### Apps and environments
+### Templates and environments
 
-| Apps | Environments |
+| Templates | Environments |
 |---|---|
-| ![The app store: templates for Gitea, Jellyfin, Nextcloud, Paperless-ngx, Uptime Kuma and Vaultwarden to install as a stack](docs/images/apps.png) | ![Environments as a list: two Docker API hosts with status, RAM/CPU/disk, containers and Docker version](docs/images/environments.png) |
+| ![Templates for Gitea, Jellyfin, Nextcloud, Paperless-ngx, Uptime Kuma and Vaultwarden to install as a stack](docs/images/apps.png) | ![Environments as a list: two Docker API hosts with status, containers, CPU, RAM and disk](docs/images/environments.png) |
 
 ### Dark theme and narrow screens
 
@@ -327,7 +327,7 @@ The socket mount above is only needed if you also want to manage the machine Mat
 a **local** environment; remove it for an SSH-only setup.
 
 **Another MatDock as a bridge.** One MatDock can manage the environments of another one: on server2
-make a key under *System → API keys* with *May: Bridge*. On server1 add an environment of the type *Another MatDock
+make a key under *Settings → API keys* with the rights *Bridge*. On server1 add an environment of the type *Another MatDock
 (bridge)* with server2's address (`https://server2:4455`), that key and the environment there (`local`, or a host
 server2 reaches over SSH). Server1 sends its Docker commands over HTTPS, and server2 runs them on that environment and
 streams the answer back, so stacks, containers, volumes, backups and updates work as on any environment. Server2
@@ -367,7 +367,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build    
 | `MATIDENTITY_CLIENT_ID` | `matdock` | The client of MatDock in MatIdentity (also the audience of the tokens accepted on `/api`) |
 | `MATIDENTITY_CLIENT_SECRET` | – | Its secret |
 | `MATIDENTITY_INTERNAL_URL` | – | Where MatDock reaches MatIdentity from inside Docker (`http://matidentity:2300`); the browser keeps using `MATIDENTITY_AUTHORITY` |
-| `MATSMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`, `_TLS` | – | Mail through MatSMTP (Mattiverse sets them): set = every mail of MatDock (notifications, alerts, the test mail) goes through MatSMTP with this sender; *Settings → Notifications* shows the server as fixed (the own server settings stay stored for when the variables are gone) and `/api/configure` marks those fields `fixed`. `_TLS` is `none`, `starttls` or `tls` |
+| `MATSMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`, `_TLS` | – | Mail through MatSMTP (Mattiverse sets them): set = every mail of MatDock (notifications, alerts, the test mail) goes through MatSMTP with this sender; *Settings → Notifications → E-mail* shows the server as fixed (the own server settings stay stored for when the variables are gone) and `/api/configure` marks those fields `fixed`. `_TLS` is `none`, `starttls` or `tls` |
 
 ### The `/data` volume
 
@@ -388,7 +388,7 @@ MatDock is one of the engines of [Mattiverse](https://github.com/Real-TTX/Mattiv
 MatDock stacks and uses MatDock's backups and schedules, so everything stays visible and editable here. The contract is
 `docs/ENGINES.md` in the Mattiverse repository.
 
-- **Key:** set `MatDock__Api__Key`, or make named keys under System → API keys (*read*: only `GET`; *everything*; with an
+- **Key:** set `MatDock__Api__Key`, or make named keys under Settings → API keys (*read*: only `GET`; *everything*; with an
   optional expiry; only their SHA-256 is stored, the key is shown once). Every call sends one as `X-Api-Key` or as
   `Authorization: Bearer …` (compared in constant time). No key at all = `503`, wrong or missing key = `401`, a read key on a
   change = `403`. The session cookie plays no role; the activity log names a named key. Errors are `{"error": "…"}`.
@@ -500,7 +500,7 @@ on the desktop.
   administrator can allow a device, and every call checks again that its person still is one (a demoted or switched-off
   account is refused at once). A user or viewer sees the confirm page but can only deny.
 - **Connected apps:** *Profile → Apps* lists the apps a person connected (app, device, connected, last used) and disconnects
-  them; an app can also disconnect itself. *System → API keys* lists them too, with their owner
+  them; an app can also disconnect itself. *Settings → API keys* lists them too, with their owner
   (marked *App*), and revokes them. At most 20 per person; signing in again on the same device replaces the old key.
 - **What goes through:** each connection of ThixDock is a WebSocket on which MatDock runs `docker system dial-stdio` on the
   environment's host (over SSH with the environment's key and sudo, on the local socket, or against its TCP/TLS Docker API)
@@ -526,7 +526,7 @@ opens them: neither the engine key nor a named key (`403`); without a key or wit
 ## MCP: MatDock for an AI client
 
 MatDock is an **MCP server** at `/mcp` (streamable HTTP, stateless), so an AI client such as Claude Code or Claude Desktop can look at and run
-your Docker hosts with the same keys as the API. Make a key under System → API keys (*Read* for looking only, *Everything* to act), then:
+your Docker hosts with the same keys as the API. Make a key under Settings → API keys (*Read* for looking only, *Everything* to act), then:
 
 ```bash
 claude mcp add --transport http matdock https://matdock.example.com/mcp --header "Authorization: Bearer mdk_…"
@@ -534,7 +534,7 @@ claude mcp add --transport http matdock https://matdock.example.com/mcp --header
 
 - **Rights:** a *Read* key sees and calls only the tools that change nothing; a call of another one is refused. The engine key `MatDock__Api__Key`
   works as a full key. Without a key `/mcp` answers `401`.
-- **Audit:** every call of a tool that changes something is in the activity log (System → Activity, marked *MCP*) with the key's name, its target,
+- **Audit:** every call of a tool that changes something is in the activity log (Administration → Activity, marked *MCP*) with the key's name, its target,
   environment and result.
 - **Environment:** every tool that works on a host takes `environment` (id or name); with only one enabled environment it may be left out, with
   several it has to be named, so nothing lands on the wrong host.
@@ -631,7 +631,7 @@ administrator; without it MatDock keeps managing roles itself. Signing out ends 
 live one) on `http://127.0.0.1:4470`, signed in with `admin@example.com` / `Start12345` (Development mode seeds it). It mounts the Docker socket, so its
 *local* environment is this machine's Docker and what you click is real; because of that it listens on `127.0.0.1` only. `-Fresh` starts with
 empty data, `-Stop` removes it, `-Port` changes the port. `-MatSmtp <container>` sends its mail through a running MatSMTP (relay user
-`matdock-localtest`, made through the management API, removed again by `-Stop -MatSmtp <container>`): Settings → Notifications then shows the server as fixed.
+`matdock-localtest`, made through the management API, removed again by `-Stop -MatSmtp <container>`): Settings → Notifications → E-mail then shows the server as fixed.
 Mind where that MatSMTP delivers; use a recipient like `test@example.invalid`.
 
 ## Branches & versioning

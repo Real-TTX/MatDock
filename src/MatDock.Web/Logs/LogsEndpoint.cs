@@ -56,6 +56,12 @@ public static class LogsEndpoint
 
         var tail = ParseTail(context.Request.Query["tail"]);
         var timestamps = context.Request.Query["timestamps"] == "1";
+        var since = context.Request.Query["since"].ToString();
+        if (since.Length > 0 && !ContainerCommands.IsValidLogTime(since))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
 
         var environmentService = context.RequestServices.GetRequiredService<EnvironmentService>();
         var sessionFactory = context.RequestServices.GetRequiredService<IHostSessionFactory>();
@@ -76,40 +82,54 @@ public static class LogsEndpoint
 
         IHostSession? session = null;
         IHostCommand? cmd = null;
+        Task? pumpIn = null;
+        var reason = "failed"; // the page connects again
         try
         {
             session = sessionFactory.Create(settings);
             await session.ConnectAsync(ct);
 
             cmd = session.CreateCommand(forStack
-                ? ContainerCommands.StackLogsFollow(head, stack, tail, timestamps)
-                : ContainerCommands.LogsFollow(head, container, tail, timestamps));
+                ? ContainerCommands.StackLogsFollow(head, stack, tail, timestamps, since)
+                : ContainerCommands.LogsFollow(head, container, tail, timestamps, since));
             cmd.CommandTimeout = Timeout.InfiniteTimeSpan; // follow runs until the client disconnects
             cmd.BufferOutput = false;
             var async = cmd.BeginExecute();
 
             var pumpOut = PumpLogsToSocketAsync(cmd.OutputStream, ws, logger, ct);
-            var pumpIn = DrainSocketAsync(ws, ct);
+            pumpIn = DrainSocketAsync(ws, ct);
             await Task.WhenAny(pumpOut, pumpIn);
 
-            try { cmd.EndExecute(async); } catch { /* stream ended / cancelled */ }
+            // Only a command that is over has an end to wait for; one the page has left is stopped by its Dispose below.
+            if (pumpOut.IsCompletedSuccessfully)
+            {
+                try { cmd.EndExecute(async); } catch { /* the connection broke */ }
+
+                // Docker itself said that there is nothing more: the container has stopped.
+                reason = cmd.ExitStatus == 0 ? "ended" : reason;
+            }
         }
         catch (Exception ex)
         {
             logger.LogInformation(ex, "Log stream for env {EnvId} {Target} ended with an error.", envId, forStack ? stack : container);
-            await TrySendTextAsync(ws, "\r\n[Log stream failed: " + Sanitize(ex.Message) + "]\r\n");
+            await TrySendTextAsync(ws, "[Log stream failed: " + Sanitize(ex.Message) + "]\n");
         }
         finally
         {
+            // The goodbye goes out before the token ends the reader: a cancelled read aborts the socket, and the page would not learn the reason.
+            if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
+            {
+                try
+                {
+                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, reason, CancellationToken.None);
+                    await (pumpIn ?? DrainSocketAsync(ws, ct)).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+                }
+                catch { /* the page is gone, or does not answer */ }
+            }
+
             cts.Cancel();
             cmd?.Dispose();
             session?.Dispose();
-
-            if (ws.State == WebSocketState.Open || ws.State == WebSocketState.CloseReceived)
-            {
-                try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None); }
-                catch { /* ignore */ }
-            }
         }
     }
 

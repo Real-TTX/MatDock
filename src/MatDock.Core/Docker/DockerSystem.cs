@@ -189,14 +189,20 @@ public sealed class DockerSystemService
         return DockerSystemOverview.Parse(info, version, compose, df, errors.Distinct().ToList());
     }
 
-    /// <summary>The events of the last <paramref name="hours"/> with the filters of <see cref="DockerEvents.Command"/>, newest first, or why they could not be read.</summary>
+    /// <summary>The events of the last <paramref name="hours"/> (null = all Docker still has) with the filters of <see cref="DockerEvents.Command"/>, newest first.</summary>
+    /// <param name="certain">Say why when Docker did not answer, instead of an empty list: for a page that would tell that nothing happened.</param>
     public async Task<(IReadOnlyList<DockerEvent> Events, string? Error)> GetEventsAsync(
-        DockerEnvironment environment, int hours, string? type = null, string? action = null, string? container = null, CancellationToken ct = default)
+        DockerEnvironment environment, int? hours, string? type = null, string? action = null, string? container = null, CancellationToken ct = default, bool certain = false)
     {
         try
         {
             var (ok, output) = await _containers.RunAsync(environment, head => DockerEvents.Command(head, hours, type, action, container), ct);
-            return ok ? (DockerEvents.Parse(output), null) : (Array.Empty<DockerEvent>(), DockerErrorMessages.InterpretDockerError(output, output));
+            if (certain && DockerEvents.Problem(ok, output) is { } problem)
+            {
+                return (Array.Empty<DockerEvent>(), DockerErrorMessages.InterpretDockerError(problem, null));
+            }
+
+            return (DockerEvents.Parse(output), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

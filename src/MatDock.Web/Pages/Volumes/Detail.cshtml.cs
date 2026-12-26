@@ -2,6 +2,7 @@ using MatDock.Core.Containers;
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -31,7 +32,9 @@ public class DetailModel : PageModel
     public DockerEnvironment? Environment { get; private set; }
     public DockerVolumeDetail? Detail { get; private set; }
     public IReadOnlyList<DockerContainer> UsedBy { get; private set; } = new List<DockerContainer>();
-    public string? Error { get; private set; }
+
+    /// <summary>Why the volume could not be read: the host did not answer, so nobody knows whether it is there.</summary>
+    public HostError? Unread { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(long envId, string volume)
     {
@@ -51,11 +54,11 @@ public class DetailModel : PageModel
         }
         catch (Exception ex)
         {
-            Error = ex.Message;
+            Unread = new HostError(Environment.Id, Environment.Name, ex.Message);
         }
 
         // Which containers mount this volume (best-effort; empty on failure).
-        UsedBy = await _containerService.ListByVolumeAsync(Environment, VolumeName, HttpContext.RequestAborted);
+        UsedBy = (await _containerService.ListByVolumeAsync(Environment, VolumeName, HttpContext.RequestAborted)).Where(c => !c.IsHelper).ToList();
         return Page();
     }
 
@@ -91,14 +94,14 @@ public class DetailModel : PageModel
         {
             StatusMessage = "Environment not available (disabled or deleted).";
             IsError = true;
-            return RedirectToPage("/Volumes/Index", new { EnvId = envId });
+            return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Volumes", envId));
         }
 
         // Guard: never delete a volume that a container still mounts (docker would refuse anyway).
         var usedBy = await _containerService.ListByVolumeAsync(env, volume ?? string.Empty, HttpContext.RequestAborted);
         if (usedBy.Count > 0)
         {
-            StatusMessage = $"Volume \"{volume}\" is in use by {usedBy.Count} container(s) and was not deleted.";
+            StatusMessage = $"Volume \"{volume}\" is in use by {MatDock.Web.Support.Ui.Count(usedBy.Count, "container")} and was not deleted.";
             IsError = true;
             return RedirectToPage(new { envId, volume });
         }
@@ -108,7 +111,7 @@ public class DetailModel : PageModel
         StatusMessage = result.Success ? $"Volume \"{volume}\" deleted." : result.Detail;
         IsError = !result.Success;
         return result.Success
-            ? RedirectToPage("/Volumes/Index", new { EnvId = envId, Refresh = true })
+            ? Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Volumes", envId, refresh: true))
             : RedirectToPage(new { envId, volume });
     }
 }

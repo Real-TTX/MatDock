@@ -4,6 +4,7 @@ using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Notifications;
 using MatDock.Core.Schedules;
+using MatDock.Web.Support;
 
 namespace MatDock.Web.Infrastructure;
 
@@ -13,7 +14,7 @@ namespace MatDock.Web.Infrastructure;
 /// <see cref="MetricsSnapshot"/> (<c>/metrics</c>). Publishes <see cref="ScheduleEvent.HostThreshold"/> when a host goes over one of its limits or comes
 /// back (<see cref="HostLimitWatch"/>).
 /// </summary>
-public sealed class HostMetricsSampler(IServiceScopeFactory scopes, HostMetricsHistory history, MetricsSnapshot snapshot, ILogger<HostMetricsSampler> logger) : BackgroundService
+public sealed class HostMetricsSampler(IServiceScopeFactory scopes, HostMetricsHistory history, MetricsSnapshot snapshot, HostReadings readings, ILogger<HostMetricsSampler> logger) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan CompactEvery = TimeSpan.FromHours(1);
@@ -95,6 +96,8 @@ public sealed class HostMetricsSampler(IServiceScopeFactory scopes, HostMetricsH
                     logger.LogDebug(ex, "Container stats of {Environment} not read.", env.Name);
                 }
 
+                // Docker forgets its events soon; what is read now is kept (HostEvents).
+                await readings.EventsAsync(env, ct);
                 await store.RecordAsync(env.Id, stats, running, now, ct);
                 snapshot.Set(new MetricsSnapshot.Reading(env, now, stats, running));
                 foreach (var message in _limits.Check(env, stats, HostLimits.Of(settings, env)))

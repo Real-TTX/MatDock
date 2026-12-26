@@ -91,7 +91,7 @@ public sealed class HostUpdatesPageTests : IClassFixture<HostUpdatesPageTests.Si
         Assert.Contains("handler=UpgradeDocker", html);
 
         var dashboard = await (await browser.GetAsync("/")).Content.ReadAsStringAsync();
-        Assert.Contains("host(s) with Docker or security updates", dashboard);
+        Assert.Contains("1 host with updates", dashboard);
     }
 
     [Fact]

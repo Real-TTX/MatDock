@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Entities;
 using MatDock.Core.Git;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -51,7 +52,7 @@ public class EditModel : PageModel
             var cred = await _service.GetAsync(id.Value, HttpContext.RequestAborted);
             if (cred is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("credential");
             }
 
             Input = new InputModel

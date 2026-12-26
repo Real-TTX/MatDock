@@ -1,6 +1,7 @@
 using MatDock.Core.Containers;
 using MatDock.Core.Environments;
 using MatDock.Core.Stacks;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -31,13 +32,13 @@ public class FromContainerModel : PageModel
     public string? Yaml { get; private set; }
     public IReadOnlyList<string> SecretNames { get; private set; } = [];
     public string? Error { get; private set; }
+    private bool _gone;
 
     public async Task<IActionResult> OnGetAsync()
     {
-        var result = await RenderAsync();
-        if (result is null)
+        if (await RenderAsync() is null)
         {
-            return Page();
+            return _gone ? this.Gone("container", "/Containers/Index") : Page();
         }
 
         Name ??= StackCommands.Slugify(ContainerName);
@@ -49,7 +50,7 @@ public class FromContainerModel : PageModel
         var result = await RenderAsync();
         if (result is null)
         {
-            return Page();
+            return _gone ? this.Gone("container", "/Containers/Index") : Page();
         }
 
         var name = Name?.Trim() ?? string.Empty;
@@ -81,7 +82,8 @@ public class FromContainerModel : PageModel
 
         if (await _containers.GetRunSpecAsync(env, Id, HttpContext.RequestAborted) is not { } found)
         {
-            Error = "The container was not found.";
+            Error = await _containers.WhyUnreadAsync(env, Id, HttpContext.RequestAborted);
+            _gone = Error is null;
             return null;
         }
 

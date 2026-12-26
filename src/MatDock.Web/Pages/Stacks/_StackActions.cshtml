@@ -1,6 +1,6 @@
 @model (MatDock.Web.Pages.Stacks.IndexModel.StackRow Row, bool Self, bool Labels)
 @*
-    The actions of a stack (card header and list row): the power button in its colour (green Start or Deploy, red Stop), Redeploy, and the rest in a
+    The actions of a stack (card header and list row): the power button (green Start or Deploy, a quiet Stop: a healthy list is not a wall of red), Redeploy, and the rest in a
     menu (LIST-09), the destructive ones last behind a separator. MatDock's own stack (Self) is not stopped or taken down from here.
 *@
 @{
@@ -12,53 +12,66 @@
     var app = MatDock.Web.Support.AppView.Parse(r.AppMetaJson);
     var appPort = app is null ? (int?)null : MatDock.Web.Support.AppView.PrimaryPort(r.Containers);
     var size = Model.Labels ? "mat-btn--sm" : "mat-btn--sm mat-btn--icon";
+    var stop = $"mat-btn mat-btn--ghost {size} md-btn--stop";
     const string SelfTitle = "MatDock runs in this stack: stop or remove it on the host";
-    var deployConfirm = self ? "Redeploy MatDock itself? It restarts and is away for a few seconds."
-        : r.GitBacked ? $"Fetch stack '{r.Name}' from Git and deploy?" : $"Deploy stack '{r.Name}' now (compose up)?";
-    var restartConfirm = self ? "Restart MatDock itself? It is away for a few seconds." : $"Restart stack '{r.Name}'?";
+    var deployConfirm = self ? "MatDock itself restarts and is away for a few seconds."
+        : r.GitBacked ? "Fetches it from Git and replaces the containers that changed."
+        : r.Total == 0 ? "Pulls its images and starts its containers." : "Replaces the containers that changed.";
+    var restartConfirm = self ? "MatDock itself is away for a few seconds." : "Its containers are away for a moment.";
+    var stopConfirm = $"Its {(r.Running == 1 ? "container stops" : $"{r.Running} containers stop")}. Volumes stay.";
     var startHandler = managed ? "Start" : "ProjectStart";
     var stopHandler = managed ? "Stop" : "ProjectStop";
     var restartHandler = managed ? "Restart" : "ProjectRestart";
 }
 @functions {
-    // The fields a handler of the page takes: the id of a managed stack, else environment and project.
+    // The tip of a button without its text (Razor writes a data- attribute also when its value is null, which would show an empty tip).
+    private Microsoft.AspNetCore.Html.IHtmlContent? Tip(string text) => Model.Labels ? null : new Microsoft.AspNetCore.Html.HtmlString($"data-tip=\"{text}\"");
+
+    // The fields a handler of the page takes: the id of a managed stack (its name for the activity log), else environment and project.
     private static Microsoft.AspNetCore.Html.IHtmlContent Fields(MatDock.Web.Pages.Stacks.IndexModel.StackRow r, bool managed)
         => new Microsoft.AspNetCore.Html.HtmlString(managed
-            ? $"<input type=\"hidden\" name=\"id\" value=\"{r.ManagedId}\" />"
+            ? $"<input type=\"hidden\" name=\"id\" value=\"{r.ManagedId}\" /><input type=\"hidden\" name=\"target\" value=\"{System.Net.WebUtility.HtmlEncode(r.Name)}\" />"
             : $"<input type=\"hidden\" name=\"envId\" value=\"{r.EnvId}\" /><input type=\"hidden\" name=\"project\" value=\"{System.Net.WebUtility.HtmlEncode(r.Name)}\" />");
 }
-<div class="md-acts">
+<div class="mat-table__actions md-acts">
     @if (managed && r.Total == 0)
     {
-        <form method="post" asp-page-handler="Deploy" data-confirm="@deployConfirm">
+        <form method="post" asp-page-handler="Deploy" data-confirm-title="Deploy @r.Name?" data-confirm="@deployConfirm" data-confirm-ok="Deploy">
             @Fields(r, true)
-            <button type="submit" class="mat-btn md-btn--go @size" data-tip="@(Model.Labels ? null : "Deploy")" aria-label="Deploy @r.Name"><icon name="rocket" />@if (Model.Labels) { <span>Deploy</span> }</button>
+            <button type="submit" class="mat-btn md-btn--go @size" @Tip("Deploy") aria-label="Deploy @r.Name"><icon name="rocket" />@if (Model.Labels) { <span>Deploy</span> }</button>
+        </form>
+    }
+    else if (r.IsPaused)
+    {
+        <form method="post" asp-page-handler="Unpause">
+            @Fields(r, false)
+            <button type="submit" class="mat-btn md-btn--go @size" @Tip("Unpause") aria-label="Unpause @r.Name"><icon name="play" />@if (Model.Labels) { <span>Unpause</span> }</button>
         </form>
     }
     else if (r.Running == 0)
     {
         <form method="post" asp-page-handler="@startHandler">
             @Fields(r, managed)
-            <button type="submit" class="mat-btn md-btn--go @size" data-tip="@(Model.Labels ? null : "Start")" aria-label="Start @r.Name"><icon name="play" />@if (Model.Labels) { <span>Start</span> }</button>
+            <button type="submit" class="mat-btn md-btn--go @size" @Tip("Start") aria-label="Start @r.Name"><icon name="play" />@if (Model.Labels) { <span>Start</span> }</button>
         </form>
     }
     else if (self)
     {
-        <button type="button" class="mat-btn mat-btn--danger mat-btn--solid @size" disabled title="@SelfTitle" aria-label="Stop @r.Name"><icon name="stop" />@if (Model.Labels) { <span>Stop</span> }</button>
+        <button type="button" class="@stop" disabled title="@SelfTitle" aria-label="Stop @r.Name"><icon name="stop" />@if (Model.Labels) { <span>Stop</span> }</button>
     }
     else
     {
-        <form method="post" asp-page-handler="@stopHandler" data-confirm="Stop stack '@r.Name'?">
+        <form method="post" asp-page-handler="@stopHandler" data-confirm-title="Stop @r.Name?" data-confirm="@stopConfirm" data-confirm-ok="Stop" data-confirm-danger>
             @Fields(r, managed)
-            <button type="submit" class="mat-btn mat-btn--danger mat-btn--solid @size" data-tip="@(Model.Labels ? null : "Stop")" aria-label="Stop @r.Name"><icon name="stop" />@if (Model.Labels) { <span>Stop</span> }</button>
+            <button type="submit" class="@stop" @Tip("Stop") aria-label="Stop @r.Name"><icon name="stop" />@if (Model.Labels) { <span>Stop</span> }</button>
         </form>
     }
 
     @if (managed && r.Total > 0)
     {
-        <form method="post" asp-page-handler="Deploy" data-confirm="@deployConfirm">
+        <form method="post" asp-page-handler="Deploy" data-confirm-title="Redeploy @r.Name?" data-confirm="@deployConfirm" data-confirm-ok="Redeploy">
             @Fields(r, true)
-            <button type="submit" class="mat-btn mat-btn--secondary mat-btn--sm mat-btn--icon" data-tip="@(r.GitBacked ? "Deploy from Git" : "Redeploy")" aria-label="Redeploy @r.Name"><icon name="@(r.GitBacked ? "git" : "refresh")" /></button>
+            <button type="submit" class="mat-btn mat-btn--secondary mat-btn--sm mat-btn--icon" data-tip="@(r.GitBacked ? "Redeploy from Git" : "Redeploy")" aria-label="Redeploy @r.Name"><icon name="rocket" /></button>
         </form>
     }
 
@@ -79,12 +92,12 @@
         @if (managed)
         {
             <a class="mat-menu__item" role="menuitem" href="/Stacks/Edit?id=@id"><icon name="edit" /><span>Edit</span></a>
-            <a class="mat-menu__item" role="menuitem" href="/Stacks/Update?id=@id"><icon name="image" /><span>Updates</span></a>
+            <a class="mat-menu__item" role="menuitem" href="/Stacks/Update?id=@id"><icon name="arrow-up" /><span>Updates</span></a>
             <a class="mat-menu__item" role="menuitem" href="/Stacks/Deploys?id=@id"><icon name="clock" /><span>Deploys</span></a>
         }
         else
         {
-            <form class="mat-menu__form" method="post" asp-page-handler="Adopt" data-confirm="Adopt '@r.Name' into MatDock?">
+            <form class="mat-menu__form" method="post" asp-page-handler="Adopt" data-confirm-title="Adopt @r.Name?" data-confirm="MatDock takes over its compose file. Nothing restarts." data-confirm-ok="Adopt">
                 @Fields(r, false)
                 <button type="submit" class="mat-menu__item" role="menuitem"><icon name="download" /><span>Adopt into MatDock</span></button>
             </form>
@@ -94,21 +107,22 @@
         <div class="mat-menu__sep" role="separator"></div>
         @if (r.Running > 0)
         {
-            <form class="mat-menu__form" method="post" asp-page-handler="@restartHandler" data-confirm="@restartConfirm">
+            <form class="mat-menu__form" method="post" asp-page-handler="@restartHandler" data-confirm-title="Restart @r.Name?" data-confirm="@restartConfirm" data-confirm-ok="Restart">
                 @Fields(r, managed)
                 <button type="submit" class="mat-menu__item" role="menuitem"><icon name="refresh" /><span>Restart</span></button>
             </form>
         }
-        @if (r.IsPartial)
+        @* Docker starts no paused container, and the action would fail for it: that one is unpaused in its row. *@
+        @if (r.IsPartial && !r.Containers.Any(c => c.IsPaused))
         {
             <form class="mat-menu__form" method="post" asp-page-handler="@startHandler">
                 @Fields(r, managed)
                 <button type="submit" class="mat-menu__item" role="menuitem"><icon name="play" /><span>Start the stopped</span></button>
             </form>
         }
-        <form class="mat-menu__form" method="post" asp-page-handler="BundleBackup" data-confirm="Back up stack '@r.Name'?">
+        <form class="mat-menu__form" method="post" asp-page-handler="BundleBackup" data-confirm-title="Back up @r.Name?" data-confirm="Its compose file and its volumes, to the default target." data-confirm-ok="Back up">
             <input type="hidden" name="envId" value="@r.EnvId" /><input type="hidden" name="project" value="@r.Name" />
-            <button type="submit" class="mat-menu__item" role="menuitem"><icon name="save" /><span>Backup</span></button>
+            <button type="submit" class="mat-menu__item" role="menuitem"><icon name="save" /><span>Back up now</span></button>
         </form>
         @if (managed)
         {
@@ -119,12 +133,12 @@
             }
             else
             {
-                <form class="mat-menu__form" method="post" asp-page-handler="Down" data-confirm="Remove the containers of '@r.Name'? (compose down)">
+                <form class="mat-menu__form" method="post" asp-page-handler="Down" data-confirm-title="Take @r.Name down?" data-confirm="Its containers are removed. Its volumes and its compose file stay." data-confirm-ok="Down" data-confirm-danger>
                     @Fields(r, true)
                     <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem"><icon name="x-circle" /><span>Down (stop &amp; remove)</span></button>
                 </form>
             }
-            <form class="mat-menu__form" method="post" asp-page-handler="Delete" data-confirm="Remove '@r.Name' from MatDock? Its containers keep running.">
+            <form class="mat-menu__form" method="post" asp-page-handler="Delete" data-confirm-title="Remove @r.Name from MatDock?" data-confirm="Its containers keep running." data-confirm-ok="Remove" data-confirm-danger>
                 @Fields(r, true)
                 <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem"><icon name="trash" /><span>Remove from MatDock</span></button>
             </form>

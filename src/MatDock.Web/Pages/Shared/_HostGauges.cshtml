@@ -1,0 +1,19 @@
+@model (MatDock.Core.Docker.HostStats Stats, bool Short)
+@* CPU, memory and disk of a host as meters with their amounts; short: the CPU without its number of cores. *@
+@{
+    var st = Model.Stats;
+    var gauges = new[]
+    {
+        ("CPU", st.CpuPercent, !st.HasCpu ? "–" : $"{EnvironmentView.Percent(st.CpuPercent)}%{(Model.Short ? "" : $" of {Ui.Count(st.Cores ?? 0, "core")}")}"),
+        ("RAM", st.MemPercent, st.MemTotalBytes is null ? "–" : $"{Ui.Size(st.MemUsedBytes ?? 0)} / {Ui.Size(st.MemTotalBytes)}"),
+        ("Disk", st.DiskPercent, st.DiskTotalBytes is null ? "–" : $"{Ui.Size(st.DiskUsedBytes ?? 0)} / {Ui.Size(st.DiskTotalBytes)}"),
+    };
+}
+@foreach (var (label, pct, text) in gauges)
+{
+    <div class="md-gauge">
+        <span class="mat-muted">@label</span>
+        <div class="mat-meter"><div class="mat-meter__fill" data-value="@EnvironmentView.Percent(pct)" data-tone="@EnvironmentView.Tone(pct)"></div></div>
+        <span class="md-gauge__value @(text == "–" ? "mat-muted" : "")">@text</span>
+    </div>
+}

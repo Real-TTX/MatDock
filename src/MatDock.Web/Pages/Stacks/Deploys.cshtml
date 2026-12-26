@@ -1,24 +1,24 @@
 @page
 @model MatDock.Web.Pages.Stacks.DeploysModel
 @using MatDock.Core.Stacks
+@inject StackHome Home
 @{
-    ViewData["Title"] = "Deploys";
-    ViewData["Heading"] = $"Deploys · {Model.Stack!.Name}";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", "/Stacks") };
+    var stack = Model.Stack!;
+    await Home.HeadAsync(ViewData, HttpContext, stack.EnvironmentId, stack.Name);
 }
 
-<partial name="_StackTabs" model="Model.Stack.Id" />
+<partial name="_StackTabs" model="new StackTabsModel(stack.Id, stack.EnvironmentId, stack.Name, StackTabsModel.Deploys)" />
 
 @if (Model.Deploys.Count == 0)
 {
-    <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="rocket" /></div><p class="mat-empty__title">No deploys yet</p></div>
+    <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="rocket" /></div><p class="mat-empty__title">No deploys yet.</p></div>
 }
 else
 {
-    <div class="mat-grid mat-grid--3">
-        <div class="mat-card md-stat"><span class="md-stat__icon"><icon name="rocket" /></span><span class="mat-stat"><span class="mat-stat__value">@Model.Deploys.Count</span><span class="mat-stat__label">Deploys</span></span></div>
-        <div class="mat-card md-stat"><span class="md-stat__icon md-stat__icon--ok"><icon name="check-circle" /></span><span class="mat-stat"><span class="mat-stat__value">@Model.Succeeded</span><span class="mat-stat__label">Succeeded</span></span></div>
-        <div class="mat-card md-stat"><span class="md-stat__icon @(Model.Failed > 0 ? "md-stat__icon--warn" : null)"><icon name="x-circle" /></span><span class="mat-stat"><span class="mat-stat__value">@Model.Failed</span><span class="mat-stat__label">Failed</span></span></div>
+    <div class="mat-stats">
+        <div class="mat-stat"><icon name="rocket" class="mat-stat__icon" /><span class="mat-stat__label">Deploys</span><span class="mat-stat__value">@Model.Deploys.Count</span></div>
+        <div class="mat-stat"><icon name="check-circle" class="mat-stat__icon" /><span class="mat-stat__label">Success</span><span class="mat-stat__value">@Model.Succeeded</span></div>
+        <div class="mat-stat @(Model.Failed > 0 ? "mat-stat--warning" : null)"><icon name="x-circle" class="mat-stat__icon" /><span class="mat-stat__label">Failed</span><span class="mat-stat__value">@Model.Failed</span></div>
     </div>
 
     @if (Model.Shown is { } shown)
@@ -26,8 +26,8 @@ else
         <section class="mat-card" id="log">
             <div class="mat-card__head">
                 <icon name="terminal" />
-                <h2 class="mat-card__title">@shown.StartedAt.ToUserTime().ToString("dd.MM.yyyy HH:mm:ss")</h2>
-                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="?id=@Model.Stack.Id" title="Close" aria-label="Close the log"><icon name="x" /></a>
+                <h2 class="mat-card__title">@shown.StartedAt.ToUserStamp(seconds: true)</h2>
+                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="?id=@stack.Id" title="Close" aria-label="Close the log"><icon name="x" /></a>
             </div>
             <div class="mat-card__body">
                 <pre class="mat-code md-output md-output--tall">@(string.IsNullOrEmpty(shown.Log) ? "(no output)" : shown.Log)</pre>
@@ -43,16 +43,15 @@ else
                     <tbody>
                         @foreach (var d in Model.Deploys)
                         {
-                            var (tone, label) = d.Ok switch
+                            var state = d.Ok switch
                             {
-                                true => ("mat-pill--ok", "Done"),
-                                false => ("mat-pill--error", "Failed"),
-                                _ when d.Summary == DeploymentHistory.HandedOverSummary => ("mat-pill--busy", "Restarting"),
-                                _ => d.FinishedAt is null && d.StartedAt > DateTime.UtcNow.AddHours(-2) ? ("mat-pill--busy", "Running") : ("mat-pill--plain", "Unknown"),
+                                { } ok => StatusView.Result(ok),
+                                _ when d.Summary == DeploymentHistory.HandedOverSummary => new StatusView("Restarting", StatusView.Busy),
+                                _ => d.FinishedAt is null && d.StartedAt > DateTime.UtcNow.AddHours(-2) ? new StatusView("Running", StatusView.Busy) : new StatusView("Unknown", StatusView.Plain),
                             };
                             <tr class="@(Model.Shown?.Id == d.Id ? "is-selected" : null)">
-                                <td data-label="Status"><span class="mat-pill @tone">@label</span></td>
-                                <td data-label="Started" class="mat-nowrap">@d.StartedAt.ToUserTime().ToString("dd.MM.yyyy HH:mm")</td>
+                                <td data-label="Status"><status-pill of="@state" /></td>
+                                <td data-label="Started" class="mat-nowrap">@Ui.Ago(d.StartedAt)</td>
                                 <td data-label="Duration" class="mat-nowrap">@DeploysModel.Duration(d)</td>
                                 <td data-label="Trigger">@DeployTrigger.Label(d.Trigger)</td>
                                 <td data-label="By">@(d.Actor ?? "–")</td>
@@ -61,7 +60,7 @@ else
                                 <td data-label="Result" title="@d.Summary">@(d.Summary is { Length: > 90 } s ? s[..89] + "…" : d.Summary ?? "–")</td>
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
-                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="?id=@Model.Stack.Id&show=@d.Id#log" title="Log" aria-label="Show the log"><icon name="file-text" /></a>
+                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="?id=@stack.Id&show=@d.Id#log" title="Log" aria-label="Show the log"><icon name="file-text" /></a>
                                     </div>
                                 </td>
                             </tr>

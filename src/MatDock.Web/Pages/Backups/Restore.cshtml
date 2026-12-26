@@ -1,78 +1,100 @@
 @page
-@using MatDock.Core.Volumes
 @model MatDock.Web.Pages.Backups.RestoreModel
 @{
-    ViewData["Title"] = "Restore";
+    var backup = Model.Backup;
+    var what = backup.Name.Length > 0 ? backup.Name : backup.FileName;
+    ViewData["Title"] = $"Restore {what}";
+    ViewData["Crumb"] = "Restore";
+    ViewData["Width"] = "narrow";
     ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backups", "/Backups") };
+    var title = backup.IsStack ? "Restore {name}?" : "Restore into {name}?";
 }
 
-@if (Model.Result is not null)
+@if (Model.Console is { } console)
 {
-    <div class="mat-alert @(Model.Result.Success ? "mat-alert--success" : "mat-alert--danger")" role="status">
-        <icon name="@(Model.Result.Success ? "check-circle" : "x-circle")" />
-        <div class="mat-alert__body">
-            <strong class="mat-alert__title">@(Model.Result.Success ? "Restore successful" : "Restore failed")</strong>
-            @Model.Result.Message
+    <partial name="_OperationConsole" model="console" />
+    <mat-form-buttons>
+        <a href="/Backups" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+        @if (console.Operation.Error is not null)
+        {
+            <a href="@Model.Self" class="mat-btn mat-btn--secondary"><icon name="restore" /><span>Try again</span></a>
+        }
+    </mat-form-buttons>
+}
+else if (Model.Problem is { } problem)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@problem</div></div>
+    <mat-form-buttons><a href="/Backups" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a></mat-form-buttons>
+}
+else
+{
+    <div class="mat-card">
+        <div class="mat-card__body mat-stack">
+            <dl class="mat-kv">
+                <dt>Backup of</dt><dd>@(backup.IsStack ? "Stack" : "Volume") <strong>@what</strong></dd>
+                @if (backup.IsStack)
+                {
+                    <dt>Volumes</dt><dd>@(backup.Volumes.Count == 0 ? "None" : string.Join(", ", backup.Volumes))</dd>
+                }
+                <dt>Made on</dt><dd>@(backup.SourceName ?? "Unknown")</dd>
+                <dt>When</dt><dd>@backup.CreatedUtc.ToUserStamp()</dd>
+                @if (backup.SizeBytes is not null) { <dt>Size</dt><dd>@Ui.Size(backup.SizeBytes)</dd> }
+            </dl>
+
+            <form method="post" action="@Model.Self" asp-antiforgery="true" class="mat-form" data-confirm-danger data-confirm-ok="Restore"
+                  data-confirm-title="@Model.Fill(title)" data-confirm="@Model.Fill(Model.Question(Model.Input.Overwrite))"
+                  data-restore-title="@title" data-restore-replace="@Model.Question(true)" data-restore-keep="@Model.Question(false)" data-own-env="@backup.SourceId" data-own-name="@backup.Name">
+                <partial name="_ValidationSummary" />
+                <div class="mat-form__grid">
+                    <mat-field label="Environment" asp-for="Input.EnvironmentId" required="true">
+                        <select asp-for="Input.EnvironmentId" class="mat-select" required>
+                            <option value="">Choose an environment</option>
+                            @foreach (var env in Model.Environments)
+                            {
+                                <option value="@env.Id">@env.Name</option>
+                            }
+                        </select>
+                    </mat-field>
+                    @if (Model.OwnStack)
+                    {
+                        <input type="hidden" name="Input.Name" value="@backup.Name" />
+                    }
+                    else
+                    {
+                        <mat-field label="@(backup.IsStack ? "Stack" : "Volume")" asp-for="Input.Name" required="true">
+                            <input asp-for="Input.Name" class="mat-input" required autocomplete="off" spellcheck="false" />
+                        </mat-field>
+                    }
+                </div>
+                <div class="mat-checks">
+                    @if (!backup.IsStack || backup.Volumes.Count > 0)
+                    {
+                        <label class="mat-check">
+                            <input asp-for="Input.Overwrite" type="checkbox" />
+                            <span class="mat-check__text">Replace the data that is there<small>Without it, a volume with data stops the restore.</small></span>
+                        </label>
+                    }
+                    @if (backup.IsStack)
+                    {
+                        <label class="mat-check"><input asp-for="Input.BackupFirst" type="checkbox" /><span>Back up the stack as it is now first</span></label>
+                    }
+                    else
+                    {
+                        <label class="mat-check"><input asp-for="Input.StopContainers" type="checkbox" /><span>Stop its containers meanwhile</span></label>
+                    }
+                </div>
+                <mat-form-buttons>
+                    <button type="submit" class="mat-btn mat-btn--primary"><icon name="restore" /><span>Restore</span></button>
+                    <a href="/Backups" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+                </mat-form-buttons>
+            </form>
         </div>
     </div>
 }
 
-@if (Model.Backup is null)
-{
-    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">Backup not found.</div></div>
-}
-else if (Model.Environments.Count == 0)
-{
-    <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">No target environment available.</div></div>
-}
-else
-{
-    <form method="post" class="mat-form" data-confirm="Start restore now?">
-        <input type="hidden" asp-for="Input.BackupId" />
-        <partial name="_ValidationSummary" />
-
-        <div class="mat-grid mat-grid--2">
-            <div class="mat-card">
-                <div class="mat-card__head"><icon name="save" /><span class="mat-card__title">Backup</span></div>
-                <div class="mat-card__body">
-                    <dl class="mat-kv">
-                        <dt>Volume</dt><dd><strong>@Model.Backup.VolumeName</strong></dd>
-                        <dt>From</dt><dd>@Model.Backup.SourceEnvironmentName</dd>
-                        <dt>Size</dt><dd>@VolumeMigrationResult.FormatBytes(Model.Backup.SizeBytes)</dd>
-                        <dt>Created</dt><dd>@Model.Backup.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm")</dd>
-                    </dl>
-                </div>
-            </div>
-
-            <div class="mat-card">
-                <div class="mat-card__head"><icon name="server" /><span class="mat-card__title">Target</span></div>
-                <div class="mat-card__body mat-form">
-                    <mat-field label="Target environment" asp-for="Input.TargetEnvId">
-                        <select asp-for="Input.TargetEnvId" class="mat-select">
-                            @foreach (var env in Model.Environments)
-                            {
-                                <option value="@env.Id">@env.Name — @env.Host</option>
-                            }
-                        </select>
-                    </mat-field>
-                    <mat-field label="Target volume" asp-for="Input.TargetVolume">
-                        <input asp-for="Input.TargetVolume" class="mat-input" />
-                    </mat-field>
-                    <label class="mat-check">
-                        <input asp-for="Input.Overwrite" type="checkbox" />
-                        <span>Overwrite if the target volume already contains data</span>
-                    </label>
-                    <label class="mat-check">
-                        <input asp-for="Input.StopContainers" type="checkbox" />
-                        <span>Stop containers during restore</span>
-                    </label>
-                </div>
-            </div>
-        </div>
-
-        <mat-form-buttons>
-            <button type="submit" class="mat-btn mat-btn--primary"><icon name="restore" /><span>Start restore</span></button>
-            <a href="/Backups" class="mat-btn mat-btn--secondary">Cancel</a>
-        </mat-form-buttons>
-    </form>
+@section Scripts {
+    @if (Model.Console is not null)
+    {
+        <script src="~/js/console.js" asp-append-version="true"></script>
+    }
 }

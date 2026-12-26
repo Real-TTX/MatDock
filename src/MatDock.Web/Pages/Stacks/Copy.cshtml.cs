@@ -65,7 +65,7 @@ public class CopyModel : PageModel
 
         StatusMessage = message;
         IsError = !ok;
-        return Redirect($"/Stacks?EnvId={TargetEnvironmentId}");
+        return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Stacks", TargetEnvironmentId));
     }
 
     private async Task<bool> LoadAsync()

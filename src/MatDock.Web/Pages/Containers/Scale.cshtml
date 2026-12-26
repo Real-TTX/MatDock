@@ -1,0 +1,23 @@
+@page
+@model MatDock.Web.Pages.Containers.ScaleModel
+@{
+    ViewData["Title"] = $"Scale {Model.Service}";
+    ViewData["Width"] = "narrow";
+    var stack = StackHome.Url(Model.EnvId, Model.Project);
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", EnvSelection.List(HttpContext, "/Stacks", Model.EnvId)), (Model.Project, stack) };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <input type="hidden" asp-for="EnvId" /><input type="hidden" asp-for="Project" /><input type="hidden" asp-for="Service" />
+            <mat-field label="Containers" asp-for="Replicas" hint="0 stops the service.">
+                <input asp-for="Replicas" type="number" min="0" max="100" required class="mat-input" autofocus />
+            </mat-field>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                <a href="@stack" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

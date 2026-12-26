@@ -1,0 +1,42 @@
+@page
+@using MatDock.Core.Containers
+@model MatDock.Web.Pages.Containers.EditModel
+@{
+    ViewData["Title"] = $"Edit {Model.Current}";
+    ViewData["Crumb"] = "Edit";
+    ViewData["Width"] = "narrow";
+    var back = $"/Containers/ContainerDetail?envId={Model.EnvId}&id={Uri.EscapeDataString(Model.Id)}";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Containers", EnvSelection.List(HttpContext, "/Containers", Model.EnvId)), (Model.Current, back) };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form" data-guard="@(HttpMethods.IsPost(HttpContext.Request.Method) ? "dirty" : null)">
+            <input type="hidden" asp-for="EnvId" /><input type="hidden" asp-for="Id" />
+            <partial name="_ValidationSummary" />
+            <mat-field label="Name" asp-for="Name" required="true">
+                <input asp-for="Name" class="mat-input" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,127}" spellcheck="false" autocomplete="off" />
+            </mat-field>
+            <div class="mat-form__grid">
+                <mat-field label="Memory" asp-for="Memory" hint="e.g. 512m or 2g.">
+                    <input asp-for="Memory" class="mat-input" spellcheck="false" autocomplete="off" />
+                </mat-field>
+                <mat-field label="CPUs" asp-for="Cpus" hint="e.g. 1.5.">
+                    <input asp-for="Cpus" class="mat-input" inputmode="decimal" autocomplete="off" />
+                </mat-field>
+                <mat-field label="Restart policy" asp-for="Restart">
+                    <select asp-for="Restart" class="mat-select">
+                        @foreach (var policy in ContainerRunCommands.RestartPolicies)
+                        {
+                            <option value="@policy">@policy</option>
+                        }
+                    </select>
+                </mat-field>
+            </div>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                <a href="@back" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

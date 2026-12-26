@@ -1,0 +1,43 @@
+@model MatDock.Web.Support.ServiceActionsModel
+@using MatDock.Core.Stacks
+@using Microsoft.AspNetCore.Html
+@*
+    The menu items of a service of a managed stack (Containers/Stack, handler Service). A service with one container has them in the menu of that container,
+    which starts, stops and restarts it already.
+*@
+@if (!Model.Alone && Model.Running > 0)
+{
+    <form class="mat-menu__form" method="post" asp-page-handler="Service">
+        @Fields(StackCommands.ServiceAction.Restart)
+        <button type="submit" class="mat-menu__item" role="menuitem" aria-label="Restart @Model.Service"><icon name="refresh" /><span>Restart</span></button>
+    </form>
+}
+<form class="mat-menu__form" method="post" asp-page-handler="Service" data-confirm-title="Recreate @Model.Service?" data-confirm="Its containers are replaced by new ones and are away for a moment." data-confirm-ok="Recreate">
+    @Fields(StackCommands.ServiceAction.Recreate)
+    <button type="submit" class="mat-menu__item" role="menuitem" aria-label="Recreate @Model.Service"><icon name="rocket" /><span>Recreate</span></button>
+</form>
+<a class="mat-menu__item" role="menuitem" href="/Containers/Scale?envId=@Model.EnvId&project=@Uri.EscapeDataString(Model.Project)&service=@Uri.EscapeDataString(Model.Service)" aria-label="Scale @Model.Service"><icon name="layers" /><span>Scale</span></a>
+@if (!Model.Alone)
+{
+    if (Model.CanStart)
+    {
+        <form class="mat-menu__form" method="post" asp-page-handler="Service">
+            @Fields(StackCommands.ServiceAction.Start)
+            <button type="submit" class="mat-menu__item" role="menuitem" aria-label="Start @Model.Service"><icon name="play" /><span>Start</span></button>
+        </form>
+    }
+    if (Model.Running > 0)
+    {
+        <div class="mat-menu__sep" role="separator"></div>
+        <form class="mat-menu__form" method="post" asp-page-handler="Service" data-confirm-title="Stop @Model.Service?" data-confirm="Its containers stay and can be started again." data-confirm-ok="Stop" data-confirm-danger>
+            @Fields(StackCommands.ServiceAction.Stop)
+            <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem" aria-label="Stop @Model.Service"><icon name="stop" /><span>Stop</span></button>
+        </form>
+    }
+}
+@functions {
+    private IHtmlContent Fields(StackCommands.ServiceAction action)
+        => new HtmlContentBuilder().AppendFormat(
+            "<input type=\"hidden\" name=\"envId\" value=\"{0}\" /><input type=\"hidden\" name=\"project\" value=\"{1}\" /><input type=\"hidden\" name=\"service\" value=\"{2}\" /><input type=\"hidden\" name=\"serviceAction\" value=\"{3}\" />",
+            Model.EnvId, Model.Project, Model.Service, action);
+}

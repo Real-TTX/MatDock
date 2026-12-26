@@ -219,12 +219,12 @@ public sealed class MatSmtpSiteTests(MatSmtpFactory site) : IClassFixture<MatSmt
         var browser = site.Browser();
         var login = await (await browser.GetAsync("/Account/Login")).Content.ReadAsStringAsync();
         await SignIn.PostLocalFormAsync(browser, "/Account/Login", login);
-        var html = await (await browser.GetAsync("/Settings/Notifications")).Content.ReadAsStringAsync();
+        var html = await (await browser.GetAsync("/Settings/EmailEdit")).Content.ReadAsStringAsync();
         Assert.Contains("Mail is sent through MatSMTP", html);
-        Assert.Contains("<fieldset class=\"mat-fieldset mat-form\" disabled=\"disabled\">", html);
+        Assert.DoesNotContain("Input.SmtpHost", html); // the server is shown, there is nothing to type
         Assert.DoesNotContain(MatSmtpFactory.Password, html);
 
-        var saved = await browser.PostAsync("/Settings/Notifications?handler=Save", new FormUrlEncodedContent(new Dictionary<string, string>
+        var saved = await browser.PostAsync("/Settings/EmailEdit?handler=Save", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(html),
             ["Input.SmtpEnabled"] = "true",

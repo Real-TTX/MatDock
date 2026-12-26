@@ -1,27 +1,36 @@
 @page
+@using Microsoft.AspNetCore.Html
 @model MatDock.Web.Pages.Volumes.FileEditModel
 @{
     var backUrl = $"{Model.BasePath}?envId={Model.EnvId}&{Model.TargetQuery}&path={Uri.EscapeDataString(Model.ParentPath)}";
     var downloadUrl = $"{Model.BasePath}?handler=Download&envId={Model.EnvId}&{Model.TargetQuery}&target={Uri.EscapeDataString(Model.Path)}";
     ViewData["Title"] = Model.FileName;
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Files", backUrl) };
+    ViewData["Width"] = "wide";
+    var crumbs = new List<(string Text, string? Url)>
+    {
+        Model.Target.IsContainer ? ("Containers", EnvSelection.List(HttpContext, "/Containers", Model.EnvId)) : ("Volumes", EnvSelection.List(HttpContext, "/Volumes", Model.EnvId)),
+        (Model.TargetName, $"{Model.BasePath}?envId={Model.EnvId}&{Model.TargetQuery}"),
+    };
+    if (Model.ParentPath.Length > 0)
+    {
+        crumbs.Add((Model.ParentPath, backUrl));
+    }
+
+    ViewData["Crumbs"] = crumbs;
+
+    // What is left to do with a file that has no text to edit.
+    Func<object?, IHtmlContent> away = @<div class="mat-actions">
+        <a href="@downloadUrl" class="mat-btn mat-btn--secondary"><icon name="download" /><span>Download</span></a>
+        <a href="@backUrl" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+    </div>;
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 @if (Model.Error is not null)
 {
     <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
+    @away(null)
 }
 else if (Model.IsImage)
 {
@@ -31,39 +40,37 @@ else if (Model.IsImage)
             <img src="@downloadUrl" alt="@Model.FileName" />
         </div>
     </section>
+    @away(null)
 }
 else if (Model.IsBinary)
 {
     <div class="mat-empty mat-empty--framed">
         <div class="mat-empty__icon"><icon name="file" /></div>
-        <p>Binary file – no text preview available.</p>
-        <a href="@downloadUrl" class="mat-btn mat-btn--primary"><icon name="download" /><span>Download</span></a>
+        <p>A binary file has no preview.</p>
     </div>
+    @away(null)
 }
 else
 {
     var editable = !Model.Truncated && !Model.NonUtf8;
     if (Model.Truncated)
     {
-        <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">The file is larger than @(MatDock.Core.Volumes.VolumeFileCommands.MaxReadBytes / 1024) KB – only the beginning is shown, saving is disabled (no data loss).</div></div>
+        <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">Only the first @Ui.Size(MatDock.Core.Volumes.VolumeFileCommands.MaxReadBytes) are shown, so the file cannot be saved here.</div></div>
     }
     else if (Model.NonUtf8)
     {
-        <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">The file is not UTF-8 encoded – read-only to avoid corruption.</div></div>
+        <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">The file is not UTF-8, so it cannot be saved here.</div></div>
     }
-    <form method="post" asp-page-handler="Save" class="mat-form">
+    <form method="post" asp-page-handler="Save" class="mat-form" data-guard="@(HttpMethods.IsPost(HttpContext.Request.Method) ? "dirty" : null)">
         <input type="hidden" asp-for="EnvId" /><input type="hidden" asp-for="Volume" /><input type="hidden" asp-for="Container" /><input type="hidden" asp-for="ContainerName" /><input type="hidden" asp-for="Path" />
         <textarea name="FileContent" class="mat-textarea mat-mono md-file-text" rows="24" spellcheck="false" aria-label="Content of @Model.FileName" readonly="@(editable ? null : "readonly")">@Model.FileContent</textarea>
-        <mat-form-buttons>
+        <mat-form-buttons class="mat-btn-row--sticky">
             @if (editable)
             {
                 <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
             }
-            <a href="@backUrl" class="mat-btn mat-btn--secondary">@(editable ? "Cancel" : "Back")</a>
+            <a href="@backUrl" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            <a href="@downloadUrl" class="mat-btn mat-btn--secondary"><icon name="download" /><span>Download</span></a>
         </mat-form-buttons>
     </form>
-}
-
-@section Actions {
-    <a href="@downloadUrl" class="mat-btn mat-btn--secondary"><icon name="download" /><span>Download</span></a>
 }

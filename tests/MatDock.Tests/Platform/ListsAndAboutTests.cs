@@ -61,7 +61,7 @@ public sealed class ListsAndAboutTests : IClassFixture<ListsAndAboutTests.Site>
     [InlineData("/Updates")]
     public async Task These_lists_have_a_toolbar_with_search_and_sort_above_the_table(string path)
     {
-        var html = await (await (await AdminAsync()).GetAsync(path)).Content.ReadAsStringAsync();
+        var html = await (await (await AdminAsync()).GetAsync(path + "?Q=a")).Content.ReadAsStringAsync(); // a list without anything in it has none, one that was searched has
 
         Assert.Contains("name=\"Q\"", html);
         Assert.Contains("name=\"SortKey\"", html);
@@ -78,7 +78,7 @@ public sealed class ListsAndAboutTests : IClassFixture<ListsAndAboutTests.Site>
         Assert.DoesNotContain("alpha-repo", narrowed); // found in the URL, not the name
 
         var none = await (await browser.GetAsync("/GitRepos?Q=nothing-like-this")).Content.ReadAsStringAsync();
-        Assert.Contains("No git repositories found.", none); // not "yet": there are some
+        Assert.Contains("Nothing matches.", none); // not "yet": there are some
         Assert.DoesNotContain("alpha-repo", none);
     }
 
@@ -103,12 +103,11 @@ public sealed class ListsAndAboutTests : IClassFixture<ListsAndAboutTests.Site>
         var sorts = ListView.Sorts<Item>(("Name", i => i.Name), ("Size", i => i.Size));
         var items = new[] { new Item("Beta", 2), new Item("alpha", 30), new Item("Gamma", 10) };
 
-        Assert.Equal(new[] { "alpha", "Beta", "Gamma" }, ListView.Apply(items, null, sorts, "NameAsc", i => i.Name).Select(i => i.Name));
-        Assert.Equal(new[] { "Gamma", "Beta", "alpha" }, ListView.Apply(items, null, sorts, "NameDesc", i => i.Name).Select(i => i.Name));
-        Assert.Equal(new[] { "Beta", "Gamma", "alpha" }, ListView.Apply(items, null, sorts, "SizeAsc", i => i.Name).Select(i => i.Name)); // numbers as numbers
-        Assert.Equal(new[] { "alpha" }, ListView.Apply(items, "  ALP ", sorts, null, i => i.Name).Select(i => i.Name));
-        Assert.Equal(new[] { "Gamma" }, ListView.Apply(items, "10", sorts, null, i => i.Name, i => i.Size.ToString()).Select(i => i.Name));
-        Assert.Equal("NameAsc", ListView.Toolbar<Item>(null, "nonsense", "Search", sorts).SortKey);
+        Assert.Equal(new[] { "alpha", "Beta", "Gamma" }, ListView.Apply(items, null, sorts, new ListSort("Name", false), i => i.Name).Select(i => i.Name));
+        Assert.Equal(new[] { "Gamma", "Beta", "alpha" }, ListView.Apply(items, null, sorts, new ListSort("Name", true), i => i.Name).Select(i => i.Name));
+        Assert.Equal(new[] { "Beta", "Gamma", "alpha" }, ListView.Apply(items, null, sorts, new ListSort("Size", false), i => i.Name).Select(i => i.Name)); // numbers as numbers
+        Assert.Equal(new[] { "alpha" }, ListView.Apply(items, "  ALP ", sorts, new ListSort("Name", false), i => i.Name).Select(i => i.Name));
+        Assert.Equal(new[] { "Gamma" }, ListView.Apply(items, "10", sorts, new ListSort("Name", false), i => i.Name, i => i.Size.ToString()).Select(i => i.Name));
     }
 
     private sealed record Item(string Name, int Size);

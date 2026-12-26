@@ -297,12 +297,12 @@ public class VolumeSharesTests
     [Fact]
     public void The_free_space_and_the_own_data_mount_are_asked_in_safe_commands()
     {
-        Assert.EndsWith("run --rm --log-driver none -v 'photos':/data:ro 'busybox' df -kP /data", VolumeCommands.DiskFree("photos", "busybox"));
+        Assert.EndsWith("run --rm --label matdock.helper=1 --log-driver none -v 'photos':/data:ro 'busybox' df -kP /data", VolumeCommands.DiskFree("photos", "busybox"));
         Assert.Throws<ArgumentException>(() => VolumeCommands.DiskFree("../x", "busybox"));
 
         // Named helpers, so one that ran out of time is removed before its volume.
-        Assert.Contains("run --rm --log-driver none --name 'matdock-space-", VolumeCommands.DiskFree("photos", "busybox", "docker", VolumeCommands.HelperName("space")));
-        Assert.Contains("run --rm --log-driver none --name 'matdock-test-", VolumeCommands.TestMount("photos", "busybox", "docker", VolumeCommands.HelperName("test")));
+        Assert.Contains("run --rm --label matdock.helper=1 --log-driver none --name 'matdock-space-", VolumeCommands.DiskFree("photos", "busybox", "docker", VolumeCommands.HelperName("space")));
+        Assert.Contains("run --rm --label matdock.helper=1 --log-driver none --name 'matdock-test-", VolumeCommands.TestMount("photos", "busybox", "docker", VolumeCommands.HelperName("test")));
 
         var id = new string('a', 64);
         Assert.EndsWith("docker inspect --type container --format '{{range .Mounts}}{{if eq .Destination \"/data\"}}{{.Type}} {{.Source}}{{end}}{{end}}' " + id,
@@ -345,11 +345,21 @@ public class VolumeFileGuardTests
     }
 
     [Fact]
-    public void A_move_in_a_volume_never_overwrites()
+    public void A_move_or_a_copy_never_overwrites()
     {
-        var move = VolumeFileCommands.Move("docker", "busybox", "v", "a", "b");
-        Assert.Contains("echo EXISTS", move);
-        Assert.EndsWith(" sh '/data/a' '/data/b'", move);
+        var web = FileTarget.ForContainer("web-1");
+        foreach (var (command, places) in new[]
+                 {
+                     (VolumeFileCommands.Move("docker", "busybox", "v", "a", "b"), " sh '/data/a' '/data/b'"),
+                     (VolumeFileCommands.Copy("docker", "busybox", FileTarget.ForVolume("v"), "a", "b"), " sh '/data/a' '/data/b'"),
+                     (VolumeFileCommands.Move("docker", "busybox", web, "a", "b"), " sh '/a' '/b'"),
+                     (VolumeFileCommands.Copy("docker", "busybox", web, "a", "b"), " sh '/a' '/b'"),
+                 })
+        {
+            // The target is looked at before anything is written.
+            Assert.InRange(command.IndexOf("echo EXISTS", StringComparison.Ordinal), 1, Math.Max(command.IndexOf("mv -- ", StringComparison.Ordinal), command.IndexOf("cp -a -- ", StringComparison.Ordinal)));
+            Assert.EndsWith(places, command);
+        }
     }
 
     [Fact]
@@ -372,7 +382,7 @@ public class VolumeFileGuardTests
     public void A_mount_test_lists_and_writes_in_a_helper()
     {
         var test = VolumeCommands.TestMount("photos", "busybox");
-        Assert.Contains("run --rm --log-driver none -v 'photos':/data 'busybox'", test);
+        Assert.Contains("run --rm --label matdock.helper=1 --log-driver none -v 'photos':/data 'busybox'", test);
         Assert.Contains("WRITABLE", test);
         Assert.Throws<ArgumentException>(() => VolumeCommands.TestMount("../x", "busybox"));
     }

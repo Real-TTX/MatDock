@@ -242,7 +242,7 @@ public static class BridgeHttp
         return response.StatusCode switch
         {
             HttpStatusCode.Unauthorized => "The other MatDock does not accept the bridge key.",
-            HttpStatusCode.Forbidden => said ?? "The key is not a bridge key (System → API keys, \"Bridge\").",
+            HttpStatusCode.Forbidden => said ?? "The key is not a bridge key (Settings → API keys, \"Bridge\").",
             HttpStatusCode.NotFound => said ?? "The other MatDock has no bridge (an older version?) or no such environment.",
             HttpStatusCode.ServiceUnavailable => said ?? "The API of the other MatDock is off.",
             _ => said ?? $"The other MatDock answered {(int)response.StatusCode} {response.ReasonPhrase}.",

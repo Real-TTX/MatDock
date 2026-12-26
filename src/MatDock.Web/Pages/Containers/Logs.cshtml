@@ -1,52 +1,56 @@
 @page
 @model MatDock.Web.Pages.Containers.LogsModel
 @{
-    var target = string.IsNullOrEmpty(Model.Stack) ? Model.Id : Model.Stack;
-    ViewData["Title"] = $"Logs · {target}";
+    var forStack = !string.IsNullOrEmpty(Model.Stack);
+    ViewData["Title"] = $"Logs · {Model.Name}";
+    ViewData["Heading"] = Model.Name;
+    ViewData["Crumb"] = "Logs";
     ViewData["Width"] = "wide";
-    var tail = Model.Tail <= 0 ? 200 : Model.Tail;
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { (string.IsNullOrEmpty(Model.Stack) ? "Containers" : Model.Stack, string.IsNullOrEmpty(Model.Stack) ? $"/Containers?EnvId={Model.EnvId}" : $"/Containers/Stack?envId={Model.EnvId}&project={Uri.EscapeDataString(Model.Stack)}") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)>
+    {
+        forStack && User.IsAdmin() ? ("Stacks", EnvSelection.List(HttpContext, "/Stacks", Model.EnvId)) : ("Containers", EnvSelection.List(HttpContext, "/Containers", Model.EnvId)),
+        (Model.Name, forStack ? StackHome.Url(Model.EnvId, Model.Stack!) : $"/Containers/ContainerDetail?envId={Model.EnvId}&id={Uri.EscapeDataString(Model.Id)}"),
+    };
 }
 
 <div class="mat-stack md-log" id="logview"
      data-envid="@Model.EnvId"
-     data-container="@(string.IsNullOrEmpty(Model.Stack) ? Model.Id : "")"
+     data-container="@(forStack ? "" : Model.Id)"
      data-stack="@Model.Stack"
-     data-tail="@tail">
+     data-name="@Model.Name">
     <div class="mat-toolbar" role="toolbar" aria-label="Log tools">
-        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm md-log__live is-live" data-log-live title="Pause / resume live stream">
-            <span class="md-log__dot"></span><span data-log-live-label>Live</span>
-        </button>
-        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm is-active" data-log-follow title="Auto-scroll to newest"><icon name="arrow-down" /><span>Follow</span></button>
-
-        <div class="mat-btn-group" role="group" aria-label="Lines">
-            @foreach (var n in new[] { 100, 200, 500, 1000 })
-            {
-                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm @(tail == n ? "is-active" : "")" aria-pressed="@(tail == n ? "true" : "false")" data-log-tail="@n" title="Last @n lines">@n</button>
-            }
-        </div>
-
-
-        <div class="mat-input-icon md-log__search">
-            <icon name="filter" />
-            <input type="search" class="mat-input mat-input--sm" data-log-filter placeholder="Filter (live)…" aria-label="Filter the lines" autocomplete="off" />
-        </div>
         <div class="mat-input-icon md-log__search">
             <icon name="search" />
-            <input type="search" class="mat-input mat-input--sm" data-log-search placeholder="Search…" aria-label="Search the lines" autocomplete="off" />
+            <input type="search" class="mat-input" data-log-search placeholder="Search" aria-label="Search the lines" autocomplete="off" />
         </div>
-        <span class="mat-toolbar__info md-log__matches" data-log-matches aria-live="polite"></span>
-        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-log-prev title="Previous match" aria-label="Previous match"><icon name="chevron-up" /></button>
-        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-log-next title="Next match" aria-label="Next match"><icon name="chevron-down" /></button>
-
-        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-log-timestamps title="Show the time of each line"><icon name="clock" /><span>Time</span></button>
-        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-log-wrap title="Toggle line wrap"><icon name="menu" /><span>Wrap</span></button>
-        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-log-clear title="Clear" aria-label="Clear"><icon name="trash" /></button>
-        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-log-download title="Download" aria-label="Download"><icon name="download" /></button>
+        <div class="md-log__found" data-log-found hidden>
+            <span class="mat-toolbar__info md-log__matches" data-log-matches aria-live="polite"></span>
+            <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-log-prev title="Previous match" aria-label="Previous match"><icon name="chevron-up" /></button>
+            <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-log-next title="Next match" aria-label="Next match"><icon name="chevron-down" /></button>
+        </div>
+        <label class="mat-check"><input type="checkbox" data-log-only /><span>Only matches</span></label>
+        <span class="mat-toolbar__spacer"></span>
+        <select class="mat-select mat-w-auto" data-log-tail aria-label="Lines to load">
+            @foreach (var n in Model.Tails)
+            {
+                <option value="@n" selected="@(Model.Tail == n)">@n lines</option>
+            }
+        </select>
+        <button type="button" class="mat-btn mat-btn--secondary md-log__live" data-log-live aria-pressed="true"><span class="md-log__dot"></span><span data-log-live-label>Connecting…</span></button>
+        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-log-download title="Download" aria-label="Download"><icon name="download" /></button>
+        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-menu-toggle="log-more" data-menu-place="bottom" aria-haspopup="menu" aria-expanded="false" title="More" aria-label="More"><icon name="more-horizontal" /></button>
+        <div class="mat-menu" id="log-more" role="menu" aria-label="View" hidden>
+            <button type="button" class="mat-menu__item" role="menuitemcheckbox" aria-checked="false" data-log-timestamps><icon name="clock" /><span>Timestamps</span><icon name="check" class="mat-menu__check" /></button>
+            <button type="button" class="mat-menu__item" role="menuitemcheckbox" aria-checked="false" data-log-wrap><icon name="menu" /><span>Wrap lines</span><icon name="check" class="mat-menu__check" /></button>
+            <div class="mat-menu__sep" role="separator"></div>
+            <button type="button" class="mat-menu__item" role="menuitem" data-log-clear><icon name="x" /><span>Clear</span></button>
+        </div>
     </div>
 
-    <div class="md-log__status" data-log-status role="status">Connecting…</div>
-    <div class="md-log__pane" data-log-pane><div class="md-log__lines" data-log-lines></div></div>
+    <div class="md-log__frame">
+        <div class="md-log__pane" data-log-pane tabindex="0" role="log" aria-label="Lines" aria-live="off"><div class="md-log__lines" data-log-lines></div><p class="mat-muted" data-log-empty>No lines yet.</p></div>
+        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm md-log__newest" data-log-newest hidden><icon name="arrow-down" /><span>Newest</span></button>
+    </div>
 </div>
 
 @section Scripts {

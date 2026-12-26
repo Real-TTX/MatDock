@@ -1,9 +1,12 @@
+using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Git;
 using MatDock.Core.Stacks;
 using MatDock.Core.Sync;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MatDock.Web.Pages.Stacks.SyncJobs;
@@ -38,7 +41,11 @@ public class EditModel : PageModel
     public class InputModel
     {
         public long Id { get; set; }
+
+        [Required(ErrorMessage = "Name is required.")]
         public string Name { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "Repository URL is required.")]
         public string GitRepoUrl { get; set; } = string.Empty;
         public string? GitReference { get; set; }
         public string? Subdirectory { get; set; }
@@ -74,7 +81,7 @@ public class EditModel : PageModel
             var job = await _syncJobs.GetAsync(id, HttpContext.RequestAborted);
             if (job is null)
             {
-                return NotFound();
+                return this.Gone("sync job");
             }
 
             Input = new InputModel
@@ -101,6 +108,8 @@ public class EditModel : PageModel
 
     public async Task<IActionResult> OnPostScanAsync()
     {
+        // It only fills the list: nothing is missing yet, and the rows come out in a new order.
+        ModelState.Clear();
         await LoadListsAsync();
         await RefreshWebhookAsync();
 
@@ -153,6 +162,12 @@ public class EditModel : PageModel
         if (!Input.ScheduleEnabled && string.IsNullOrWhiteSpace(Input.Cron) && Input.Id > 0)
         {
             Input.Cron = (await _syncJobs.GetAsync(Input.Id, HttpContext.RequestAborted))?.Cron;
+        }
+
+        // The rows check themselves below: one without an environment is not used and may be incomplete.
+        if (ModelState.GetFieldValidationState("Input.Name") == ModelValidationState.Invalid || ModelState.GetFieldValidationState("Input.GitRepoUrl") == ModelValidationState.Invalid)
+        {
+            return Page();
         }
 
         var input = new SyncJobInput

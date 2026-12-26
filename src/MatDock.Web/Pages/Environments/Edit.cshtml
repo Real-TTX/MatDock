@@ -1,18 +1,12 @@
 @page
 @model MatDock.Web.Pages.Environments.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit environment" : "New environment";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Environment") : "New environment";
     ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Environments", "/Environments") };
     ViewData["Width"] = "narrow";
 }
 
-@if (Model.TestResult is not null)
-{
-    <div class="mat-alert @(Model.TestResult.Success ? "mat-alert--success" : "mat-alert--danger")">
-        <icon name="@(Model.TestResult.Success ? "check-circle" : "x-circle")" />
-        <div class="mat-alert__body">@Model.TestResult.Message</div>
-    </div>
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <div class="mat-card">
     <div class="mat-card__body">
@@ -51,7 +45,7 @@
 
             <div class="mat-stack" data-show-if="#ConnectionType" data-show-value="Ssh,Tcp">
                 <div class="mat-form__grid">
-                    <mat-field label="Host" asp-for="Input.Host">
+                    <mat-field label="Host" asp-for="Input.Host" required="true">
                         <input asp-for="Input.Host" class="mat-input" placeholder="host.example.com or 10.0.0.5" />
                     </mat-field>
 
@@ -76,14 +70,14 @@
 
             <div class="mat-stack" data-show-if="#ConnectionType" data-show-value="Bridge">
                 <div class="mat-form__grid">
-                    <mat-field label="Address of the other MatDock" asp-for="Input.BridgeUrl">
+                    <mat-field label="Address of the other MatDock" asp-for="Input.BridgeUrl" required="true">
                         <input asp-for="Input.BridgeUrl" class="mat-input" placeholder="https://server2:4455" />
                     </mat-field>
-                    <mat-field label="Environment there" asp-for="Input.RemoteEnvironment" hint="Its name or id.">
+                    <mat-field label="Environment there" asp-for="Input.RemoteEnvironment" required="true" hint="Its name or id.">
                         <input asp-for="Input.RemoteEnvironment" class="mat-input" placeholder="local" />
                     </mat-field>
                 </div>
-                <mat-field label="Bridge key" asp-for="Input.BridgeKey" hint="@(Model.IsEdit ? "Leave empty to keep the stored key (only while the address stays the same)." : "Made on the other MatDock: System → API keys, \"Bridge\".")">
+                <mat-field label="Bridge key" asp-for="Input.BridgeKey" required="@(!Model.IsEdit)" hint="@(Model.IsEdit ? "Leave empty to keep the stored key (only while the address stays the same)." : "Made on the other MatDock: Settings → API keys, \"Bridge\".")">
                     <input asp-for="Input.BridgeKey" type="password" class="mat-input" autocomplete="new-password" />
                 </mat-field>
                 <mat-field label="Certificate fingerprint (SHA-256)" asp-for="Input.CertificateFingerprint" hint="Only for a self-signed certificate; the test names it.">
@@ -93,7 +87,7 @@
 
             <div class="mat-stack" data-show-if="#ConnectionType" data-show-value="Ssh">
                 <div class="mat-form__grid">
-                    <mat-field label="SSH user" asp-for="Input.Username">
+                    <mat-field label="SSH user" asp-for="Input.Username" required="true">
                         <input asp-for="Input.Username" class="mat-input" autocomplete="off" placeholder="e.g. root" />
                     </mat-field>
 
@@ -145,39 +139,44 @@
                         <code class="mat-mono">@(Model.HostKeyFingerprint ?? "not saved yet")</code>
                         @if (Model.HostKeyFingerprint is not null)
                         {
-                            <button type="submit" form="forget-key-form" class="mat-btn mat-btn--secondary mat-btn--sm" data-confirm="Forget the saved host key? Only do this when the server was reinstalled."><icon name="key" /><span>Forget</span></button>
+                            <button type="submit" form="forget-key-form" class="mat-btn mat-btn--secondary mat-btn--sm" data-confirm="Only do this when the server was reinstalled." data-confirm-title="Forget the saved host key?" data-confirm-ok="Forget"><icon name="key" /><span>Forget</span></button>
                         }
                     </div>
                 </mat-field>
             }
             </div>
 
+            <div class="mat-form__grid">
+                <mat-field label="Alert at CPU %" asp-for="Input.AlertCpuPercent" hint="Empty: as in the notifications. 0: no alert.">
+                    <input asp-for="Input.AlertCpuPercent" type="number" min="0" max="100" class="mat-input" />
+                </mat-field>
+                <mat-field label="Alert at memory %" asp-for="Input.AlertMemPercent">
+                    <input asp-for="Input.AlertMemPercent" type="number" min="0" max="100" class="mat-input" />
+                </mat-field>
+                <mat-field label="Alert at disk %" asp-for="Input.AlertDiskPercent">
+                    <input asp-for="Input.AlertDiskPercent" type="number" min="0" max="100" class="mat-input" />
+                </mat-field>
+            </div>
+
+            <label class="mat-check"><input asp-for="Input.Enabled" type="checkbox" /><span>Enabled</span></label>
+
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
-                <button type="submit" asp-page-handler="Test" class="mat-btn mat-btn--secondary" formnovalidate><icon name="plug" /><span>Test connection</span></button>
-                @if (Model.IsEdit)
-                {
-                    <button type="submit" form="toggle-form" class="mat-btn mat-btn--secondary">
-                        <icon name="@(Model.IsEnabled ? "lock" : "check-circle")" /><span>@(Model.IsEnabled ? "Disable" : "Enable")</span>
-                    </button>
-                }
+                <button type="button" class="mat-btn mat-btn--secondary" data-test-form="/Environments/Edit?handler=Test"><icon name="plug" /><span>Test connection</span></button>
                 <a href="/Environments" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete environment '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="MatDock forgets this host and its access. Its containers keep running." data-confirm-title="Delete @Model.Input.Name?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
+            <div data-test-answer aria-live="polite"></div>
         </form>
 
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Toggle" id="toggle-form">
-                <input type="hidden" name="id" value="@Model.Input.Id" />
-                <input type="hidden" name="enable" value="@((!Model.IsEnabled).ToString().ToLowerInvariant())" />
-            </form>
             <form method="post" asp-page-handler="ForgetHostKey" id="forget-key-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

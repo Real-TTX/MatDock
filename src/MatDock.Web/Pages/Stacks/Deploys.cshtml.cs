@@ -1,5 +1,6 @@
 using MatDock.Core.Entities;
 using MatDock.Core.Stacks;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -33,7 +34,7 @@ public class DeploysModel : PageModel
         Stack = await _stacks.GetAsync(id, HttpContext.RequestAborted);
         if (Stack is null)
         {
-            return RedirectToPage("Index");
+            return this.Gone("stack");
         }
 
         Deploys = await _history.GetAsync(id, DeploymentHistory.Keep, HttpContext.RequestAborted);

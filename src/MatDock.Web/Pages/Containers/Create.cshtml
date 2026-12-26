@@ -33,7 +33,7 @@
                     <input asp-for="Input.Name" class="mat-input" placeholder="e.g. web" />
                 </mat-field>
 
-                <mat-field label="Image" asp-for="Input.Image" class="mat-field--full">
+                <mat-field label="Image" asp-for="Input.Image" required="true" class="mat-field--full">
                     <input asp-for="Input.Image" class="mat-input" placeholder="nginx:alpine" />
                 </mat-field>
 
@@ -65,7 +65,7 @@
 
             <div class="mat-accordion">
                 <details class="mat-accordion__item" open="@(Model.Has(i.Command, i.Entrypoint, i.WorkDir, i.User, i.Hostname, i.Labels) ? "open" : null)">
-                    <summary>Command and identity@Ui.Icon("chevron-down", "mat-accordion__chev")</summary>
+                    <summary>Command and identity<icon name="chevron-down" class="mat-accordion__chev" /></summary>
                     <div class="mat-accordion__body mat-form__grid">
                         <mat-field label="Command" asp-for="Input.Command" class="mat-field--full" hint="The arguments after the image, one per line (each is passed as it is).">
                             <textarea asp-for="Input.Command" class="mat-textarea mat-mono" rows="3" spellcheck="false" placeholder="--port&#10;8080"></textarea>
@@ -89,7 +89,7 @@
                 </details>
 
                 <details class="mat-accordion__item" open="@(Model.Has(i.Ip, i.NetworkAliases, i.Dns, i.ExtraHosts) ? "open" : null)">
-                    <summary>Network@Ui.Icon("chevron-down", "mat-accordion__chev")</summary>
+                    <summary>Network<icon name="chevron-down" class="mat-accordion__chev" /></summary>
                     <div class="mat-accordion__body mat-form__grid">
                         <mat-field label="Fixed IP address" asp-for="Input.Ip" hint="On the network above (one with a subnet).">
                             <input asp-for="Input.Ip" class="mat-input mat-mono" placeholder="172.20.0.10" spellcheck="false" />
@@ -107,7 +107,7 @@
                 </details>
 
                 <details class="mat-accordion__item" open="@(Model.Has(i.Memory, i.Cpus, i.Gpus, i.Devices, i.CapAdd, i.CapDrop) || i.Privileged ? "open" : null)">
-                    <summary>Resources and privileges@Ui.Icon("chevron-down", "mat-accordion__chev")</summary>
+                    <summary>Resources and privileges<icon name="chevron-down" class="mat-accordion__chev" /></summary>
                     <div class="mat-accordion__body mat-form__grid">
                         <mat-field label="Memory limit" asp-for="Input.Memory" hint="512m or 2g.">
                             <input asp-for="Input.Memory" class="mat-input mat-mono" spellcheck="false" />
@@ -132,7 +132,7 @@
                 </details>
 
                 <details class="mat-accordion__item" open="@(Model.Has(i.LogDriver, i.LogMaxSize, i.HealthCmd, i.HealthInterval) || i.LogMaxFile is not null || i.HealthRetries is not null ? "open" : null)">
-                    <summary>Logging and health@Ui.Icon("chevron-down", "mat-accordion__chev")</summary>
+                    <summary>Logging and health<icon name="chevron-down" class="mat-accordion__chev" /></summary>
                     <div class="mat-accordion__body mat-form__grid">
                         <mat-field label="Logging driver" asp-for="Input.LogDriver">
                             <select asp-for="Input.LogDriver" class="mat-select">
@@ -164,7 +164,7 @@
 
             <mat-form-buttons>
                 <button type="submit" class="mat-btn mat-btn--primary"><icon name="play" /><span>Run container</span></button>
-                <a href="/Containers" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Containers" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
             </mat-form-buttons>
         </form>
     </div>

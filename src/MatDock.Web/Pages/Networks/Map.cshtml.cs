@@ -2,6 +2,7 @@ using MatDock.Core.Containers;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Networks;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MatDock.Web.Pages.Networks;
@@ -18,18 +19,18 @@ public class MapModel : PageModel
         _containers = containers;
     }
 
-    public List<DockerEnvironment> Environments { get; private set; } = new();
+    public IReadOnlyList<DockerEnvironment> Environments { get; private set; } = [];
     public DockerEnvironment? Environment { get; private set; }
     public NetworkMap? Map { get; private set; }
-    public string? Error { get; private set; }
+    public HostError? Error { get; private set; }
 
-    public async Task OnGetAsync(long? envId)
+    public async Task OnGetAsync()
     {
         var ct = HttpContext.RequestAborted;
-        Environments = (await _environments.GetEnabledAsync(ct)).ToList();
-        // One environment at a time: the one asked for, else the one of the menu, else the first.
-        var wanted = envId is > 0 ? envId : MatDock.Web.Support.EnvSelection.Current(HttpContext);
-        Environment = Environments.FirstOrDefault(e => e.Id == wanted) ?? Environments.FirstOrDefault();
+        Environments = await _environments.GetEnabledAsync(ct);
+        // One environment at a time, chosen on the page: the one its address names or the switcher shows; with "all" there the first that answers.
+        var wanted = EnvSelection.Current(HttpContext);
+        Environment = Environments.FirstOrDefault(e => e.Id == wanted) ?? Environments.FirstOrDefault(e => e.Status == EnvironmentStatus.Online) ?? Environments.FirstOrDefault();
         if (Environment is null)
         {
             return;
@@ -37,11 +38,11 @@ public class MapModel : PageModel
 
         try
         {
-            Map = NetworkMap.Build(await _containers.ListAsync(Environment, ct, includeStats: false));
+            Map = NetworkMap.Build((await _containers.ListAsync(Environment, ct, includeStats: false)).Where(c => !c.IsHelper).ToList());
         }
         catch (Exception ex)
         {
-            Error = ex.Message;
+            Error = new HostError(Environment.Id, Environment.Name, ex.Message);
         }
     }
 }

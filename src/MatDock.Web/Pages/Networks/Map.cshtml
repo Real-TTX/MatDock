@@ -7,12 +7,12 @@
 
 @if (Model.Environments.Count > 1)
 {
-    <div class="mat-field mat-w-fit">
+    <div class="mat-field">
         <label class="mat-label" for="map-env">Environment</label>
-        <select id="map-env" class="mat-select" data-nav-select="/Networks/Map?envId={v}">
+        <select id="map-env" class="mat-select" data-nav-select="/Networks/Map?EnvId={v}">
             @foreach (var env in Model.Environments)
             {
-                <option value="@env.Id" selected="@(env.Id == Model.Environment?.Id)">@env.Name</option>
+                <option value="@env.Id" selected="@(Model.Environment?.Id == env.Id)">@env.Name</option>
             }
         </select>
     </div>
@@ -20,17 +20,17 @@
 
 @if (Model.Environment is null)
 {
-    <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="server" /></div><p>No active environment.</p></div>
+    <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="server" /></div><p class="mat-empty__title">No environment yet.</p></div>
 }
 else if (Model.Error is not null)
 {
-    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
+    <partial name="_HostErrors" model="@(new List<HostError> { Model.Error })" />
 }
 else if (Model.Map is { } map)
 {
     if (map.Containers.Count == 0)
     {
-        <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="network" /></div><p>No container is attached to a network.</p></div>
+        <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="network" /></div><p class="mat-empty__title">No container is on a network.</p></div>
     }
     else
     {
@@ -62,6 +62,22 @@ else if (Model.Map is { } map)
                 }
             </svg>
         </div>
-        <p class="mat-hint">A thick border: the container is on several networks.</p>
+        <ul class="mat-itemlist mat-itemlist--inset md-netmap-list" aria-label="Networks and their containers on @Model.Environment.Name">
+            @foreach (var n in map.Networks)
+            {
+                var attached = map.Edges.Where(e => e.Network == n.Key).Select(e => e.ContainerId).ToHashSet();
+                <li class="mat-item">
+                    <a class="mat-item__main" href="/Networks/Detail?envId=@Model.Environment.Id&network=@Uri.EscapeDataString(n.Key)">
+                        <span class="mat-item__lead"><icon name="network" /></span>
+                        <span class="mat-item__body">
+                            <span class="mat-item__title">@n.Label</span>
+                            <span class="mat-item__text">@string.Join(", ", map.Containers.Where(c => attached.Contains(c.Key)).Select(c => c.Label))</span>
+                        </span>
+                        <span class="mat-item__end"><icon name="chevron-right" class="mat-item__chevron" /></span>
+                    </a>
+                </li>
+            }
+        </ul>
+        <p class="mat-hint mat-hide-sm">A thick border: the container is on several networks.</p>
     }
 }

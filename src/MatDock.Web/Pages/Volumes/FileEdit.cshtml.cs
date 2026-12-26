@@ -25,6 +25,10 @@ public class FileEditModel : PageModel
     public FileTarget Target => string.IsNullOrEmpty(Container) ? FileTarget.ForVolume(Volume) : FileTarget.ForContainer(Container);
     public string BasePath => Target.IsContainer ? "/Containers/Files" : "/Volumes/Files";
     public string TargetQuery => Target.IsContainer ? FilesModel.ContainerQuery(Container, ContainerName) : $"volume={Uri.EscapeDataString(Volume)}";
+
+    /// <summary>What the breadcrumb calls the target: the volume, or the container by its name (its short id without one).</summary>
+    public string TargetName => FilesModel.NameOf(Volume, Container, ContainerName);
+
     [BindProperty(SupportsGet = true)] public string Path { get; set; } = string.Empty;
 
     [BindProperty] public string FileContent { get; set; } = string.Empty;

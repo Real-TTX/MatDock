@@ -1,5 +1,6 @@
 using MatDock.Core.Entities;
 using MatDock.Core.Git;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -21,14 +22,13 @@ public class IndexModel : PageModel
     }
 
     [BindProperty(SupportsGet = true)] public string? Q { get; set; }
-    [BindProperty(SupportsGet = true)] public string? SortKey { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
 
     public List<GitRepo> Repos { get; private set; } = new();
     public int Total { get; private set; }
-    public ListToolbarModel Toolbar { get; private set; } = null!;
+    public ToolbarModel Toolbar { get; private set; } = null!;
     public Dictionary<long, string> CredentialNames { get; private set; } = new();
 
     public async Task OnGetAsync()
@@ -37,7 +37,7 @@ public class IndexModel : PageModel
         CredentialNames = (await _credentials.GetAllAsync(HttpContext.RequestAborted))
             .ToDictionary(c => c.Id, c => c.Name);
         Total = all.Count;
-        Repos = ListView.Apply(all, Q, SortChoices, SortKey, r => r.Name, r => r.Url, r => r.Reference);
-        Toolbar = ListView.Toolbar(Q, SortKey, "Search git repositories", SortChoices);
+        Repos = ListView.Apply(all, Q, SortChoices, ListView.Read(Request, SortChoices), r => r.Name, r => r.Url, r => r.Reference);
+        Toolbar = ListView.Toolbar(HttpContext, "repository", Q, SortChoices, Total, Repos.Count, "repositories");
     }
 }

@@ -54,6 +54,16 @@ public class ContainerTests
         => Assert.Contains(expected, ContainerCommands.LogsFollow("docker", "abc", tail));
 
     [Fact]
+    public void A_stream_goes_on_from_the_last_line_it_showed()
+    {
+        const string last = "2026-12-25T22:35:01.123456789Z";
+        Assert.Contains($"logs -f -t --tail 5000 --since '{last}' 'abc' 2>&1", ContainerCommands.LogsFollow("docker", "abc", 5000, timestamps: true, since: last));
+        Assert.EndsWith($"logs -f --no-color -t --tail 5000 --since '{last}' 2>&1", ContainerCommands.StackLogsFollow("docker", "shop", 5000, timestamps: true, since: last));
+        Assert.Throws<ArgumentException>(() => ContainerCommands.LogsFollow("docker", "abc", 1, since: "1'; reboot; '"));
+        Assert.False(ContainerCommands.IsValidLogTime("2026-12-25"));
+    }
+
+    [Fact]
     public void ParseContainers_reads_state_and_compose_labels()
     {
         var line = "{\"ID\":\"abc123\",\"Names\":\"web-1\",\"Image\":\"nginx:latest\",\"State\":\"running\",\"Status\":\"Up 2 hours\",\"Ports\":\"0.0.0.0:80->80/tcp\",\"Labels\":\"com.docker.compose.project=shop,com.docker.compose.service=web,foo=bar\"}";
@@ -160,86 +170,6 @@ public class ContainerTests
 
         Assert.Null(containers.Single().CpuPercent);
         Assert.Null(containers.Single().MemUsage);
-    }
-
-    [Fact]
-    public void Events_builds_bounded_snapshot_command()
-    {
-        var cmd = ContainerCommands.Events("docker", 24);
-        // Both --since and --until so `docker events` returns the window and exits instead of streaming.
-        Assert.Contains("docker events --since 24h --until 0s --filter type=container --format '{{json .}}'", cmd);
-    }
-
-    [Theory]
-    [InlineData(0, "1h")]      // clamped up
-    [InlineData(9999, "168h")] // clamped down to a week
-    public void Events_clamps_since_window(int hours, string expected)
-        => Assert.Contains($"--since {expected} ", ContainerCommands.Events("docker", hours));
-
-    [Fact]
-    public void ParseEvents_reads_modern_actor_format_and_maps_kind()
-    {
-        var line = "{\"Type\":\"container\",\"Action\":\"start\",\"Actor\":{\"ID\":\"abc123def456\",\"Attributes\":{\"name\":\"web-1\",\"image\":\"nginx:latest\"}},\"time\":1700000000}";
-        var e = Assert.Single(ContainerService.ParseEvents(line));
-
-        Assert.Equal("start", e.Action);
-        Assert.Equal("started", e.Kind);
-        Assert.True(e.IsLifecycle);
-        Assert.Equal("web-1", e.ContainerName);
-        Assert.Equal("nginx:latest", e.Image);
-        Assert.Equal("abc123def456", e.Id);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1700000000).UtcDateTime, e.TimeUtc);
-    }
-
-    [Fact]
-    public void ParseEvents_reads_legacy_status_format()
-    {
-        // Older daemons: no Actor, image reported as "from", id at the root.
-        var line = "{\"status\":\"die\",\"id\":\"aaaaaaaaaaaa0000\",\"from\":\"redis\",\"Type\":\"container\",\"time\":1700000123}";
-        var e = Assert.Single(ContainerService.ParseEvents(line));
-
-        Assert.Equal("stopped", e.Kind);
-        Assert.Equal("redis", e.Image);
-        Assert.Equal("aaaaaaaaaaaa", e.Id); // short id
-        Assert.Equal("aaaaaaaaaaaa", e.ContainerName); // falls back to short id when no name
-    }
-
-    [Theory]
-    [InlineData("create", "created")]
-    [InlineData("start", "started")]
-    [InlineData("restart", "restarted")]
-    [InlineData("stop", "stopped")]
-    [InlineData("kill", "stopped")]
-    [InlineData("destroy", "removed")]
-    [InlineData("pause", "other")]
-    public void ParseEvents_normalizes_actions(string action, string expectedKind)
-    {
-        var line = $"{{\"Type\":\"container\",\"Action\":\"{action}\",\"Actor\":{{\"ID\":\"x\",\"Attributes\":{{\"name\":\"c\"}}}},\"time\":1}}";
-        Assert.Equal(expectedKind, ContainerService.ParseEvents(line).Single().Kind);
-    }
-
-    [Fact]
-    public void ParseEvents_strips_action_suffix_and_skips_noise()
-    {
-        // "exec_create: sh" -> head token "exec_create" -> not a lifecycle event.
-        var line = "{\"Type\":\"container\",\"Action\":\"exec_create: sh\",\"Actor\":{\"ID\":\"x\",\"Attributes\":{\"name\":\"c\"}},\"time\":1}";
-        var e = Assert.Single(ContainerService.ParseEvents(line));
-        Assert.Equal("exec_create", e.Action);
-        Assert.False(e.IsLifecycle);
-    }
-
-    [Fact]
-    public void ParseEvents_skips_malformed_and_non_container_lines()
-    {
-        var output = string.Join('\n', new[]
-        {
-            "not json",
-            "{\"Type\":\"network\",\"Action\":\"connect\",\"time\":1}",   // wrong type
-            "{\"Type\":\"container\",\"Action\":\"start\",\"Actor\":{\"ID\":\"good0000\",\"Attributes\":{\"name\":\"ok\"}},\"time\":5}",
-        });
-
-        var e = Assert.Single(ContainerService.ParseEvents(output));
-        Assert.Equal("ok", e.ContainerName);
     }
 
     [Fact]

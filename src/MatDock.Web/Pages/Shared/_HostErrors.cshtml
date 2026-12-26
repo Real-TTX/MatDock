@@ -1,0 +1,14 @@
+@model IReadOnlyList<MatDock.Web.Support.HostError>
+@* The hosts a list could not read, one line each; the list below shows the others. *@
+@if (Model.Count > 0)
+{
+    <div class="mat-alert mat-alert--warning" role="alert">
+        <icon name="alert" />
+        <div class="mat-alert__body">
+            @foreach (var error in Model)
+            {
+                <div class="mat-text-break"><a href="/Environments/Detail?id=@error.EnvId">@error.Environment</a> does not answer: @error.Short</div>
+            }
+        </div>
+    </div>
+}

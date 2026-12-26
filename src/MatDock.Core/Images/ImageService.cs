@@ -81,7 +81,7 @@ public sealed class ImageService
         }
     }
 
-    /// <summary>The containers (running or not) made from this image.</summary>
+    /// <summary>The containers (running or not) made from this image, without the ones MatDock itself runs for a moment.</summary>
     public async Task<IReadOnlyList<Containers.DockerContainer>> UsedByAsync(DockerEnvironment env, string reference, CancellationToken ct = default)
     {
         if (!ImageCommands.IsValidImageRef(reference))
@@ -90,7 +90,7 @@ public sealed class ImageService
         }
 
         var (exit, output, _) = await RunOnHostAsync(env, head => ImageCommands.UsedBy(reference, head), null, null, ct);
-        return exit == 0 ? Containers.ContainerService.ParseContainers(output) : Array.Empty<Containers.DockerContainer>();
+        return exit == 0 ? Containers.ContainerService.ParseContainers(output).Where(c => !c.IsHelper).ToList() : Array.Empty<Containers.DockerContainer>();
     }
 
     /// <summary>Puts another name on the image (<c>docker image tag</c>).</summary>

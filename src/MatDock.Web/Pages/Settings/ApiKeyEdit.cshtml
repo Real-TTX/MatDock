@@ -1,0 +1,56 @@
+@page
+@model MatDock.Web.Pages.Settings.ApiKeyEditModel
+@{
+    ViewData["Title"] = "New API key";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("API keys", "/Settings/ApiKeys") };
+}
+
+@if (Model.NewKey is { } key)
+{
+    <div class="mat-alert mat-alert--success" role="status">
+        <icon name="key" />
+        <div class="mat-alert__body">
+            <strong class="mat-alert__title">Copy it now. It is not shown again.</strong>
+            <div class="md-image-form">
+                <input class="mat-input mat-mono md-image-input" value="@key" readonly aria-label="The key of @Model.Input.Name" id="new-key" data-select-on-click />
+                <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-copy="#new-key" data-tip="Copy" aria-label="Copy the key"><icon name="copy" /></button>
+            </div>
+        </div>
+    </div>
+    <mat-form-buttons><a href="/Settings/ApiKeys" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a></mat-form-buttons>
+}
+else
+{
+    <div class="mat-card">
+        <div class="mat-card__body">
+            <form method="post" class="mat-form">
+                <partial name="_ValidationSummary" />
+                <mat-field label="Name" asp-for="Input.Name" required="true">
+                    <input asp-for="Input.Name" class="mat-input" maxlength="100" required placeholder="e.g. Prometheus" autocomplete="off" />
+                </mat-field>
+                <div class="mat-form__grid">
+                    <mat-field label="Rights" asp-for="Input.Scope">
+                        <select asp-for="Input.Scope" class="mat-select">
+                            <option value="Read">Read</option>
+                            <option value="Full">Everything</option>
+                            <option value="Bridge">Bridge: another MatDock runs Docker here</option>
+                        </select>
+                    </mat-field>
+                    <mat-field label="Expires" asp-for="Input.Days">
+                        <select asp-for="Input.Days" class="mat-select">
+                            <option value="30">In 30 days</option>
+                            <option value="90">In 90 days</option>
+                            <option value="365">In 1 year</option>
+                            <option value="" selected="@(Model.Input.Days is null)">Never</option>
+                        </select>
+                    </mat-field>
+                </div>
+                <mat-form-buttons>
+                    <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                    <a href="/Settings/ApiKeys" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+                </mat-form-buttons>
+            </form>
+        </div>
+    </div>
+}

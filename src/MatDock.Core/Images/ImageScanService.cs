@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MatDock.Core.Configuration;
 using MatDock.Core.Data;
+using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Execution;
@@ -54,7 +55,7 @@ public sealed class ImageScanService
             throw new ArgumentException($"Invalid image reference: '{reference}'.", nameof(reference));
         }
 
-        return VolumeCommands.PathPrefix + dockerHead + " run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v " + CacheVolume + ":/root/.cache/ "
+        return VolumeCommands.PathPrefix + dockerHead + " " + HelperContainers.Run + " -v /var/run/docker.sock:/var/run/docker.sock:ro -v " + CacheVolume + ":/root/.cache/ "
                + VolumeFileCommands.ShellQuote(scannerImage) + " image --quiet --format json --scanners vuln --timeout 20m "
                + VolumeFileCommands.ShellQuote(reference);
     }

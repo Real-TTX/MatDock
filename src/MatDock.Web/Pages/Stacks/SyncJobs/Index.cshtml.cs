@@ -1,5 +1,6 @@
 using MatDock.Core.Entities;
 using MatDock.Core.Sync;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -16,22 +17,21 @@ public class IndexModel : PageModel
     public IndexModel(SyncJobService syncJobs) => _syncJobs = syncJobs;
 
     [BindProperty(SupportsGet = true)] public string? Q { get; set; }
-    [BindProperty(SupportsGet = true)] public string? SortKey { get; set; }
 
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
 
     public List<SyncJob> Jobs { get; private set; } = new();
     public int Total { get; private set; }
-    public ListToolbarModel Toolbar { get; private set; } = null!;
+    public ToolbarModel Toolbar { get; private set; } = null!;
     public Dictionary<long, int> Counts { get; private set; } = new();
 
     public async Task OnGetAsync()
     {
         var all = await _syncJobs.GetAllAsync(HttpContext.RequestAborted);
         Total = all.Count;
-        Jobs = ListView.Apply(all, Q, SortChoices, SortKey, j => j.Name, j => j.GitRepoUrl, j => j.GitReference);
-        Toolbar = ListView.Toolbar(Q, SortKey, "Search sync jobs", SortChoices);
+        Jobs = ListView.Apply(all, Q, SortChoices, ListView.Read(Request, SortChoices), j => j.Name, j => j.GitRepoUrl, j => j.GitReference);
+        Toolbar = ListView.Toolbar(HttpContext, "sync job", Q, SortChoices, Total, Jobs.Count);
         Counts = await _syncJobs.GetItemCountsAsync(HttpContext.RequestAborted);
     }
 

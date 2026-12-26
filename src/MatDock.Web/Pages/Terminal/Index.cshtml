@@ -1,10 +1,13 @@
 @page
 @model MatDock.Web.Pages.Terminal.IndexModel
 @{
-    ViewData["Title"] = Model.Title;
+    ViewData["Title"] = $"Shell · {Model.Name}";
+    ViewData["Heading"] = Model.Name;
+    ViewData["Crumb"] = "Shell";
     ViewData["Width"] = "wide";
-    var backHref = Model.Container is null ? "/Environments" : $"/Containers?EnvId={Model.EnvId}";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { (Model.Container is null ? "Environments" : "Containers", backHref) };
+    ViewData["Crumbs"] = Model.Container is null
+        ? new List<(string Text, string? Url)> { ("Environments", "/Environments"), (Model.Name, $"/Environments/Detail?id={Model.EnvId}") }
+        : new List<(string Text, string? Url)> { ("Containers", EnvSelection.List(HttpContext, "/Containers", Model.EnvId)), (Model.Name, $"/Containers/ContainerDetail?envId={Model.EnvId}&id={Uri.EscapeDataString(Model.Container)}") };
 }
 
 <link rel="stylesheet" href="~/lib/xterm/xterm.css" />
@@ -14,7 +17,6 @@
          data-env-id="@Model.EnvId"
          data-container="@(Model.Container ?? string.Empty)"></div>
 </div>
-<p class="mat-hint">Interactive shell over SSH. Type <code>exit</code> or leave the page to end it.</p>
 
 @section Scripts {
     <script src="~/lib/xterm/xterm.js"></script>

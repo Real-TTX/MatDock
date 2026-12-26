@@ -1,12 +1,10 @@
 @page
 @model MatDock.Web.Pages.Settings.Proxies.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit proxy" : "New proxy";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Proxy") : "New proxy";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Proxies", "/Settings/Proxies") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Proxies", "/Settings/Proxies") };
 }
-
-<partial name="_SystemTabs" />
 
 @if (Model.TestMessage is not null)
 {
@@ -32,15 +30,15 @@
                         <option value="Matcad">Matcad (REST API)</option>
                     </select>
                 </mat-field>
-                <mat-field label="API URL" asp-for="Input.Url" hint="Caddy admin URL or Matcad base URL.">
+                <mat-field label="API URL" asp-for="Input.Url">
                     <input asp-for="Input.Url" class="mat-input" placeholder="http://host:2019" />
                 </mat-field>
                 <div class="mat-stack" data-show-if="#Input_Provider" data-show-value="Caddy">
-                    <mat-field label="Caddy server name (optional)" asp-for="Input.ServerName" hint="Blank = auto-detect the first HTTP server">
+                    <mat-field label="Caddy server name" asp-for="Input.ServerName" hint="Optional; empty takes the first HTTP server.">
                         <input asp-for="Input.ServerName" class="mat-input" placeholder="srv0" />
                     </mat-field>
                 </div>
-                <mat-field label="API key / token (optional)" asp-for="Input.Token" hint="@(Model.IsEdit ? "Leave blank to keep the stored key" : "Matcad: the shared X-Api-Key. Caddy: usually none.")">
+                <mat-field label="API key" asp-for="Input.Token" hint="@(Model.IsEdit ? "Leave blank to keep the stored key." : "Matcad: its API key. Caddy: usually none.")">
                     <input asp-for="Input.Token" type="password" class="mat-input" autocomplete="new-password" />
                 </mat-field>
             </div>
@@ -53,17 +51,17 @@
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 <button type="submit" asp-page-handler="Test" class="mat-btn mat-btn--secondary" formnovalidate><icon name="plug" /><span>Test connection</span></button>
-                <a href="/Settings/Proxies" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Settings/Proxies" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete proxy '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="Its routes stay. MatDock no longer changes them." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

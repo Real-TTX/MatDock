@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -30,8 +31,11 @@ public sealed class FieldTagHelper : TagHelper
 
     public string? Hint { get; set; }
 
-    /// <summary>Marks the field as required with an asterisk in the label (FORM-06).</summary>
-    public bool Required { get; set; }
+    /// <summary>
+    /// Marks the field as required with an asterisk in the label (FORM-06). Left out, the model decides (<see cref="RequiredAttribute"/>); set it for a
+    /// field that is only required with another choice, or to <c>false</c> where every field is (the sign-in).
+    /// </summary>
+    public bool? Required { get; set; }
 
     /// <summary>The field spans both columns of a two-column form (FORM-07): descriptions, long values.</summary>
     public bool Full { get; set; }
@@ -78,7 +82,7 @@ public sealed class FieldTagHelper : TagHelper
         {
             var forId = ForId ?? (For is null ? null : TagBuilder.CreateSanitizedId(For.Name, "_"));
             var forAttr = forId is null ? string.Empty : $" for=\"{WebUtility.HtmlEncode(forId)}\"";
-            var star = Required ? " <span class=\"mat-req\" aria-hidden=\"true\">*</span>" : string.Empty;
+            var star = Required ?? RequiredByModel() ? " <span class=\"mat-req\" aria-hidden=\"true\">*</span>" : string.Empty;
             builder.AppendHtml($"<label class=\"mat-label\"{forAttr}>{WebUtility.HtmlEncode(Label)}{star}</label>");
         }
 
@@ -103,4 +107,8 @@ public sealed class FieldTagHelper : TagHelper
 
         output.Content.SetHtmlContent(builder);
     }
+
+    private bool RequiredByModel()
+        => For?.Metadata is { ContainerType: { } model, PropertyName: { } property }
+           && model.GetProperty(property)?.IsDefined(typeof(RequiredAttribute), inherit: true) == true;
 }

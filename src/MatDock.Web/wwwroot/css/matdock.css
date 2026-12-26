@@ -7,14 +7,16 @@
 .md-section-title { display: flex; align-items: center; gap: var(--mat-space-2); font-size: var(--mat-fs-lg); }
 .md-section-title .mat-icon { color: var(--mat-accent-text); }
 
-/* Key figures on the dashboard: a tinted icon beside a MatUi stat; the whole card is a link. */
-/* The key figures of the dashboard stand in one row where there is room for them (four of them left one alone in a second row). */
-.mat-grid.md-stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
-.mat-card.md-stat { display: flex; align-items: center; gap: var(--mat-space-4); padding: var(--mat-space-4) var(--mat-space-5); }
-.md-stat__icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--mat-radius); background: var(--mat-accent-soft); color: var(--mat-accent-text); font-size: 1.3rem; }
-.md-stat__icon--ok { background: var(--mat-success-bg); color: var(--mat-success-text); }
-.md-stat__icon--warn { background: var(--mat-warning-bg); color: var(--mat-warning-text); }
-.md-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--mat-space-5); }
+/* The dashboard: what needs attention (nothing does: one quiet line), two cards beside each other whose foot stands at the bottom, the events as lines. */
+.md-attention { overflow: hidden; }
+.md-attention__calm { display: flex; align-items: center; gap: var(--mat-space-3); margin: 0; padding: var(--mat-space-4) var(--mat-card-pad, var(--mat-space-6)); color: var(--mat-text-muted); }
+.md-attention__calm .mat-icon { flex: none; color: var(--mat-success-text); font-size: 1.2rem; }
+.md-attention__calm + .mat-itemlist { border-top: 1px solid var(--mat-border); }
+.md-dash-card { display: flex; flex-direction: column; }
+.md-dash-card > .mat-card__foot { margin-top: auto; }
+.md-activity > li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--mat-space-3); }
+.md-activity > li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.md-activity .mat-timeline__time { flex: none; }
 
 /* The tile of an environment: name and status, three usage meters, the 24 h history, links. */
 .md-env-card { display: flex; flex-direction: column; gap: var(--mat-space-3); padding: var(--mat-space-4); }
@@ -23,6 +25,7 @@
 .md-env-card__gauges { display: flex; flex-direction: column; gap: var(--mat-space-2); }
 .md-env-card__foot { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1); }
 .md-gauge { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: var(--mat-space-3); font-size: var(--mat-fs-sm); }
+.md-host-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--mat-space-3) var(--mat-space-6); }
 .md-gauge__value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Host history: CPU and RAM of the last 24 h as two lines. */
@@ -38,10 +41,23 @@
 .md-chart__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--mat-space-2); font-size: var(--mat-fs-sm); font-variant-numeric: tabular-nums; }
 .md-card-end { margin-left: auto; }
 
-/* Usage in a table cell: value with a small meter below; RAM/CPU/disk rows of the environments list. */
-.md-usage-cell { display: inline-flex; flex-direction: column; align-items: stretch; gap: var(--mat-space-1); min-width: 5em; }
-.md-res { display: flex; flex-direction: column; gap: var(--mat-space-1); min-width: 9rem; }
-.md-res__row { display: grid; grid-template-columns: 2.5em minmax(0, 1fr) 3em; align-items: center; gap: var(--mat-space-2); font-size: var(--mat-fs-xs); }
+/* CPU, RAM and disk of the environments list: a small meter and its value. */
+.md-load { display: inline-grid; grid-template-columns: 4rem 3em; align-items: center; gap: var(--mat-space-2); }
+.md-load > .mat-meter, .md-load .mat-meter__fill { display: block; }
+.md-line { display: block; }
+/* The name keeps its room: the columns on the right go first (mat-hide-sm), and a long address is cut, never broken inside. */
+.md-env-name { min-width: 14rem; }
+.md-env-name > small.mat-mono { max-width: 24rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The second word of a key figure ("Containers running") only where the tile has room for it. */
+@media (max-width: 1199px) { .md-wide-word { display: none; } }
+/* On a phone the row has no column heads: the value says what it is, and the meter goes. */
+.md-phone-word { display: none; }
+@media (max-width: 720px) {
+  .md-env-name > small.mat-mono { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .md-phone-word { display: inline; }
+  .md-load { display: inline-flex; gap: var(--mat-space-1); }
+  .md-load > .mat-meter { display: none; }
+}
 
 /* Volume migration: source and target side by side, the picker of the source volumes. */
 .md-migrate { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--mat-space-4); align-items: stretch; }
@@ -57,17 +73,18 @@
 .md-app-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
 .md-app-tile { display: flex; flex-direction: column; gap: var(--mat-space-3); padding: var(--mat-space-4); }
 .md-app-tile__head { display: flex; align-items: center; gap: var(--mat-space-3); }
-.md-app-tile__head .mat-small { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1); }
 .md-app-tile__name { font-weight: 650; font-size: var(--mat-fs-lg); overflow-wrap: anywhere; }
+/* On the dashboard an app is one line. */
+.md-app-lines { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+.md-app-tile--line { justify-content: center; padding: var(--mat-space-3) var(--mat-space-4); }
+.md-app-tile--line .md-app-tile__name { font-size: inherit; }
+.mat-card.md-app-tile--line .md-app-icon { width: 32px; height: 32px; font-size: 1.1rem; }
 .md-app-tile__actions { margin-top: auto; }
 .md-app-icon { flex: none; width: 26px; height: 26px; border-radius: var(--mat-radius); object-fit: cover; }
 .md-app-icon--glyph { display: inline-grid; place-items: center; background: var(--mat-surface-3); color: var(--mat-accent-text); font-size: 1rem; line-height: 1; }
 .md-app-tile .md-app-icon { width: 44px; height: 44px; font-size: 1.5rem; }
 .md-app-icon--lg { object-fit: contain; }
 /* ---- Images, volumes, files, networks, registry ---- */
-/* A form that only groups the fields of a toolbar: its children sit in the toolbar's row. */
-.md-contents { display: contents; }
-
 /* A plain list inside a card (unused volumes/networks, connected containers); long ones scroll. */
 .md-plain-list { list-style: none; margin: 0; padding: var(--mat-space-2) 0; }
 .md-plain-list > li { display: flex; align-items: center; gap: var(--mat-space-2); padding: var(--mat-space-2) var(--mat-space-6); border-top: 1px solid var(--mat-border); overflow-wrap: anywhere; }
@@ -77,7 +94,7 @@
 /* Command output of a scan. */
 .md-output { max-height: 20rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 
-/* File explorer: the path of the folder, the entries, the upload field, the preview of an image, the text of a file. */
+/* File explorer: the path of the folder, the entries, the preview of an image, the text of a file. */
 .md-fs-volume { max-width: 16rem; }
 .md-fs-path { min-width: 0; }
 .md-fs-path ol { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-2); margin: 0; padding: 0; }
@@ -85,14 +102,14 @@
 .md-fs-path li + li::before { content: "/"; color: var(--mat-text-faint); }
 .md-fs-path a { display: inline-flex; align-items: center; color: var(--mat-accent-text); }
 .md-fs-path li[aria-current="page"] { color: var(--mat-text); font-weight: 650; }
-.md-fs-entry { color: inherit; font-weight: 500; }
+.md-fs-entry { gap: var(--mat-space-2); color: inherit; font-weight: 500; }
 .md-fs-entry:hover { color: var(--mat-accent-text); text-decoration: none; }
 .md-fs-entry > .mat-icon { color: var(--mat-text-muted); }
 .md-fs-entry--dir { font-weight: 650; }
 .md-fs-entry--dir > .mat-icon { color: var(--mat-accent-text); }
-.md-fs-upload input[type=file] { max-width: 14rem; font-size: var(--mat-fs-sm); color: var(--mat-text-muted); }
-.md-fs-upload input[type=file]::file-selector-button { font: inherit; margin-right: var(--mat-space-2); padding: var(--mat-space-1) var(--mat-space-3); border: 1px solid var(--mat-border-strong); border-radius: var(--mat-radius); background: var(--mat-surface-2); color: var(--mat-text); cursor: pointer; }
-.md-file-text { min-height: 28rem; font-size: var(--mat-fs-sm); }
+.mat-table td.mat-text-wrap > a.mat-table__name.md-fs-entry { display: flex; } /* also for a finger, where a link of a table is a block of its own height */
+.md-fs-tools { flex-wrap: wrap; max-width: 100%; }
+.md-file-text { height: calc(100dvh - 20rem); min-height: 16rem; font-size: var(--mat-fs-sm); }
 .md-file-preview { display: grid; place-items: center; }
 .md-file-preview img {
     max-width: 100%; max-height: 70vh; border-radius: var(--mat-radius); border: 1px solid var(--mat-border);
@@ -112,9 +129,14 @@
 .md-repo-list__item:hover { background: var(--mat-surface-2); text-decoration: none; }
 .md-repo-list__item.is-active { background: var(--mat-accent-soft-strong); color: var(--mat-accent-text); }
 
-/* Network map: networks left, containers right, a line per attachment; hovering a node lights its lines. */
-.md-netmap { padding: var(--mat-space-3); overflow-x: auto; }
-.md-netmap__svg { display: block; width: 100%; min-width: 640px; height: auto; }
+/* Network map: networks left, containers right, a line per attachment; hovering a node lights its lines. A narrow screen gets a list instead. */
+.md-netmap { padding: var(--mat-space-3); }
+.md-netmap__svg { display: block; width: 100%; height: auto; }
+.md-netmap-list { display: none; }
+@media (max-width: 720px) {
+  .md-netmap { display: none; }
+  .md-netmap-list { display: block; }
+}
 .md-netmap__edge { fill: none; stroke: var(--mat-border-strong); stroke-width: 1.5; }
 .md-netmap__node rect { fill: var(--mat-surface); stroke: var(--mat-border); stroke-width: 1.5; }
 .md-netmap__node--net rect { fill: var(--mat-accent-soft); stroke: var(--mat-accent); }
@@ -126,11 +148,32 @@
 .md-netmap__svg:has(.md-netmap__node:hover) .md-netmap__edge { opacity: .25; }
 .md-netmap__edge.is-lit { stroke: var(--mat-accent); stroke-width: 2.5; opacity: 1 !important; }
 /* ---- Lists and settings ---- */
-/* A GET form that fills a list's toolbar (search, filter, count) and sends itself on a change (js-autosubmit). */
+/* The form of the search page takes the width of its toolbar. */
 .md-toolbar-form { flex: 1 1 auto; min-width: 0; }
-/* A settings page of forms under the full-width tabs of the System area keeps the width of a narrow page. */
+/* The toolbar of a list (_Toolbar) on a phone: the search has the first row for itself, the count and the buttons share the second one. */
+@media (max-width: 480px) {
+  .md-toolbar > .mat-toolbar__search { flex-basis: 100%; }
+  .md-toolbar > .mat-toolbar__info { width: auto; order: 0; margin-right: auto; }
+  .md-toolbar__dir { display: none; }
+}
+/* The name of a row with its marks (Git, Update, tags) and a second line. On a phone the name's link covers the whole card, so the links of the marks
+   stand above it. */
+.md-name { min-width: 0; }
+.md-name > small { color: var(--mat-text-muted); font-weight: 400; }
+.md-name__line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1) var(--mat-space-2); }
+.md-name__marks { display: contents; }
+.md-name__marks > a { position: relative; z-index: 1; }
+/* A settings page of forms under the full-width tabs of the settings keeps the width of a narrow page. */
 .md-narrow { width: 100%; max-width: 48rem; }
+/* The chip under the title of a list that shows another environment than the switcher (_Layout). */
+.md-env-view { margin-top: var(--mat-space-3); }
+.md-env-view .mat-chip__x .mat-icon { font-size: 1rem; }
+/* A heading with the state of what the page shows beside it. */
+.md-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1) var(--mat-space-3); }
+.md-heading > h1 { min-width: 0; overflow-wrap: anywhere; }
 /* ---- Stacks, containers, logs, terminal ---- */
+/* The pill of a state and its small addition behind it: an uptime, an exit code (StatusPillTagHelper). */
+.md-status { display: inline-flex; align-items: center; gap: var(--mat-space-2); vertical-align: middle; white-space: nowrap; }
 /* RAM / CPU of a container or a stack: label, meter, value (UsageTagHelper). */
 .md-usage { display: flex; flex-direction: column; gap: var(--mat-space-1); min-width: 8rem; }
 .md-usage__row { display: grid; grid-template-columns: 2.2rem minmax(3rem, 1fr) 3rem; align-items: center; gap: var(--mat-space-2); font-size: var(--mat-fs-xs); }
@@ -140,8 +183,50 @@
 .md-usage--lg .md-usage__row { grid-template-columns: 2.5rem minmax(3rem, 1fr) auto; font-size: var(--mat-fs-sm); }
 .md-usage--lg .md-usage__v { min-width: 5.5rem; }
 
-/* Port tags: published ones link to the app. */
+/* A pill or tag that is a link keeps its size in a table on a touch screen too (the toolkit pads a link there); the pill brings its own target. */
+@media (pointer: coarse) { .mat-table td a:is(.mat-pill, .mat-tag):not(.mat-btn) { display: inline-flex; min-width: 0; margin-block: 0; padding-block: 0; } .mat-table td a.mat-tag:not(.mat-btn) { padding-block: 2px; } }
+/* Port tags: published ones link to the app. For a finger they keep their size; the room around them takes the tap too. */
 .md-ports { display: flex; flex-wrap: wrap; gap: var(--mat-space-1); }
+@media (pointer: coarse) {
+  .md-ports { gap: var(--mat-space-2); }
+  .mat-table td .md-ports > a.md-port-link { position: relative; display: inline-flex; min-width: 0; margin: 0; padding: 2px var(--mat-tag-pad-x, 8px); }
+  .md-port-link::after { content: ""; position: absolute; inset: -11px -4px; }
+}
+/* Nothing matches: no head of a table without a row under it. */
+[data-filter-empty]:not([hidden]) ~ .mat-table-wrap { display: none; }
+/* The containers that use something (_UsedBy). */
+.md-used-by { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1) var(--mat-space-2); }
+/* The command of a layer: longer than a line without a space in it. */
+.md-layer { overflow-wrap: anywhere; }
+.md-cell-image > .mat-truncate { display: block; max-width: 16rem; }
+/* A table with a tick per row on a phone: MatUi stacks every cell with its label there, which makes a card of one row as high as half the screen. Here the
+   tick stands left, the name and its state share the first line, the other cells flow in a muted one (the labels stay for screen readers) and the
+   actions stand at the end of the last one. */
+@media (max-width: 720px) {
+  .md-pick-table > tbody > tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--mat-space-3); }
+  .md-pick-table > tbody > tr:has(> td.mat-table__select) { padding-left: 52px; }
+  .md-pick-table > tbody > tr::after { content: ""; order: 2; flex: 0 0 100%; }
+  .md-pick-table > tbody > tr > td { order: 3; display: block; width: auto; min-width: 0; padding: 0; text-align: left; color: var(--mat-text-muted); font-size: var(--mat-fs-sm); }
+  .md-pick-table > tbody > tr > td::before { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .md-pick-table > tbody > tr > td.mat-table__select { position: absolute; top: 0; left: 0; width: 52px; height: 48px; display: grid; place-content: center; }
+  .md-pick-table > tbody > tr > td.mat-table__primary { order: 0; flex: 1 1 0; color: var(--mat-text); font-size: var(--mat-fs-md); font-weight: 600; overflow-wrap: anywhere; }
+  .md-pick-table > tbody > tr > td.md-pick-table__state { order: 1; }
+  .md-pick-table > tbody > tr > td.mat-group__cell { flex: 1 1 100%; }
+  /* More than a line together: the image fills its own beside the environment, the ports share the next one with the actions. */
+  .md-pick-table > tbody > tr > td.md-cell-image { flex: 1 1 60%; }
+  .md-pick-table > tbody > tr > td.md-pick-table__ports { flex: 1 1 41%; }
+  .md-pick-table > tbody > tr > td.md-cell-image > .mat-truncate { max-width: 100%; }
+  .md-pick-table > tbody > tr > td.mat-table__cell-actions { order: 4; width: auto; margin-left: auto; }
+  .md-pick-table > tbody > tr:not(:has(> td.md-pick-table__state)) > td.mat-table__cell-actions { order: 1; margin-block: -8px; }
+  .md-pick-table > tbody > tr > td.mat-table__cell-actions:not(:has(.mat-btn)) { display: none; }
+}
+/* A group whose heading is a row itself (the backup of a stack over the archives of its volumes): the name opens it, a row without a group lines up with it. */
+.md-group-row .mat-group__toggle { width: 100%; min-height: 0; padding: 0; }
+.md-group-row .mat-group__toggle:hover { background: none; color: var(--mat-accent-text); }
+.md-group-row .mat-group__chev { width: 1rem; }
+.md-group-row__alone { font-weight: 600; }
+.md-group-row > td > small, .md-group-row__alone { display: block; padding-left: calc(1rem + var(--mat-space-3)); }
+@media (max-width: 720px) { .md-pick-table > tbody > tr.md-group-row { padding: var(--mat-table-pad-y, var(--mat-space-3)) var(--mat-table-pad-x, var(--mat-space-4)); } }
 a.md-port-link { background: var(--mat-accent-soft); color: var(--mat-accent-text); text-decoration: none; }
 a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 
@@ -158,7 +243,8 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 /* Stack cards (Stacks, view Tiles): a card that opens to its containers. */
 .md-stacks { grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr)); align-items: start; }
 .md-stack { --mat-card-pad: var(--mat-space-4); }
-.md-stack__head { cursor: pointer; list-style: none; }
+.md-stack__head { cursor: pointer; list-style: none; align-items: flex-start; }
+.md-stack__head > .md-stack__chev { margin-top: 3px; }
 .md-stack__head::-webkit-details-marker { display: none; }
 .md-stack:not([open]) > .md-stack__head { border-bottom: 0; }
 .md-stack > .md-stack__head > .md-stack__chev { color: var(--mat-text-muted); transition: transform var(--mat-dur) var(--mat-ease); }
@@ -166,13 +252,15 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-stack__title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .md-stack__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-2); }
 .md-stack__title .mat-card__sub { display: inline-flex; align-items: center; gap: var(--mat-space-1); }
+.md-stack__title .mat-card__sub .mat-icon { width: 14px; height: 14px; }
 .md-stack > .mat-card__foot { flex-wrap: wrap; gap: var(--mat-space-2); }
-/* The actions of a card lie over the right end of its head (outside the summary, so no button sits inside the one that opens the card); an opened card
-   takes the whole row, so its containers get the width. */
-.md-stack-cell { position: relative; min-width: 0; }
+/* The actions of a card have a row of their own under it, in the same frame (outside the summary, so no button sits inside the one that opens the card,
+   and the name and its state have the whole width); an opened card takes the whole row of cards, so its containers get the width. */
+.md-stack-cell { display: grid; align-content: start; min-width: 0; border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); background: var(--mat-surface); box-shadow: var(--mat-shadow-1); }
 .md-stack-cell:has(> .md-stack[open]) { grid-column: 1 / -1; }
-.md-stack__head { padding-right: 11rem; }
-.md-stack__acts { position: absolute; top: var(--mat-space-3); right: var(--mat-space-4); }
+.md-stack-cell > .md-stack { border: 0; box-shadow: none; background: none; }
+.md-stack__acts { padding: 0 var(--mat-space-3) var(--mat-space-3); }
+.md-stack__acts > .md-acts { justify-content: flex-start; }
 .md-stack__svcs { display: flex; flex-wrap: wrap; gap: var(--mat-space-1) var(--mat-space-3); margin-top: var(--mat-space-1); font-size: var(--mat-fs-xs); color: var(--mat-text-muted); }
 .md-svc { display: inline-flex; align-items: center; gap: 6px; }
 .md-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mat-text-muted); flex: none; }
@@ -180,11 +268,6 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-dot--warn { background: var(--mat-warning); }
 .md-dot--error { background: var(--mat-danger); }
 .md-dot--off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--mat-text-muted); }
-@media (max-width: 599px) {
-  .md-stack__head { padding-right: var(--mat-card-pad); padding-bottom: calc(var(--mat-control-h-sm) + var(--mat-space-4)); }
-  .md-stack__acts { top: auto; }
-  .md-stack-cell > .md-stack:not([open]) + .md-stack__acts { bottom: var(--mat-space-3); }
-}
 
 /* The containers of a stack as rows: name and image, state, ports, usage, actions (in a stack card and the opened row of the list). */
 .md-crows { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(10rem, 1.4fr) auto minmax(6rem, 1fr) auto auto; column-gap: var(--mat-space-4); }
@@ -199,19 +282,24 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 @media (max-width: 899px) {
   .md-crows { grid-template-columns: minmax(0, 1fr) auto auto; }
   .md-crow > .md-ports, .md-crow > .md-crow__usage { display: none; }
-
 }
 
-/* The actions of a row or a card (_ContainerActions, _StackActions): forms take no box of their own. Green is the start of something, red its stop. */
+/* The actions of a row or a card (_ContainerActions, _StackActions): forms take no box of their own. Green is the start of something; its stop is quiet
+   until the mouse or the focus is on it, so red stays the colour of what is broken. */
 .md-acts { display: flex; align-items: center; justify-content: flex-end; gap: var(--mat-space-1); flex-wrap: nowrap; }
 .md-acts > form { display: contents; }
 .mat-btn.md-btn--go { background: var(--mat-success-text); border-color: var(--mat-success-text); color: var(--mat-surface); }
 .mat-btn.md-btn--go:hover { background: color-mix(in srgb, var(--mat-success-text) 85%, var(--mat-text)); border-color: color-mix(in srgb, var(--mat-success-text) 85%, var(--mat-text)); }
+.md-btn--stop:hover, .md-btn--stop:focus-visible { color: var(--mat-danger-text); }
+/* In a card of the list on a phone the row of actions starts further left, for buttons without a frame; the green one has one. */
+@media (max-width: 720px) { .mat-table .md-acts > form:first-child > .md-btn--go { margin-left: var(--mat-space-3); } }
 
 /* Stacks list: the button that opens a row to its containers, and that row. */
 .md-row-toggle .mat-icon { transition: transform var(--mat-dur) var(--mat-ease); }
 .md-row-toggle[aria-expanded="true"] .mat-icon { transform: rotate(90deg); }
 .mat-table tr.md-stack-detail > td { background: var(--mat-surface-2); }
+.mat-table tr[hidden] + tr.md-stack-detail { display: none; }
+@media (max-width: 720px) { .md-row-toggle, .mat-table tr.md-stack-detail { display: none; } }
 
 /* Code editor (matdock.js): a transparent textarea over a highlighted copy of its text; both share font and padding. The copy
    leaves out the textarea's scrollbars (fit() sets its right and bottom), so both scroll exactly as far. */
@@ -248,11 +336,14 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-log__dot { width: 9px; height: 9px; border-radius: 50%; background: var(--mat-text-faint); }
 .md-log__live.is-live .md-log__dot { background: var(--mat-success); animation: md-pulse 1.6s infinite; }
 @keyframes md-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--mat-success) 55%, transparent); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
-.md-log__search { flex: 0 1 12rem; min-width: 8rem; }
+.md-log__search { flex: 0 1 16rem; min-width: 8rem; }
+.md-log .mat-check { align-items: center; }
+.md-log .mat-check input { margin: 0; }
+.md-log__found { display: flex; align-items: center; }
+.md-log__found[hidden] { display: none; }
+.md-log__frame { position: relative; }
+.md-log__newest { position: absolute; right: var(--mat-space-5); bottom: var(--mat-space-5); box-shadow: var(--mat-shadow-2); }
 .md-log__matches { min-width: 3.5rem; text-align: center; font-variant-numeric: tabular-nums; }
-.md-log__status { font-size: var(--mat-fs-xs); color: var(--mat-text-muted); }
-.md-log__status.is-live { color: var(--mat-success-text); }
-.md-log__status.is-error { color: var(--mat-danger-text); }
 .md-log__pane { min-height: 16rem; max-height: 70vh; overflow: auto; padding: var(--mat-space-3) var(--mat-space-4); background: var(--mat-surface); border: 1px solid var(--mat-border); border-radius: var(--mat-radius-lg); box-shadow: var(--mat-shadow-1); }
 .md-log__lines { font-family: var(--mat-mono); font-size: var(--mat-fs-xs); line-height: 1.5; }
 .md-log__line { white-space: pre; }
@@ -270,16 +361,17 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-actions > form > .mat-btn { order: 1; }
 .md-actions > form > .mat-btn--primary { order: 0; }
 .md-actions > form > .mat-btn--danger { order: 3; }
+/* The buttons that stay in sight at the end of a long form in a card: they lie on the card, not on the page. */
+.md-form-bar { z-index: 2; margin-inline: calc(var(--mat-card-pad, var(--mat-space-6)) * -1); padding-inline: var(--mat-card-pad, var(--mat-space-6)); background: var(--mat-surface); }
+/* On a phone they take less room, so the actions of a page fit in one line and a bar does not cover the form. */
+@media (max-width: 720px) {
+  .md-actions, .md-form-bar { gap: var(--mat-space-2); }
+  .md-actions .mat-btn:not(.mat-btn--icon), .md-form-bar .mat-btn { padding-inline: var(--mat-space-3); }
+  .md-form-bar .mat-btn > .mat-icon, .md-form-bar > .mat-btn-row__spacer { display: none; }
+}
+@media (max-width: 600px) { .md-form-bar { margin-inline: calc(var(--mat-card-pad, var(--mat-space-5)) * -1); padding-inline: var(--mat-card-pad, var(--mat-space-5)); } }
 
-/* The many actions of a stack row wrap onto a second line instead of pushing the table wider than the page. */
-.mat-table td.md-cell-wrap { white-space: normal; }
-.md-actions-wrap { flex-wrap: wrap; width: calc(5 * (var(--mat-control-h-sm) + var(--mat-space-1))); }
-@media (max-width: 720px) { .md-actions-wrap { width: auto; justify-content: flex-start; } }
-
-/* A small inline add/pull form in a toolbar or actions row (image pull). */
-.md-inline-form { display: flex; align-items: center; gap: var(--mat-space-2); }
-
-/* Stack updates: the image MatDock runs for a service, beside the compose file's own. */
+/* A field with its button in one line: a value to copy, the new name of an image. */
 .md-image-form { display: flex; align-items: center; gap: var(--mat-space-1); margin-top: var(--mat-space-1); }
 .md-image-input { flex: 1 1 10rem; min-width: 10rem; }
 
@@ -292,19 +384,20 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 /* The notice while the connection is lost: it stays in view at the top of the content. */
 .md-offline { position: sticky; top: 0; z-index: 5; margin-bottom: var(--mat-space-4); }
 .md-output--tall { max-height: 40rem; }
-.md-limits { margin-top: var(--mat-space-5); padding-top: var(--mat-space-4); border-top: 1px solid var(--mat-border); }
-.md-connect-ip { max-width: 14rem; }
-.md-scale-input { width: 5rem; }
 
-/* Deploy console (a running operation) and the deploy options of the stack editor. */
+/* Deploy console (a running operation). */
 .md-console__pane { min-height: 6rem; max-height: 28rem; }
-.md-deploy-options > summary { display: flex; align-items: center; gap: var(--mat-space-2); cursor: pointer; font-weight: 600; }
-.md-deploy-options > .mat-checks { margin-top: var(--mat-space-3); }
 
 /* The live checks and the secrets of the stack editor. */
 .md-lint { display: flex; flex-direction: column; gap: var(--mat-space-2); padding: var(--mat-space-3); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); background: var(--mat-surface-2); }
 .md-lint__head, .md-secrets__head { display: flex; align-items: center; gap: var(--mat-space-2); flex-wrap: wrap; }
-.md-lint__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--mat-space-1); max-height: 16rem; overflow: auto; }
+.md-lint__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--mat-space-1); }
+/* On a phone the page scrolls, not a list in it. */
+@media (min-width: 721px) {
+  .md-lint__list { max-height: 16rem; overflow: auto; }
+  .md-lint__item > .mat-pill { min-width: 6.5rem; }
+  .md-lint__line { min-width: 5rem; justify-content: flex-start; }
+}
 .md-lint__item { display: flex; align-items: center; gap: var(--mat-space-2); flex-wrap: wrap; font-size: var(--mat-fs-sm); }
 .md-lint__text { flex: 1 1 16rem; }
 .md-secrets { display: flex; flex-direction: column; gap: var(--mat-space-2); }
@@ -316,13 +409,12 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 /* The commit a Git stack runs, beside its "Sync now". */
 .md-git-state { display: flex; align-items: center; gap: var(--mat-space-2); flex-wrap: wrap; }
 
-/* The icon of a stack in its editor: preview, toolkit icon, app logo, upload. */
-.md-icon-pick { display: flex; align-items: center; gap: var(--mat-space-2); flex-wrap: wrap; }
+/* The icon of a stack in its editor: preview, and behind "Change" the toolkit icon, app logo, upload. */
+.md-icon-pick:not([hidden]) { display: flex; align-items: center; gap: var(--mat-space-2); flex-wrap: wrap; }
 .md-icon-pick__preview { display: inline-grid; place-items: center; width: 34px; height: 34px; border: 1px dashed var(--mat-border); border-radius: var(--mat-radius); }
 .md-icon-pick__logo { flex: 0 1 12rem; min-width: 8rem; }
 
 /* A tag's inline rename and colour forms in System > Tags. */
-.md-tag-rename { display: flex; align-items: center; gap: var(--mat-space-1); }
 
 /* The time editor (_CronEditor, cron-editor.js): how often, the time and days, the next runs. */
 .md-cron { display: flex; flex-direction: column; gap: var(--mat-space-3); }
@@ -371,6 +463,8 @@ a.md-port-link:hover { background: var(--mat-accent-soft-strong); }
 .md-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .md-devices > li { display: flex; align-items: center; gap: var(--mat-space-2); padding: var(--mat-space-2) 0; border-top: 1px solid var(--mat-border); }
 .md-devices > li > small { margin-left: auto; }
+/* A line of the updates of a stack: the pill and what changes. */
+.md-update { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mat-space-1) var(--mat-space-2); }
 .md-update-blocked { font-family: var(--mat-font); white-space: normal; }
 /* A pill that carries its own icon (Used, OK, Active …) does not draw the dot as well: one sign per state. */
 .mat-pill:has(> .mat-icon)::before { content: none; }

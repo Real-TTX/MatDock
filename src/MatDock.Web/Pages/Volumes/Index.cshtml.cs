@@ -1,6 +1,9 @@
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Core.Volumes;
+using MatDock.Web.Controls;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Caching.Memory;
@@ -9,18 +12,23 @@ namespace MatDock.Web.Pages.Volumes;
 
 public class IndexModel : PageModel
 {
-    private static readonly StringComparison Ic = StringComparison.OrdinalIgnoreCase;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
 
     private readonly EnvironmentService _environmentService;
     private readonly IEnvironmentConnectionService _connectionService;
+    private readonly VolumeInventory _inventory;
+    private readonly HostReadings _readings;
     private readonly IMemoryCache _cache;
 
     public IndexModel(
         EnvironmentService environmentService,
         IEnvironmentConnectionService connectionService,
+        VolumeInventory inventory,
+        HostReadings readings,
         IMemoryCache cache)
     {
+        _inventory = inventory;
+        _readings = readings;
         _environmentService = environmentService;
         _connectionService = connectionService;
         _cache = cache;
@@ -45,11 +53,31 @@ public class IndexModel : PageModel
 
     public List<DockerEnvironment> Environments { get; private set; } = new();
     public List<VolumeRow> Rows { get; private set; } = new();
-    public List<(string Environment, string Message)> Errors { get; private set; } = new();
+    public List<HostError> Errors { get; private set; } = new();
 
-    public sealed record VolumeRow(DockerEnvironment Environment, DockerVolume Volume, bool Unused);
+    public ToolbarModel Toolbar { get; private set; } = null!;
 
-    private sealed record CachedVolumes(IReadOnlyList<DockerVolume> Volumes, IReadOnlyCollection<string> Unused, string? Error);
+    public sealed record VolumeRow(DockerEnvironment Environment, VolumeInfo Volume)
+    {
+        public DateTime? CreatedAt { get; } = UserClock.DockerTime(Volume.CreatedAt);
+
+        /// <summary>Where its data is: on the host, a share or a folder; the driver of a plugin.</summary>
+        public string Kind { get; } = Volume.Settings.Kind switch
+        {
+            VolumeKind.Local => "Local",
+            VolumeKind.Nfs => "NFS",
+            VolumeKind.Smb => "SMB",
+            VolumeKind.Folder => "Folder",
+            _ => Volume.Driver,
+        };
+    }
+
+    private sealed record CachedVolumes(IReadOnlyList<VolumeInfo> Volumes, string? Error);
+
+    private static readonly IReadOnlyList<SortChoice<VolumeRow>> SortChoices = ListView.Sorts<VolumeRow>(
+        ("Name", r => r.Volume.Name),
+        ("Size", r => r.Volume.SizeBytes),
+        ("Created", r => r.CreatedAt));
 
     /// <summary>Deletes the ticked volumes (admins); docker refuses one that a container mounts, and it is named in the answer.</summary>
     public async Task<IActionResult> OnPostBulkAsync(string? bulkAction, List<string>? ids)
@@ -62,7 +90,7 @@ public class IndexModel : PageModel
         var ct = HttpContext.RequestAborted;
         var environments = (await _environmentService.GetEnabledAsync(ct)).ToDictionary(e => e.Id);
         var results = new List<(string Name, bool Ok, string Message)>();
-        foreach (var (envId, name) in MatDock.Web.Support.Bulk.Parse(ids))
+        foreach (var (envId, name) in Bulk.Parse(ids))
         {
             var result = environments.TryGetValue(envId, out var env)
                 ? await _connectionService.RemoveVolumesAsync(_environmentService.BuildSettings(env), [name], ct)
@@ -70,14 +98,14 @@ public class IndexModel : PageModel
             results.Add((name, result.Success, result.Detail));
         }
 
-        (StatusMessage, IsError) = MatDock.Web.Support.Bulk.Summary("Delete", results);
-        return RedirectToPage(new { EnvId, Q, Status, Refresh = true });
+        (StatusMessage, IsError) = Bulk.Summary("Delete", results);
+        return RedirectToPage(new { Refresh = true });
     }
 
     public async Task OnGetAsync()
     {
         // The environment is chosen globally (sidebar dropdown / cookie); 0 = all.
-        EnvId = MatDock.Web.Support.EnvSelection.Resolve(HttpContext) ?? 0;
+        EnvId = EnvSelection.Resolve(HttpContext) ?? 0;
 
         // Deactivated environments are excluded (not queried, not shown in the picker).
         Environments = await _environmentService.GetEnabledAsync(HttpContext.RequestAborted);
@@ -86,20 +114,19 @@ public class IndexModel : PageModel
         if (EnvId > 0 && Environments.All(e => e.Id != EnvId))
         {
             EnvId = 0;
-            MatDock.Web.Support.EnvSelection.Clear(HttpContext);
+            EnvSelection.Clear(HttpContext);
         }
 
         var targets = (EnvId > 0 ? Environments.Where(e => e.Id == EnvId) : Environments).ToList();
-        var prepared = targets.Select(e => (Env: e, Settings: _environmentService.BuildSettings(e))).ToList();
 
         // Limit concurrent SSH connections so opening the page never triggers an auth storm / lockout.
         using var gate = new SemaphoreSlim(4);
-        var tasks = prepared.Select(async p =>
+        var tasks = targets.Select(async env =>
         {
-            var cacheKey = $"volumes:{p.Env.Id}";
+            var cacheKey = $"volumes:{env.Id}";
             if (!Refresh && _cache.TryGetValue(cacheKey, out CachedVolumes? cached) && cached is not null)
             {
-                return (p.Env, cached);
+                return (env, cached);
             }
 
             await gate.WaitAsync(HttpContext.RequestAborted);
@@ -108,16 +135,15 @@ public class IndexModel : PageModel
                 CachedVolumes entry;
                 try
                 {
-                    var (volumes, unused) = await _connectionService.ListVolumesWithUsageAsync(p.Settings, HttpContext.RequestAborted);
-                    entry = new CachedVolumes(volumes, unused, null);
+                    entry = new CachedVolumes(await _inventory.ListAsync(env, sizes: false, HttpContext.RequestAborted, helpers: false), null);
                 }
                 catch (Exception ex)
                 {
-                    entry = new CachedVolumes(Array.Empty<DockerVolume>(), Array.Empty<string>(), ex.Message);
+                    entry = new CachedVolumes([], ex.Message);
                 }
 
                 _cache.Set(cacheKey, entry, CacheTtl);
-                return (p.Env, entry);
+                return (env, entry);
             }
             finally
             {
@@ -126,42 +152,41 @@ public class IndexModel : PageModel
         });
 
         var results = await Task.WhenAll(tasks);
+        var sizes = (await Task.WhenAll(targets.Select(async env => (env.Id, Sizes: await _readings.VolumeSizesAsync(env, HttpContext.RequestAborted)))))
+            .ToDictionary(s => s.Id, s => s.Sizes);
 
         var rows = new List<VolumeRow>();
         foreach (var (env, entry) in results)
         {
             if (entry.Error is not null)
             {
-                Errors.Add((env.Name, entry.Error));
+                Errors.Add(new HostError(env.Id, env.Name, entry.Error));
                 continue;
             }
 
-            var unused = entry.Unused as IReadOnlySet<string> ?? new HashSet<string>(entry.Unused, StringComparer.Ordinal);
-            rows.AddRange(entry.Volumes.Select(v => new VolumeRow(env, v, unused.Contains(v.Name))));
+            rows.AddRange(entry.Volumes.Select(v => new VolumeRow(env, v with { SizeBytes = sizes[env.Id].GetValueOrDefault(v.Name) })));
         }
 
-        if (!string.IsNullOrWhiteSpace(Q))
+        var status = Status?.ToLowerInvariant();
+        var matching = rows.Where(r => status switch
         {
-            var s = Q.Trim();
-            rows = rows.Where(r =>
-                r.Volume.Name.Contains(s, Ic) ||
-                r.Volume.Driver.Contains(s, Ic) ||
-                (r.Volume.Mountpoint ?? string.Empty).Contains(s, Ic) ||
-                r.Environment.Name.Contains(s, Ic)).ToList();
-        }
-
-        if (string.Equals(Status, "unused", Ic))
+            "used" => r.Volume.InUse,
+            "unused" => !r.Volume.InUse,
+            _ => true,
+        });
+        var sort = ListView.Read(Request, SortChoices);
+        Rows = ListView.Order(matching.OrderBy(r => r.Volume.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Environment.Name, StringComparer.OrdinalIgnoreCase), SortChoices, sort).ToList();
+        Toolbar = new ToolbarModel(HttpContext)
         {
-            rows = rows.Where(r => r.Unused).ToList();
-        }
-        else if (string.Equals(Status, "used", Ic))
-        {
-            rows = rows.Where(r => !r.Unused).ToList();
-        }
-
-        Rows = rows
-            .OrderBy(r => r.Environment.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.Volume.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+            Id = "volumes",
+            Noun = "volume",
+            Search = Q,
+            FilterList = "#volume-list",
+            Filters = [new("Status", "Status", [new("used", "In use"), new("unused", "Unused")], status)],
+            Sorts = ListView.Options(SortChoices),
+            Sort = sort,
+            Total = rows.Count,
+            Matching = Rows.Count,
+        };
     }
 }

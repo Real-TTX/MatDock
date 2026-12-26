@@ -1,7 +1,7 @@
 // The pictures of the README (docs/images) from a throwaway demo installation with real Docker engines: scripts/readme-shots.sh sets it up
 // (two docker:dind hosts homelab and office, a restic REST server nas, MatDock in Development, the tunnel to 127.0.0.1:4456) and runs this file:
 //   node readme-shots.js seed [base]    the demo: the user Alex Weber, the environments, the stacks of tests/e2e/demo/<environment>/<stack>.yml,
-//                                       the target "NAS (restic)", schedules, a backup, a scan of an image, an update rule, a restart in the activity
+//                                       the target "NAS (restic)", templates, schedules, backups, an update rule, a restart in the activity
 //   node readme-shots.js shots [base]   every picture (MATOS_SHOTS_ONLY=name,name; MATOS_SHOTS_DIR another folder)
 // The browser is Playwright's headless shell (never Edge or Chrome on Windows), --lang=en-GB, 1360 x 900 at 2x (a phone 390 x 844).
 // The account is the test account admin@example.com / Start12345; the API key is the throwaway key of the demo (scripts/readme-shots.sh).
@@ -144,7 +144,60 @@ async function seed(browser) {
     }
   }
   await page.context().close();
+  await lists(browser);
   await extras(browser);
+}
+
+// fills the form of a page by field name (also the fields another choice hides) and saves it
+async function saveForm(page, url, values) {
+  await visit(page, url);
+  await page.evaluate(entries => {
+    for (const [name, value] of entries) {
+      for (const field of document.getElementsByName('Input.' + name)) {
+        if (field.type === 'hidden' && typeof value === 'boolean') { continue; }
+        if (field.type === 'checkbox') { field.checked = value; } else { field.value = value; }
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+  }, Object.entries(values));
+  // the editor of the time writes the hidden field itself: a cron line goes in as the person types it
+  if (values.Cron) {
+    await page.locator('[data-cron-mode=custom]').click();
+    await page.locator('[data-cron-text]').fill(values.Cron);
+  }
+  await Promise.all([page.waitForLoadState('load'), page.locator('button[type=submit]', { hasText: 'Save' }).first().click()]);
+  await sleep(500);
+}
+
+// the templates and the schedules (each only once)
+async function lists(browser) {
+  await signIn(browser);
+  const page = await newPage(browser);
+  const templates = [
+    ['Gitea', 'Development', 'Lightweight Git hosting with issues and pull requests', 'gitea/gitea:1.22', 3000],
+    ['Jellyfin', 'Media', 'Media server for films, series and music', 'jellyfin/jellyfin:latest', 8096],
+    ['Nextcloud', 'Office', 'Files, calendars and contacts for the whole team', 'nextcloud:30', 8080],
+    ['Paperless-ngx', 'Office', 'Scan, OCR and search a document archive', 'ghcr.io/paperless-ngx/paperless-ngx:latest', 8000],
+    ['Uptime Kuma', 'Monitoring', 'Self-hosted monitoring and status pages', 'louislam/uptime-kuma:1', 3001],
+    ['Vaultwarden', 'Security', 'Password manager compatible with Bitwarden clients', 'vaultwarden/server:latest', 8222],
+  ];
+  const has = async (url, name) => { await visit(page, url); return (await page.locator('main').innerText()).includes(name); };
+  for (const [Name, Category, Description, image, port] of templates) {
+    if (await has('/Apps', Name)) { continue; }
+    await saveForm(page, '/Apps/Edit', { Name, Category, Description, ComposeYaml: `services:\n  app:\n    image: ${image}\n    restart: unless-stopped\n    ports:\n      - "${port}:${port}"\n` });
+  }
+  const schedules = [
+    { Name: 'Crash alarm', Action: 'Notify', Trigger: 'Event', Event: 'ContainerDied' },
+    { Name: 'Host over a limit', Action: 'Notify', Trigger: 'Event', Event: 'HostThreshold' },
+    { Name: 'Nightly stack backups', Action: 'BundleBackup', Trigger: 'Cron', Cron: 'CRON_TZ=Europe/Berlin 0 2 * * *', RetentionCount: '7' },
+    { Name: 'Prune dangling images', Action: 'PruneImages', Trigger: 'Cron', Cron: 'CRON_TZ=Europe/Berlin 0 5 * * 0' },
+    { Name: 'Vulnerability scan', Action: 'ScanImages', Trigger: 'Cron', Cron: 'CRON_TZ=Europe/Berlin 0 4 * * 1', NotifyOnResult: true },
+    { Name: 'Weekly image updates', Action: 'UpdateStacks', Trigger: 'Cron', Cron: 'CRON_TZ=Europe/Berlin 0 5 * * 6', UpdateApply: false },
+  ];
+  for (const schedule of schedules) {
+    if (!(await has('/Schedules', schedule.Name))) { await saveForm(page, '/Schedules/Edit', { ...schedule, Enabled: true }); }
+  }
+  await page.context().close();
 }
 
 // what the activity, the updates and the dashboard show: the rules of the update management, a look for updates, a restart by the person
@@ -180,14 +233,20 @@ async function shots(browser) {
     ['environments', '/Environments'],
     ['volumes', '/Volumes'],
     ['backups-targets', '/Backups/Targets'],
+    ['apps', '/Apps'],
+    ['schedules', '/Schedules'],
     ['updates', '/Updates'],
     ['activity', '/Settings/Activity'],
   ];
   // what a scene does before its picture
   const before = {
     // the gitea row open to its db and gitea containers
-    stacks: p => p.locator('[data-toggle-row][aria-label="Show the containers of gitea"]').first().click(),
-    'backups-targets': async p => { await p.locator('a, button', { hasText: NAS.name }).first().click(); await p.waitForLoadState('networkidle').catch(() => {}); },
+    stacks: p => p.locator('[data-toggle-row][aria-label="Containers of gitea"]').first().click(),
+    // the archives of the NAS: its line on the tab "Targets" leads there
+    'backups-targets': async p => {
+      const nas = (await api('GET', '/backup-targets') || []).find(t => t.name === NAS.name);
+      if (nas) { await visit(p, '/Backups/Targets?targetId=' + nas.id); }
+    },
   };
   for (const [name, url] of scenes) {
     if (!wanted(name)) { continue; }
@@ -241,13 +300,20 @@ async function shots(browser) {
     await shot(page, 'mobile-containers');
     await page.context().close();
   }
+  if (wanted('mobile-nav')) {
+    const page = await newPage(browser, PHONE);
+    await visit(page, '/');
+    await page.locator('[data-nav-toggle]').click();
+    await shot(page, 'mobile-nav');
+    await page.context().close();
+  }
 }
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch({ ...launchTarget(), headless: true, args: ['--lang=en-GB'] });
   try {
-    if (PHASE === 'seed') { await seed(browser); } else if (PHASE === 'extras') { await extras(browser); } else { await shots(browser); }
+    if (PHASE === 'seed') { await seed(browser); } else if (PHASE === 'lists') { await lists(browser); } else if (PHASE === 'extras') { await extras(browser); } else { await shots(browser); }
   } finally {
     await browser.close();
   }

@@ -47,10 +47,10 @@ public class SelfUpdateTests
             var environments = new EnvironmentService(Db.Context, secrets, connection, options);
             var registries = new MatDock.Core.Registries.RegistryService(Db.Context, secrets,
                 new MatDock.Core.Registries.RegistryApiClient(new TestHttpFactory(), NullLogger<MatDock.Core.Registries.RegistryApiClient>.Instance));
-            Stacks = new StackService(Db.Context, Hosts, environments, new MatDock.Core.Git.GitCredentialService(Db.Context, secrets),
-                new MatDock.Core.Git.GitRepositoryService(NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance), registries,
-                new NoopScheduleEventBus(), options, NullLogger<StackService>.Instance, new DeploymentHistory(Db.Context, NullLogger<DeploymentHistory>.Instance), Self);
             Containers = new ContainerService(Hosts, environments, options, NullLogger<ContainerService>.Instance, Self);
+            Stacks = new StackService(Db.Context, Hosts, environments, new MatDock.Core.Git.GitCredentialService(Db.Context, secrets),
+                new MatDock.Core.Git.GitRepositoryService(NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance), registries, Containers,
+                new NoopScheduleEventBus(), options, NullLogger<StackService>.Instance, new DeploymentHistory(Db.Context, NullLogger<DeploymentHistory>.Instance), Self);
             Updates = new UpdateService(Containers, connection, environments, registries, Stacks, null!, new UpdateCheckCache(), Db.Context, NullLogger<UpdateService>.Instance);
 
             Env = new DockerEnvironment { Name = "home", ConnectionType = type, Host = "nas", Username = "me", Status = EnvironmentStatus.Online, IsEnabled = true };
@@ -154,7 +154,7 @@ public class SelfUpdateTests
 
         // MatDock's image by the reference it was started from (after a pull the old one is dangling), its id only when that is gone
         Assert.Contains("img=$(docker inspect -f \"{{.Config.Image}}\" " + SelfId + "); docker image inspect \"$img\" > /dev/null 2>&1 || img=$(docker inspect -f \"{{.Image}}\" " + SelfId + ");", fragment);
-        Assert.Contains("docker run -d --rm --name matdock-self-update --no-healthcheck --volumes-from " + SelfId + " $envargs --entrypoint sh \"$img\" -c ", fragment);
+        Assert.Contains("docker run -d --rm --label matdock.helper=1 --name matdock-self-update --no-healthcheck --volumes-from " + SelfId + " $envargs --entrypoint sh \"$img\" -c ", fragment);
         // compose waits until this MatDock answered, writes what it said and its exit code beside the files; a failure starts the old container again
         Assert.Contains("sleep 5; cd \\\"\\$0\\\" && docker compose \\\"\\$@\\\" up -d --remove-orphans > .matdock-self-update.log 2>&1; rc=\\$?; ", fragment);
         Assert.Contains("[ \\$rc -eq 0 ] || docker start " + SelfId + " >> .matdock-self-update.log 2>&1; echo \\$rc > .matdock-self-update.exit", fragment);

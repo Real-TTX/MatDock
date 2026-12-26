@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Html;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 
 namespace MatDock.Web.Controls;
@@ -7,6 +9,10 @@ namespace MatDock.Web.Controls;
 public sealed class TableFrameContext
 {
     public IHtmlContent? Toolbar { get; set; }
+
+    /// <summary>The toolbar brings its own frame, its chips and its dialogs (<c>_Toolbar</c>).</summary>
+    public bool ToolbarFramed { get; set; }
+
     public IHtmlContent? Body { get; set; }
     public IHtmlContent? Pagination { get; set; }
     public IHtmlContent? Actions { get; set; }
@@ -19,7 +25,7 @@ public sealed class TableFrameContext
 /// actions spaced apart). Multiple frames can live on one page.
 /// <code>
 /// &lt;mat-table&gt;
-///   &lt;mat-table-toolbar&gt; … search / filters / sort … &lt;/mat-table-toolbar&gt;
+///   &lt;mat-table-toolbar model="@Model.Toolbar" /&gt;   (search, filter, sort: _Toolbar; or its own content)
 ///   &lt;mat-table-body&gt; &lt;table&gt; … &lt;/table&gt; &lt;/mat-table-body&gt;
 ///   &lt;mat-table-pagination&gt; &lt;pagination model="@Model.Pagination" /&gt; &lt;/mat-table-pagination&gt;
 ///   &lt;mat-table-actions&gt; … buttons … &lt;/mat-table-actions&gt;
@@ -43,7 +49,11 @@ public sealed class TableFrameTagHelper : TagHelper
 
         var builder = new HtmlContentBuilder();
 
-        if (frame.Toolbar is not null)
+        if (frame.ToolbarFramed)
+        {
+            builder.AppendHtml(frame.Toolbar!);
+        }
+        else if (frame.Toolbar is not null)
         {
             builder.AppendHtml("<div class=\"mat-toolbar\" role=\"toolbar\">").AppendHtml(frame.Toolbar).AppendHtml("</div>");
         }
@@ -99,8 +109,29 @@ public abstract class TableSlotTagHelper : TagHelper
 }
 
 [HtmlTargetElement("mat-table-toolbar", ParentTag = "mat-table")]
-public sealed class TableToolbarTagHelper : TableSlotTagHelper
+public sealed class TableToolbarTagHelper(IHtmlHelper html) : TableSlotTagHelper
 {
+    /// <summary>The shared toolbar of a list (<c>_Toolbar</c>); without it the slot's own content stands in the frame of a toolbar.</summary>
+    public ToolbarModel? Model { get; set; }
+
+    [HtmlAttributeNotBound]
+    [ViewContext]
+    public ViewContext ViewContext { get; set; } = default!;
+
+    public override async Task ProcessAsync(TagHelperContext context, TagHelperOutput output)
+    {
+        if (Model is not null && context.Items.TryGetValue(typeof(TableFrameContext), out var raw) && raw is TableFrameContext frame)
+        {
+            ((IViewContextAware)html).Contextualize(ViewContext);
+            frame.Toolbar = await html.PartialAsync("_Toolbar", Model);
+            frame.ToolbarFramed = true;
+            output.SuppressOutput();
+            return;
+        }
+
+        await base.ProcessAsync(context, output);
+    }
+
     protected override void Assign(TableFrameContext frame, IHtmlContent content) => frame.Toolbar = content;
 }
 

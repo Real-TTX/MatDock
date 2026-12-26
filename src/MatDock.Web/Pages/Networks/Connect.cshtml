@@ -1,0 +1,44 @@
+@page
+@model MatDock.Web.Pages.Networks.ConnectModel
+@{
+    ViewData["Title"] = "Connect container";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)>
+    {
+        ("Networks", EnvSelection.List(HttpContext, "/Networks", Model.EnvId)),
+        (Model.Network, Model.DetailUrl),
+    };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <input type="hidden" name="envId" value="@Model.EnvId" />
+            <input type="hidden" name="network" value="@Model.Network" />
+
+            <div class="mat-form__grid">
+                <mat-field label="Container" asp-for="Container" required="true">
+                    <select asp-for="Container" class="mat-select" required>
+                        <option value="">Choose a container</option>
+                        @foreach (var c in Model.Containers)
+                        {
+                            <option value="@c.Name">@c.Name@(c.IsRunning ? null : c.IsPaused ? " (paused)" : " (stopped)")</option>
+                        }
+                    </select>
+                </mat-field>
+                <mat-field label="Fixed IP address" asp-for="Ip" hint="Empty: Docker picks one.">
+                    <input asp-for="Ip" class="mat-input mat-mono" spellcheck="false" autocomplete="off" />
+                </mat-field>
+                <mat-field label="Aliases" asp-for="Aliases" hint="More names of the container on this network, with a comma between.">
+                    <input asp-for="Aliases" class="mat-input mat-mono" spellcheck="false" autocomplete="off" />
+                </mat-field>
+            </div>
+
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Connect</span></button>
+                <a href="@Model.DetailUrl" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

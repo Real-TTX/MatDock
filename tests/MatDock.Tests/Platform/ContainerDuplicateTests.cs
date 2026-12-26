@@ -283,22 +283,43 @@ public sealed class ContainerDuplicateTests : IClassFixture<ContainerDuplicateTe
     }
 
     [Fact]
-    public async Task The_limits_form_runs_docker_update()
+    public async Task The_edit_page_shows_the_present_values_and_sends_only_what_changed()
     {
         var browser = await AdminAsync();
-        var page = await (await browser.GetAsync($"/Containers/ContainerDetail?envId={_site.EnvId}&id=appid0000001")).Content.ReadAsStringAsync();
-        _site.App.Hosts.Commands.Clear();
+        var url = $"/Containers/Edit?envId={_site.EnvId}&id=appid0000001";
+        var page = await (await browser.GetAsync(url)).Content.ReadAsStringAsync();
+        UiTests.AssertToolkitRules(url, page);
+        Assert.Matches("name=\"Name\"[^>]*value=\"app\"", page);
+        Assert.Matches("name=\"Memory\"[^>]*value=\"1g\"", page);
+        Assert.Matches("name=\"Cpus\"[^>]*value=\"0.5\"", page);
+        Assert.Matches("<option[^>]*selected[^>]*>unless-stopped<", page);
 
-        await browser.PostAsync($"/Containers/ContainerDetail?envId={_site.EnvId}&id=appid0000001&handler=Limits", new FormUrlEncodedContent(new Dictionary<string, string>
+        async Task<(HttpStatusCode Status, List<string> Changes)> SaveAsync(string memory, string cpus, string restart)
         {
-            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
-            ["envId"] = _site.EnvId.ToString(),
-            ["id"] = "appid0000001",
-            ["memory"] = "2g",
-            ["cpus"] = "1,5",
-            ["restart"] = "",
-        }));
+            _site.App.Hosts.Commands.Clear();
+            var response = await browser.PostAsync(url, new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page), ["Name"] = "app", ["Memory"] = memory, ["Cpus"] = cpus, ["Restart"] = restart,
+            }));
+            return (response.StatusCode, _site.App.Hosts.Commands.Where(c => c.Contains(" update ", StringComparison.Ordinal) || c.Contains(" rename ", StringComparison.Ordinal)).ToList());
+        }
 
-        Assert.Contains(_site.App.Hosts.Commands, c => c.Contains(" update --memory '2g' --memory-swap -1 --cpus '1.5' 'appid0000001'", StringComparison.Ordinal));
+        var limits = await SaveAsync("2g", "1,5", "unless-stopped");
+        Assert.Equal(HttpStatusCode.Redirect, limits.Status);
+        Assert.Contains(" update --memory '2g' --memory-swap -1 --cpus '1.5' 'appid000", Assert.Single(limits.Changes));
+
+        Assert.Empty((await SaveAsync("1g", "0.5", "unless-stopped")).Changes);                                       // nothing changed: Docker is not asked
+        foreach (var none in new[] { "", "0" })
+        {
+            var taken = await SaveAsync(none, "0.5", "unless-stopped"); // docker update cannot take a limit away: the page says so
+            Assert.Equal(HttpStatusCode.OK, taken.Status);
+            Assert.Empty(taken.Changes);
+        }
+
+        Assert.Contains(" update --restart 'always' 'appid000", Assert.Single((await SaveAsync("1g", "0.5", "always")).Changes));
+
+        var bad = await SaveAsync("lots", "0.5", "unless-stopped");
+        Assert.Equal(HttpStatusCode.OK, bad.Status); // the form again
+        Assert.Empty(bad.Changes);
     }
 }

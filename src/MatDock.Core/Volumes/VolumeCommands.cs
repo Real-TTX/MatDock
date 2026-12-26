@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MatDock.Core.Docker;
 
 namespace MatDock.Core.Volumes;
 
@@ -179,7 +180,7 @@ public static partial class VolumeCommands
 
     /// <summary>Every container (running or not) with the names of its mounts: <c>name&lt;TAB&gt;vol1,vol2,/host/path</c> per line.</summary>
     public static string ContainerMounts(string dockerHead = "docker")
-        => PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Mounts}}'";
+        => PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Mounts}}" + HelperContainers.Column + "'";
 
     /// <summary>The size of every local volume as Docker counts it (one JSON array of <c>{Name, Size, Links}</c>; it reads the disk, so it takes a moment).</summary>
     public static string VolumeSizes(string dockerHead = "docker")
@@ -199,7 +200,7 @@ public static partial class VolumeCommands
 
         const string script = "ls -A /data > /dev/null || exit 3; n=$(ls -A /data | wc -l); f=/data/.matdock-test-$$; "
             + "if ( echo test > \"$f\" ) 2>/dev/null && rm -f -- \"$f\"; then echo \"WRITABLE $n\"; else echo \"READONLY $n\"; fi";
-        return PathPrefix + dockerHead + " run --rm --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data "
+        return PathPrefix + dockerHead + " " + HelperContainers.Run + " --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data "
             + VolumeFileCommands.ShellQuote(image) + " sh -c " + VolumeFileCommands.ShellQuote(script);
     }
 
@@ -210,7 +211,7 @@ public static partial class VolumeCommands
     public static string DiskFree(string volume, string image, string dockerHead = "docker", string? containerName = null)
     {
         EnsureValid(volume, image);
-        return PathPrefix + dockerHead + " run --rm --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data:ro "
+        return PathPrefix + dockerHead + " " + HelperContainers.Run + " --log-driver none" + NameArgument(containerName) + " -v '" + volume + "':/data:ro "
             + VolumeFileCommands.ShellQuote(image) + " df -kP /data";
     }
 
@@ -244,7 +245,7 @@ public static partial class VolumeCommands
     public static string Export(string volume, string image, string dockerHead = "docker", string? containerName = null)
     {
         EnsureValid(volume, image);
-        return PathPrefix + $"{dockerHead} run --rm --log-driver none{NameArgument(containerName)} -v '{volume}':/from:ro '{image}' tar -C /from -cf - .";
+        return PathPrefix + $"{dockerHead} {HelperContainers.Run} --log-driver none{NameArgument(containerName)} -v '{volume}':/from:ro '{image}' tar -C /from -cf - .";
     }
 
     /// <summary>A unique name for a helper container (<c>matdock-&lt;purpose&gt;-&lt;12 hex&gt;</c>), for <see cref="Export"/> and <see cref="RemoveHelper"/>.</summary>
@@ -295,8 +296,8 @@ public static partial class VolumeCommands
         EnsureValid(volume, image);
         // No container log either: tar only reads stdin here, nothing in its output is worth keeping on the host's disk.
         return clearFirst
-            ? PathPrefix + $"{dockerHead} run --rm -i --log-driver none -v '{volume}':/to '{image}' sh -c 'rm -rf /to/* /to/.[!.]* /to/..?* 2>/dev/null; exec tar -C /to -xf -'"
-            : PathPrefix + $"{dockerHead} run --rm -i --log-driver none -v '{volume}':/to '{image}' tar -C /to -xf -";
+            ? PathPrefix + $"{dockerHead} {HelperContainers.Run} -i --log-driver none -v '{volume}':/to '{image}' sh -c 'rm -rf /to/* /to/.[!.]* /to/..?* 2>/dev/null; exec tar -C /to -xf -'"
+            : PathPrefix + $"{dockerHead} {HelperContainers.Run} -i --log-driver none -v '{volume}':/to '{image}' tar -C /to -xf -";
     }
 
     /// <summary>Verifies a volume exists (exit code 0) without creating it.</summary>
@@ -326,7 +327,7 @@ public static partial class VolumeCommands
     public static string CountEntries(string volume, string image, string dockerHead = "docker")
     {
         EnsureValid(volume, image);
-        return PathPrefix + $"{dockerHead} run --rm -v '{volume}':/data:ro '{image}' sh -c 'ls -A /data | wc -l'";
+        return PathPrefix + $"{dockerHead} {HelperContainers.Run} -v '{volume}':/data:ro '{image}' sh -c 'ls -A /data | wc -l'";
     }
 
     // NOTE: the Go-template braces below are built by concatenation (not string interpolation) on

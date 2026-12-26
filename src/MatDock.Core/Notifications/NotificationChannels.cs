@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -13,6 +14,7 @@ namespace MatDock.Core.Notifications;
 /// <summary>The form of a channel; an empty <see cref="Secret"/> keeps the stored one.</summary>
 public sealed class NotificationChannelInput
 {
+    [Required(ErrorMessage = "Name is required.")]
     public string Name { get; set; } = string.Empty;
     public NotificationChannelType Type { get; set; }
     public string? Url { get; set; }

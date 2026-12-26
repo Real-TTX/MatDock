@@ -45,6 +45,19 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
             : null;
     }
 
+    /// <summary>
+    /// The restores that were cut off (MatDock stopped, or the host went away) and whose data from before is not back yet: the recovery keeps trying. Not those
+    /// that run right now.
+    /// </summary>
+    public async Task<IReadOnlyList<(long EnvironmentId, string Volume)>> OpenRestoresAsync(CancellationToken ct = default)
+    {
+        var open = await db.BackupSteps.AsNoTracking()
+            .Where(s => s.Kind == BackupStepKind.UndoRestore && s.RunId != Run)
+            .Select(s => new { s.EnvironmentId, s.Value })
+            .ToListAsync(ct);
+        return open.Select(s => (s.EnvironmentId, s.Value.Split('|')[0])).Distinct().ToList();
+    }
+
     /// <summary>Marks steps as over; the caller saves them together with what they led to.</summary>
     public void Close(IEnumerable<BackupStep> steps) => db.BackupSteps.RemoveRange(steps);
 

@@ -6,43 +6,21 @@
 *@
 @{
     var env = Model.Env;
-    var st = Model.Stats;
     var isAdmin = User.IsInRole("Admin");
-    string Fb(long b) => MatDock.Core.Volumes.VolumeMigrationResult.FormatBytes(b);
-    var cpuText = !st.HasCpu ? "–" : Model.OnDashboard ? $"{EnvironmentView.Percent(st.CpuPercent)}%" : $"{EnvironmentView.Percent(st.CpuPercent)}% of {st.Cores} cores";
-    var memText = st.MemTotalBytes is null ? "–" : $"{Fb(st.MemUsedBytes ?? 0)}/{Fb(st.MemTotalBytes.Value)}";
-    var diskText = st.DiskTotalBytes is null ? "–" : $"{Fb(st.DiskUsedBytes ?? 0)}/{Fb(st.DiskTotalBytes.Value)}";
-    var gauges = new[]
-    {
-        ("CPU", st.CpuPercent, cpuText),
-        ("RAM", st.MemPercent, memText),
-        ("Disk", st.DiskPercent, diskText),
-    };
 }
 <article class="mat-card md-env-card">
     <div class="md-env-card__head">
         <div class="mat-min-w-0">
             <div class="md-env-card__name">
                 <a href="/Environments/Detail?id=@env.Id">@env.Name</a>
-                @if (!env.IsEnabled)
-                {
-                    <span class="mat-pill mat-pill--plain">Disabled</span>
-                }
             </div>
             <div class="mat-small mat-muted mat-mono">@EnvironmentView.Address(env)</div>
         </div>
-        <partial name="_StatusPill" model="env.Status" />
+        <status-pill of="@StatusView.Environment(env)" />
     </div>
 
     <div class="md-env-card__gauges">
-        @foreach (var (label, pct, text) in gauges)
-        {
-            <div class="md-gauge">
-                <span class="mat-muted">@label</span>
-                <div class="mat-meter"><div class="mat-meter__fill" data-value="@EnvironmentView.Percent(pct)" data-tone="@EnvironmentView.Tone(pct)"></div></div>
-                <span class="md-gauge__value @(text == "–" ? "mat-muted" : "")">@text</span>
-            </div>
-        }
+        <partial name="_HostGauges" model="(Model.Stats, Model.OnDashboard)" />
     </div>
 
     @if (Model.OnDashboard)
@@ -52,8 +30,8 @@
         var memLine = MatDock.Core.Docker.HostMetricsHistory.Sparkline(samples.Select(x => x.Mem).ToList(), 200, 32);
         if (cpuLine is not null && memLine is not null)
         {
-            <svg class="md-spark" viewBox="0 0 200 32" preserveAspectRatio="none" role="img" aria-label="CPU and RAM since @samples[0].TimeUtc.ToUserTime().ToString("HH:mm")">
-                <title>CPU (accent) and RAM (green) since @samples[0].TimeUtc.ToUserTime().ToString("dd.MM. HH:mm")</title>
+            <svg class="md-spark" viewBox="0 0 200 32" preserveAspectRatio="none" role="img" aria-label="CPU and RAM since @samples[0].TimeUtc.ToUserStamp()">
+                <title>CPU (accent) and RAM (green) since @samples[0].TimeUtc.ToUserStamp()</title>
                 <polyline class="md-spark__mem" points="@memLine" />
                 <polyline class="md-spark__cpu" points="@cpuLine" />
             </svg>
@@ -61,14 +39,17 @@
     }
 
     <div class="md-env-card__foot">
-        <span class="mat-tag"><icon name="box" /> @(Model.Running?.ToString() ?? "–") running</span>
+        <span class="mat-tag"><icon name="box" /> @EnvironmentView.Running(env, Model.Running) running</span>
         @if (!Model.OnDashboard)
         {
             @if (!string.IsNullOrEmpty(env.DockerVersion))
             {
                 <span class="mat-small mat-muted">Docker @env.DockerVersion</span>
             }
-            <span class="mat-small mat-muted">checked @(env.LastCheckedAt?.ToUserTime().ToString("dd.MM. HH:mm") ?? "never")</span>
+            @if (env.LastCheckedAt is { } checkedAt)
+            {
+                <span class="mat-small mat-muted">Checked @Ui.Ago(checkedAt)</span>
+            }
         }
         <span class="mat-flex-grow"></span>
         @if (env.IsEnabled)

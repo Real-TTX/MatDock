@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MatDock.Web.Pages.Settings;
 
+/// <summary>What MatDock reports (the events and their limits), and where to: e-mail, the webhook and the channels, each on a page of its own.</summary>
 public class NotificationsModel : PageModel
 {
     private readonly NotificationSettingsService _settingsService;
@@ -31,13 +32,28 @@ public class NotificationsModel : PageModel
         (ScheduleEvent.EnvironmentOffline, "An environment went offline"),
     ];
 
+    /// <summary>A line of "Where to".</summary>
+    public sealed record Target(string Href, string Icon, string Name, string? Address, bool Enabled);
+
     [BindProperty]
     public InputModel Input { get; set; } = new();
 
     [BindProperty]
     public AlertInput Alerts { get; set; } = new();
 
-    public IReadOnlyList<NotificationChannel> Channels { get; private set; } = Array.Empty<NotificationChannel>();
+    public IReadOnlyList<Target> Targets { get; private set; } = [];
+
+    /// <summary>A notification reaches someone: one of the targets is on, or a device that switched them on for itself.</summary>
+    public bool Reaches { get; private set; }
+
+    [TempData] public string? StatusMessage { get; set; }
+    [TempData] public bool IsError { get; set; }
+
+    public sealed class InputModel
+    {
+        public bool NotifyOnSuccess { get; set; }
+        public bool NotifyOnFailure { get; set; }
+    }
 
     public sealed class AlertInput
     {
@@ -49,59 +65,11 @@ public class NotificationsModel : PageModel
         public List<ScheduleEvent> Notify { get; set; } = [];
     }
 
-    public bool HasStoredPassword { get; private set; }
-
-    /// <summary>MatSMTP, when Mattiverse set it: the server fields are then fixed (shown, not saved).</summary>
-    public MailRelay? Relay => _settingsService.Relay;
-
-    [TempData] public string? StatusMessage { get; set; }
-    [TempData] public bool IsError { get; set; }
-
-    public class InputModel
-    {
-        public bool NotifyOnSuccess { get; set; }
-        public bool NotifyOnFailure { get; set; } = true;
-
-        public bool SmtpEnabled { get; set; }
-        public string? SmtpHost { get; set; }
-        public int SmtpPort { get; set; } = 587;
-        public bool SmtpUseTls { get; set; } = true;
-        public string? SmtpUsername { get; set; }
-        public string? SmtpPassword { get; set; }
-        public string? SmtpFrom { get; set; }
-        public string? SmtpTo { get; set; }
-
-        public bool WebhookEnabled { get; set; }
-        public string? WebhookUrl { get; set; }
-    }
-
     public async Task OnGetAsync()
     {
-        var s = await _settingsService.GetAsync(HttpContext.RequestAborted);
-        HasStoredPassword = !string.IsNullOrEmpty(s.EncryptedSmtpPassword);
-        Input = new InputModel
-        {
-            NotifyOnSuccess = s.NotifyOnSuccess,
-            NotifyOnFailure = s.NotifyOnFailure,
-            SmtpEnabled = s.SmtpEnabled,
-            SmtpHost = s.SmtpHost,
-            SmtpPort = s.SmtpPort,
-            SmtpUseTls = s.SmtpUseTls,
-            SmtpUsername = s.SmtpUsername,
-            SmtpFrom = s.SmtpFrom,
-            SmtpTo = s.SmtpTo,
-            WebhookEnabled = s.WebhookEnabled,
-            WebhookUrl = s.WebhookUrl
-        };
-        ShowRelay();
-        await LoadExtrasAsync(s);
-    }
-
-    /// <summary>The channels and the alerts (their limits and which events notify).</summary>
-    private async Task LoadExtrasAsync(NotificationSettings s)
-    {
         var ct = HttpContext.RequestAborted;
-        Channels = await _channels.GetAllAsync(ct);
+        var s = await _settingsService.GetAsync(ct);
+        Input = new InputModel { NotifyOnSuccess = s.NotifyOnSuccess, NotifyOnFailure = s.NotifyOnFailure };
         var notify = new List<ScheduleEvent>();
         foreach (var (evt, _) in AlertEvents)
         {
@@ -116,99 +84,57 @@ public class NotificationsModel : PageModel
             Cpu = s.HostCpuLimit, Mem = s.HostMemLimit, Disk = s.HostDiskLimit,
             RestartCount = s.RestartLoopCount, RestartMinutes = s.RestartLoopMinutes, Notify = notify,
         };
+        await LoadTargetsAsync(s);
     }
 
-    /// <summary>Saves the limits of the alerts and switches the notification of each alert event on or off.</summary>
-    public async Task<IActionResult> OnPostAlertsAsync()
-    {
-        var ct = HttpContext.RequestAborted;
-        var problem = await _settingsService.UpdateAlertsAsync(Alerts.Cpu, Alerts.Mem, Alerts.Disk, Alerts.RestartCount, Alerts.RestartMinutes, ct);
-        if (problem is null)
-        {
-            foreach (var (evt, _) in AlertEvents)
-            {
-                await _schedules.SetNotifyOnAsync(evt, Alerts.Notify.Contains(evt), ct);
-            }
-        }
-
-        StatusMessage = problem ?? "Alerts saved.";
-        IsError = problem is not null;
-        return RedirectToPage();
-    }
-
-    /// <summary>With MatSMTP the server fields show its values (the password never); the stored own ones stay in the database.</summary>
-    private void ShowRelay()
-    {
-        if (Relay is { } relay)
-        {
-            Input.SmtpHost = relay.Host;
-            Input.SmtpPort = relay.Port;
-            Input.SmtpUseTls = relay.Security != MailSecurity.None;
-            Input.SmtpUsername = relay.Username;
-            Input.SmtpPassword = null;
-            Input.SmtpFrom = relay.From;
-        }
-    }
-
+    /// <summary>Saves what is reported: the results, the limits, and the notification of each event switched on or off.</summary>
     public async Task<IActionResult> OnPostSaveAsync()
     {
-        if (Relay is not null)
-        {
-            // The server fields are disabled (not posted) and never saved; only the recipients are checked.
-            foreach (var key in new[] { "Input.SmtpHost", "Input.SmtpPort", "Input.SmtpUseTls", "Input.SmtpUsername", "Input.SmtpPassword", "Input.SmtpFrom" })
-            {
-                ModelState.Remove(key);
-            }
-
-            if (Input.SmtpEnabled && string.IsNullOrWhiteSpace(Input.SmtpTo))
-            {
-                ModelState.AddModelError("Input.SmtpTo", "Email requires recipients.");
-            }
-        }
-        else if (Input.SmtpEnabled && (string.IsNullOrWhiteSpace(Input.SmtpHost) || string.IsNullOrWhiteSpace(Input.SmtpFrom) || string.IsNullOrWhiteSpace(Input.SmtpTo)))
-        {
-            ModelState.AddModelError(string.Empty, "Email requires a host, sender and recipients.");
-        }
-
-        if (Input.WebhookEnabled && (string.IsNullOrWhiteSpace(Input.WebhookUrl) || !Uri.TryCreate(Input.WebhookUrl, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps)))
-        {
-            ModelState.AddModelError("Input.WebhookUrl", "Please enter a valid http(s) URL.");
-        }
-
+        var ct = HttpContext.RequestAborted;
         if (!ModelState.IsValid)
         {
-            var current = await _settingsService.GetAsync(HttpContext.RequestAborted);
-            HasStoredPassword = !string.IsNullOrEmpty(current.EncryptedSmtpPassword);
-            ShowRelay();
-            await LoadExtrasAsync(current);
+            await LoadTargetsAsync(await _settingsService.GetAsync(ct));
             return Page();
         }
 
-        await _settingsService.UpdateAsync(new NotificationSettingsInput
+        if (await _settingsService.UpdateAlertsAsync(Alerts.Cpu, Alerts.Mem, Alerts.Disk, Alerts.RestartCount, Alerts.RestartMinutes, ct) is { } problem)
         {
-            NotifyOnSuccess = Input.NotifyOnSuccess,
-            NotifyOnFailure = Input.NotifyOnFailure,
-            SmtpEnabled = Input.SmtpEnabled,
-            SmtpHost = Input.SmtpHost,
-            SmtpPort = Input.SmtpPort,
-            SmtpUseTls = Input.SmtpUseTls,
-            SmtpUsername = Input.SmtpUsername,
-            SmtpPassword = Input.SmtpPassword,
-            SmtpFrom = Input.SmtpFrom,
-            SmtpTo = Input.SmtpTo,
-            WebhookEnabled = Input.WebhookEnabled,
-            WebhookUrl = Input.WebhookUrl
-        }, HttpContext.RequestAborted);
+            ModelState.AddModelError(string.Empty, problem);
+            await LoadTargetsAsync(await _settingsService.GetAsync(ct));
+            return Page();
+        }
 
+        foreach (var (evt, _) in AlertEvents)
+        {
+            await _schedules.SetNotifyOnAsync(evt, Alerts.Notify.Contains(evt), ct);
+        }
+
+        var input = NotificationSettingsInput.From(await _settingsService.GetAsync(ct));
+        (input.NotifyOnSuccess, input.NotifyOnFailure) = (Input.NotifyOnSuccess, Input.NotifyOnFailure);
+        await _settingsService.UpdateAsync(input, ct);
         StatusMessage = "Notifications saved.";
         return RedirectToPage();
     }
 
-    public async Task<IActionResult> OnPostTestAsync()
+    private async Task LoadTargetsAsync(NotificationSettings s)
     {
-        var (ok, message) = await _notificationService.SendTestAsync(HttpContext.RequestAborted);
-        StatusMessage = message;
-        IsError = !ok;
-        return RedirectToPage();
+        var ct = HttpContext.RequestAborted;
+        Targets =
+        [
+            new("/Settings/EmailEdit", "mail", "E-mail", s.SmtpTo, s.SmtpEnabled),
+            new("/Settings/WebhookEdit", "globe", "Webhook", s.WebhookUrl is { Length: > 0 } url ? Host(url) : null, s.WebhookEnabled),
+            .. (await _channels.GetAllAsync(ct)).Select(c => new Target($"/Settings/ChannelEdit?id={c.Id}", "message-square", c.Name, AddressOf(c), c.Enabled)),
+        ];
+        Reaches = await _notificationService.ReachesAnyoneAsync(ct);
     }
+
+    /// <summary>The kind of a channel and where it goes, without anything secret (the address of a Discord or Slack webhook is its password).</summary>
+    private static string AddressOf(NotificationChannel c)
+    {
+        var where = c.Type is NotificationChannelType.Telegram or NotificationChannelType.Ntfy or NotificationChannelType.Signal ? c.Target
+            : string.IsNullOrEmpty(c.Url) ? null : Host(c.Url);
+        return string.IsNullOrEmpty(where) ? c.Type.ToString() : $"{c.Type}, {where}";
+    }
+
+    private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Authority : url;
 }

@@ -43,7 +43,7 @@ public class ApiKey : AuditableEntity
 
     public DateTime? LastUsedAt { get; set; }
 
-    /// <summary>A <see cref="ApiKeyScope.Device"/> key: the person it belongs to (null for the keys of System → API keys).</summary>
+    /// <summary>A <see cref="ApiKeyScope.Device"/> key: the person it belongs to (null for the keys of Settings → API keys).</summary>
     public long? UserId { get; set; }
 
     /// <summary>A <see cref="ApiKeyScope.Device"/> key: the app that signed in ("thixdock").</summary>

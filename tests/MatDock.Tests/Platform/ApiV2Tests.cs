@@ -164,15 +164,25 @@ public sealed class ApiV2Tests : IClassFixture<ApiV2Tests.Site>
         var browser = _site.App.Browser();
         var login = await (await browser.GetAsync("/Account/Login")).Content.ReadAsStringAsync();
         await SignIn.PostLocalFormAsync(browser, "/Account/Login", login);
-        var page = await (await browser.GetAsync("/Settings/ApiKeys")).Content.ReadAsStringAsync();
+        var page = await (await browser.GetAsync("/Settings/ApiKeyEdit")).Content.ReadAsStringAsync();
 
-        var created = await browser.PostAsync("/Settings/ApiKeys?handler=Create", new FormUrlEncodedContent(new Dictionary<string, string>
+        var created = await browser.PostAsync("/Settings/ApiKeyEdit", new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page), ["name"] = "Grafana", ["scope"] = "Read",
+            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page), ["Input.Name"] = "Grafana", ["Input.Scope"] = "Read", ["Input.Days"] = "90",
         }));
         var html = await created.Content.ReadAsStringAsync();
         var key = System.Text.RegularExpressions.Regex.Match(html, "value=\"(mdk_[A-Za-z0-9_-]+)\"").Groups[1].Value;
         Assert.StartsWith("mdk_", key);
+        Assert.Contains("It is not shown again.", html);
+        Assert.InRange(_site.App.Db(db => db.ApiKeys.Single(k => k.Name == "Grafana").ExpiresAt)!.Value, DateTime.UtcNow.AddDays(89), DateTime.UtcNow.AddDays(91));
+
+        // The key of a device comes only from its sign-in: the form cannot ask for one.
+        var device = await browser.PostAsync("/Settings/ApiKeyEdit", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page), ["Input.Name"] = "Fake device", ["Input.Scope"] = "Device",
+        }));
+        Assert.DoesNotContain("mdk_", await device.Content.ReadAsStringAsync());
+        Assert.False(_site.App.Db(db => db.ApiKeys.Any(k => k.Name == "Fake device")));
 
         var again = await (await browser.GetAsync("/Settings/ApiKeys")).Content.ReadAsStringAsync();
         Assert.Contains("Grafana", again);

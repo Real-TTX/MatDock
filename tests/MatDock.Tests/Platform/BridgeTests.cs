@@ -240,6 +240,7 @@ public sealed class BridgeTests : IClassFixture<MatDockFactory>, IDisposable
         var stacks = new StackService(db.Context, new HostSessionFactory(null!), environments, new MatDock.Core.Git.GitCredentialService(db.Context, secrets),
             new MatDock.Core.Git.GitRepositoryService(NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance),
             new MatDock.Core.Registries.RegistryService(db.Context, secrets, new MatDock.Core.Registries.RegistryApiClient(new NoHttp(), NullLogger<MatDock.Core.Registries.RegistryApiClient>.Instance)),
+            new MatDock.Core.Containers.ContainerService(new HostSessionFactory(null!), environments, options, NullLogger<MatDock.Core.Containers.ContainerService>.Instance),
             new NoopScheduleEventBus(), options, NullLogger<StackService>.Instance);
         var (ok, output) = await stacks.DeployAsync(stack.Id);
 

@@ -1,0 +1,45 @@
+@page
+@model MatDock.Web.Pages.Environments.CleanupModel
+@{
+    var env = Model.Environment;
+    ViewData["Title"] = $"Clean up {env.Name}";
+    ViewData["Crumb"] = "Clean up";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Environments", "/Environments"), (env.Name, $"/Environments/Detail?id={env.Id}") };
+}
+
+@if (Model.Console is { } console)
+{
+    <partial name="_OperationConsole" model="console" />
+    <mat-form-buttons><a class="mat-btn mat-btn--ghost" href="/Environments/Detail?id=@env.Id"><icon name="back" /><span>Back</span></a></mat-form-buttons>
+}
+else
+{
+    <div class="mat-card">
+        <div class="mat-card__body">
+            <form method="post" class="mat-form" data-confirm="What is ticked is removed from @env.Name. Nothing in use is touched." data-confirm-title="Clean up @env.Name?" data-confirm-ok="Clean up" data-confirm-danger>
+                <input type="hidden" name="id" value="@env.Id" /><input type="hidden" name="envId" value="@env.Id" />
+                <div class="mat-checks">
+                    <label class="mat-check"><input type="checkbox" name="containers" value="true" checked /><span>Stopped containers</span></label>
+                    <label class="mat-check"><input type="checkbox" name="danglingImages" value="true" checked /><span>Images without a tag</span></label>
+                    <label class="mat-check"><input type="checkbox" name="allImages" value="true" /><span>All images no container uses</span></label>
+                    <label class="mat-check"><input type="checkbox" name="networks" value="true" checked /><span>Networks no container uses</span></label>
+                    <label class="mat-check"><input type="checkbox" name="buildCache" value="true" checked /><span>Build cache</span></label>
+                </div>
+                <p class="mat-hint">Volumes hold data, so they have <a href="/Volumes/Prune?EnvId=@env.Id">a page of their own</a>.</p>
+                <mat-form-buttons>
+                    <button type="submit" class="mat-btn mat-btn--danger"><icon name="broom" /><span>Clean up</span></button>
+                    <a class="mat-btn mat-btn--ghost" href="/Environments/Detail?id=@env.Id"><icon name="back" /><span>Back</span></a>
+                <span class="mat-btn-row__spacer"></span>
+                </mat-form-buttons>
+            </form>
+        </div>
+    </div>
+}
+
+@section Scripts {
+    @if (Model.Console is not null)
+    {
+        <script src="~/js/console.js" asp-append-version="true"></script>
+    }
+}

@@ -21,8 +21,8 @@
                     </select>
                 </mat-field>
 
-                <mat-field label="Name" asp-for="Input.Name" hint="Letters, digits, . _ - (must start alphanumeric).">
-                    <input asp-for="Input.Name" class="mat-input" placeholder="e.g. app-data" />
+                <mat-field label="Name" asp-for="Input.Name" required="true" hint="Letters, digits, . _ - (must start alphanumeric).">
+                    <input asp-for="Input.Name" class="mat-input" required placeholder="e.g. app-data" />
                 </mat-field>
 
                 <mat-field label="Type" asp-for="Input.Type" class="mat-field--full">
@@ -70,14 +70,14 @@
                 <mat-field label="Driver" asp-for="Input.CustomDriver">
                     <input asp-for="Input.CustomDriver" class="mat-input" placeholder="local" />
                 </mat-field>
-                <mat-field label="Driver options" asp-for="Input.CustomOptions" hint="One key=value per line — each becomes a docker --opt.">
+                <mat-field label="Driver options" asp-for="Input.CustomOptions" hint="One key=value per line.">
                     <textarea asp-for="Input.CustomOptions" class="mat-textarea" rows="5" spellcheck="false" placeholder="type=nfs&#10;o=addr=10.0.0.5,rw&#10;device=:/export/appdata"></textarea>
                 </mat-field>
             </div>
 
             <mat-form-buttons>
                 <button type="submit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Create volume</span></button>
-                <a href="/Volumes" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Volumes" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
             </mat-form-buttons>
         </form>
     </div>

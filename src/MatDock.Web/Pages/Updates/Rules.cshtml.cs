@@ -120,6 +120,29 @@ public class RulesModel : PageModel
             rule.ServiceStrategiesJson = UpdatePolicies.SerializeServiceStrategies(chosen);
         }
 
+        // While no update runs by itself (off, or not set under a rule that is off) the page hides what only such an update uses, and the browser leaves
+        // hidden fields out. What was not sent was not changed: it stays for the day the mode is switched on.
+        if (await _policies.GetAsync(Scope, ScopeId) is { } stored)
+        {
+            bool Sent(string field) => Request.Form.Keys.Any(k => k.StartsWith("Input." + field, StringComparison.Ordinal));
+            if (!Sent(nameof(InputModel.CheckEveryHours)))
+            {
+                (rule.CheckEveryHours, rule.MinAgeHours, rule.VulnerabilityGate) = (stored.CheckEveryHours, stored.MinAgeHours, stored.VulnerabilityGate);
+                (rule.WindowStartHour, rule.WindowEndHour, rule.WindowTimeZone) = (stored.WindowStartHour, stored.WindowEndHour, stored.WindowTimeZone);
+                (rule.NotifyAvailable, rule.NotifyResult) = (stored.NotifyAvailable, stored.NotifyResult);
+            }
+
+            if (!Sent(nameof(InputModel.Strategy)))
+            {
+                (rule.Strategy, rule.PreBackup, rule.Rollback) = (stored.Strategy, stored.PreBackup, stored.Rollback);
+            }
+
+            if (!Sent(nameof(InputModel.ServiceStrategies)))
+            {
+                rule.ServiceStrategiesJson = stored.ServiceStrategiesJson;
+            }
+        }
+
         var (ok, message) = await _policies.SaveAsync(rule, HttpContext.RequestAborted);
         if (!ok)
         {

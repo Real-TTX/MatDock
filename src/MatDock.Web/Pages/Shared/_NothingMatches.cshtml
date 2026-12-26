@@ -1,0 +1,10 @@
+@model ToolbarModel
+@*
+    A list whose search or filters leave nothing: what happened, and the way back to the whole list. A list that is searched in the page
+    (ToolbarModel.FilterList) carries it hidden; matdock.js shows it when the typing hides the last row, and then Reset only empties the field.
+*@
+<div class="mat-empty mat-empty--framed" data-filter-empty hidden="@(Model.FilterList is not null && Model.Matching > 0)">
+    <div class="mat-empty__icon"><icon name="search" /></div>
+    <p class="mat-empty__title">Nothing matches.</p>
+    <a class="mat-btn mat-btn--secondary" href="@Model.UrlOfAll" data-filter-reset="@(Model.FilterList is not null && Model.ActiveFilters == 0 ? "search" : "all")">Reset</a>
+</div>

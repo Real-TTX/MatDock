@@ -1,6 +1,8 @@
-using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Core.Networks;
+using MatDock.Web.Controls;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Caching.Memory;
@@ -9,15 +11,16 @@ namespace MatDock.Web.Pages.Networks;
 
 public class IndexModel : PageModel
 {
-    private static readonly StringComparison Ic = StringComparison.OrdinalIgnoreCase;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
 
     private readonly EnvironmentService _environmentService;
     private readonly IEnvironmentConnectionService _connectionService;
+    private readonly NetworkInventory _inventory;
     private readonly IMemoryCache _cache;
 
-    public IndexModel(EnvironmentService environmentService, IEnvironmentConnectionService connectionService, IMemoryCache cache)
+    public IndexModel(EnvironmentService environmentService, IEnvironmentConnectionService connectionService, NetworkInventory inventory, IMemoryCache cache)
     {
+        _inventory = inventory;
         _environmentService = environmentService;
         _connectionService = connectionService;
         _cache = cache;
@@ -27,16 +30,32 @@ public class IndexModel : PageModel
     [TempData] public bool IsError { get; set; }
 
     [BindProperty(SupportsGet = true)] public string? Q { get; set; }
+
+    /// <summary>used or unused.</summary>
+    [BindProperty(SupportsGet = true)] public string? Status { get; set; }
+
     [BindProperty(SupportsGet = true)] public long EnvId { get; set; }
     [BindProperty(SupportsGet = true)] public bool Refresh { get; set; }
 
     public List<DockerEnvironment> Environments { get; private set; } = new();
     public List<NetworkRow> Rows { get; private set; } = new();
-    public List<(string Environment, string Message)> Errors { get; private set; } = new();
+    public List<HostError> Errors { get; private set; } = new();
 
-    public sealed record NetworkRow(DockerEnvironment Environment, DockerNetwork Network, bool Unused);
+    public ToolbarModel Toolbar { get; private set; } = null!;
 
-    private sealed record CachedNetworks(IReadOnlyList<DockerNetwork> Networks, IReadOnlyCollection<string> Unused, string? Error);
+    public sealed record NetworkRow(DockerEnvironment Environment, NetworkInfo Network)
+    {
+        public DateTime? CreatedAt { get; } = UserClock.DockerTime(Network.CreatedAt);
+
+        public IReadOnlyList<string> UsedBy { get; } = Network.Containers.Select(c => c.Name).ToList();
+    }
+
+    private sealed record CachedNetworks(IReadOnlyList<NetworkInfo> Networks, string? Error);
+
+    private static readonly IReadOnlyList<SortChoice<NetworkRow>> SortChoices = ListView.Sorts<NetworkRow>(
+        ("Name", r => r.Network.Name),
+        ("Containers", r => r.UsedBy.Count),
+        ("Created", r => r.CreatedAt));
 
     public async Task OnGetAsync() => await LoadAsync();
 
@@ -51,7 +70,7 @@ public class IndexModel : PageModel
         var ct = HttpContext.RequestAborted;
         var environments = (await _environmentService.GetEnabledAsync(ct)).ToDictionary(e => e.Id);
         var results = new List<(string Name, bool Ok, string Message)>();
-        foreach (var (envId, name) in MatDock.Web.Support.Bulk.Parse(ids))
+        foreach (var (envId, name) in Bulk.Parse(ids))
         {
             var (ok, message) = environments.TryGetValue(envId, out var env)
                 ? await _connectionService.RemoveNetworkAsync(_environmentService.BuildSettings(env), name, ct)
@@ -59,8 +78,8 @@ public class IndexModel : PageModel
             results.Add((name, ok, message));
         }
 
-        (StatusMessage, IsError) = MatDock.Web.Support.Bulk.Summary("Delete", results);
-        return RedirectToPage(new { EnvId, Q, Refresh = true });
+        (StatusMessage, IsError) = Bulk.Summary("Delete", results);
+        return RedirectToPage(new { Refresh = true });
     }
 
     public async Task<IActionResult> OnPostRemoveAsync(long envId, string name)
@@ -75,7 +94,7 @@ public class IndexModel : PageModel
         {
             StatusMessage = "Environment not available (disabled or deleted).";
             IsError = true;
-            return RedirectToPage(new { EnvId, Q });
+            return RedirectToPage();
         }
 
         var (ok, message) = await _connectionService.RemoveNetworkAsync(
@@ -83,30 +102,29 @@ public class IndexModel : PageModel
         StatusMessage = message;
         IsError = !ok;
         // Bypass the cache so the removed network disappears immediately.
-        return RedirectToPage(new { EnvId, Q, Refresh = true });
+        return RedirectToPage(new { Refresh = true });
     }
 
     private async Task LoadAsync()
     {
-        EnvId = MatDock.Web.Support.EnvSelection.Resolve(HttpContext) ?? 0;
+        EnvId = EnvSelection.Resolve(HttpContext) ?? 0;
         Environments = await _environmentService.GetEnabledAsync(HttpContext.RequestAborted);
 
         if (EnvId > 0 && Environments.All(e => e.Id != EnvId))
         {
             EnvId = 0;
-            MatDock.Web.Support.EnvSelection.Clear(HttpContext);
+            EnvSelection.Clear(HttpContext);
         }
 
         var targets = (EnvId > 0 ? Environments.Where(e => e.Id == EnvId) : Environments).ToList();
-        var prepared = targets.Select(e => (Env: e, Settings: _environmentService.BuildSettings(e))).ToList();
 
         using var gate = new SemaphoreSlim(4);
-        var tasks = prepared.Select(async p =>
+        var tasks = targets.Select(async env =>
         {
-            var cacheKey = $"networks:{p.Env.Id}";
+            var cacheKey = $"networks:{env.Id}";
             if (!Refresh && _cache.TryGetValue(cacheKey, out CachedNetworks? cached) && cached is not null)
             {
-                return (p.Env, cached);
+                return (env, cached);
             }
 
             await gate.WaitAsync(HttpContext.RequestAborted);
@@ -115,16 +133,15 @@ public class IndexModel : PageModel
                 CachedNetworks entry;
                 try
                 {
-                    var (networks, unused) = await _connectionService.ListNetworksWithUsageAsync(p.Settings, HttpContext.RequestAborted);
-                    entry = new CachedNetworks(networks, unused, null);
+                    entry = new CachedNetworks(await _inventory.ListAsync(env, HttpContext.RequestAborted, certain: true, helpers: false), null);
                 }
                 catch (Exception ex)
                 {
-                    entry = new CachedNetworks(Array.Empty<DockerNetwork>(), Array.Empty<string>(), ex.Message);
+                    entry = new CachedNetworks([], ex.Message);
                 }
 
                 _cache.Set(cacheKey, entry, CacheTtl);
-                return (p.Env, entry);
+                return (env, entry);
             }
             finally
             {
@@ -139,26 +156,37 @@ public class IndexModel : PageModel
         {
             if (entry.Error is not null)
             {
-                Errors.Add((env.Name, entry.Error));
+                Errors.Add(new HostError(env.Id, env.Name, entry.Error));
                 continue;
             }
 
-            var unused = entry.Unused as IReadOnlySet<string> ?? new HashSet<string>(entry.Unused, StringComparer.Ordinal);
-            rows.AddRange(entry.Networks.Select(n => new NetworkRow(env, n, unused.Contains(n.Name))));
+            rows.AddRange(entry.Networks.Select(n => new NetworkRow(env, n)));
         }
 
-        if (!string.IsNullOrWhiteSpace(Q))
+        var status = Status?.ToLowerInvariant();
+        var matching = rows.Where(r => status switch
         {
-            var s = Q.Trim();
-            rows = rows.Where(r =>
-                r.Network.Name.Contains(s, Ic) ||
-                r.Network.Driver.Contains(s, Ic) ||
-                r.Environment.Name.Contains(s, Ic)).ToList();
-        }
+            "used" => r.Network.InUse,
+            "unused" => !r.Network.InUse && !r.Network.BuiltIn,
+            _ => true,
+        });
 
-        Rows = rows
-            .OrderBy(r => r.Environment.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.Network.Name, StringComparer.OrdinalIgnoreCase)
+        // Docker's own networks stand last whatever the sort is: nobody looks for them.
+        var sort = ListView.Read(Request, SortChoices);
+        Rows = ListView.Order(matching.OrderBy(r => r.Network.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Environment.Name, StringComparer.OrdinalIgnoreCase), SortChoices, sort)
+            .OrderBy(r => r.Network.BuiltIn)
             .ToList();
+        Toolbar = new ToolbarModel(HttpContext)
+        {
+            Id = "networks",
+            Noun = "network",
+            Search = Q,
+            FilterList = "#network-list",
+            Filters = [new("Status", "Status", [new("used", "In use"), new("unused", "Unused")], status)],
+            Sorts = ListView.Options(SortChoices),
+            Sort = sort,
+            Total = rows.Count,
+            Matching = Rows.Count,
+        };
     }
 }

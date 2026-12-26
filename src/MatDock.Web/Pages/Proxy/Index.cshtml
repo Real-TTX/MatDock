@@ -21,7 +21,8 @@
 {
     <div class="mat-empty mat-empty--framed">
         <div class="mat-empty__icon"><icon name="route" /></div>
-        <p>No proxy configured. Add one under <a href="/Settings/Proxies">System → Proxies</a>.</p>
+        <p class="mat-empty__title">No proxies yet.</p>
+        <a href="/Settings/Proxies/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New proxy</span></a>
     </div>
     return;
 }
@@ -49,7 +50,7 @@
     <div class="mat-list">
         @if (Model.Routes.Count == 0)
         {
-            <div class="mat-empty"><div class="mat-empty__icon"><icon name="route" /></div><p>No MatDock-managed routes on this proxy yet.</p></div>
+            <div class="mat-empty"><div class="mat-empty__icon"><icon name="route" /></div><p class="mat-empty__title">No routes yet.</p></div>
         }
         else
         {
@@ -64,10 +65,10 @@
                             <tr>
                                 <td class="mat-text-wrap" data-label="Hostname"><strong>@r.Host</strong></td>
                                 <td class="mat-mono" data-label="Upstream">@r.Upstream</td>
-                                <td data-label="TLS">@(r.Tls ? "yes" : "–")</td>
+                                <td data-label="TLS">@(r.Tls ? "Yes" : "–")</td>
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
-                                        <form method="post" asp-page-handler="Remove" data-confirm="Delete route @r.Host?" data-confirm-danger>
+                                        <form method="post" asp-page-handler="Remove" data-confirm-title="Delete @r.Host?" data-confirm="The address stops working. The app keeps running." data-confirm-ok="Delete" data-confirm-danger>
                                             <input type="hidden" name="connId" value="@Model.Selected.Id" />
                                             <input type="hidden" name="routeId" value="@r.Id" />
                                             <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Delete" aria-label="Delete route @r.Host"><icon name="trash" /></button>
@@ -107,6 +108,6 @@
     </section>
 }
 
-@section Actions {
-    <a href="/Settings/Proxies" class="mat-btn mat-btn--secondary"><icon name="settings" /><span>Proxies</span></a>
-}
+<div class="mat-actions">
+    <a href="/Settings/Proxies" class="mat-btn mat-btn--secondary"><icon name="settings" /><span>Manage proxies</span></a>
+</div>

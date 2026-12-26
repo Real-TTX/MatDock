@@ -1,0 +1,68 @@
+@page
+@model MatDock.Web.Pages.Settings.EmailEditModel
+@{
+    ViewData["Title"] = "E-mail";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Notifications", "/Settings/Notifications") };
+}
+
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <label class="mat-check"><input asp-for="Input.SmtpEnabled" type="checkbox" id="mail-on" /><span>Enabled</span></label>
+
+            <div class="mat-form" data-show-if="#mail-on" data-show-value="true">
+                <mat-field label="To" asp-for="Input.SmtpTo" required="true" hint="Several with commas between them.">
+                    <input asp-for="Input.SmtpTo" class="mat-input" placeholder="admin@example.com" autocomplete="off" />
+                </mat-field>
+            </div>
+            @if (Model.Relay is { } relay)
+            {
+                @* The server comes with the installation: shown, never posted. *@
+                <div class="mat-alert mat-alert--info" data-show-if="#mail-on" data-show-value="true">
+                    <icon name="server" />
+                    <div class="mat-alert__body">
+                        @relay.Description
+                        <div class="mat-small">@relay.Host:@relay.Port@(relay.From is null ? "" : $", from {relay.From}")</div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="mat-form" data-show-if="#mail-on" data-show-value="true">
+                    <div class="mat-form__grid">
+                        <mat-field label="Mail server" asp-for="Input.SmtpHost" required="true">
+                            <input asp-for="Input.SmtpHost" class="mat-input" placeholder="smtp.example.com" autocomplete="off" />
+                        </mat-field>
+                        <mat-field label="Port" asp-for="Input.SmtpPort">
+                            <input asp-for="Input.SmtpPort" type="number" min="1" max="65535" class="mat-input" />
+                        </mat-field>
+                        <mat-field label="User" asp-for="Input.SmtpUsername">
+                            <input asp-for="Input.SmtpUsername" class="mat-input" autocomplete="off" />
+                        </mat-field>
+                        <mat-field label="Password" asp-for="Input.SmtpPassword" hint="@(Model.HasStoredPassword ? "Stored. Empty keeps it." : null)">
+                            <input asp-for="Input.SmtpPassword" type="password" class="mat-input" autocomplete="new-password" />
+                        </mat-field>
+                    </div>
+                    <mat-field label="From" asp-for="Input.SmtpFrom" required="true">
+                        <input asp-for="Input.SmtpFrom" class="mat-input" placeholder="matdock@example.com" autocomplete="off" />
+                    </mat-field>
+                    <label class="mat-check"><input asp-for="Input.SmtpUseTls" type="checkbox" /><span>Encrypt with TLS</span></label>
+                </div>
+            }
+
+            <mat-form-buttons>
+                <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                @if (Model.CanTest)
+                {
+                    <button type="submit" form="test-form" class="mat-btn mat-btn--secondary"><icon name="mail" /><span>Send a test</span></button>
+                }
+                <a href="/Settings/Notifications" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+        @if (Model.CanTest) { <form method="post" asp-page-handler="Test" id="test-form"></form> }
+    </div>
+</div>

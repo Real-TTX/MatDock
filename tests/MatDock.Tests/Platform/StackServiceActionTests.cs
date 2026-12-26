@@ -185,19 +185,19 @@ public sealed class StackServiceActionTests : IClassFixture<StackServiceActionTe
     }
 
     [Fact]
-    public async Task The_update_page_switches_the_webhook_on_and_shows_its_address()
+    public async Task The_compose_page_switches_the_webhook_on_and_shows_its_address()
     {
         var browser = await SignInAsync();
-        var page = await (await browser.GetAsync($"/Stacks/Update?id={_site.StackId}")).Content.ReadAsStringAsync();
+        var page = await (await browser.GetAsync($"/Stacks/Edit?id={_site.StackId}")).Content.ReadAsStringAsync();
 
-        await browser.PostAsync($"/Stacks/Update?id={_site.StackId}&handler=Webhook", new FormUrlEncodedContent(new Dictionary<string, string>
+        await browser.PostAsync($"/Stacks/Edit?id={_site.StackId}&handler=Webhook", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
             ["id"] = _site.StackId.ToString(),
             ["enabled"] = "true",
         }));
 
-        var after = await (await browser.GetAsync($"/Stacks/Update?id={_site.StackId}")).Content.ReadAsStringAsync();
+        var after = await (await browser.GetAsync($"/Stacks/Edit?id={_site.StackId}")).Content.ReadAsStringAsync();
         var token = _site.App.Db(db => db.Stacks.Single(s => s.Id == _site.StackId).WebhookToken);
         Assert.Contains($"/webhooks/stacks/{token}", after);
     }
@@ -212,7 +212,9 @@ public sealed class StackServiceActionTests : IClassFixture<StackServiceActionTe
         await stacks.SetImageOverrideAsync(_site.StackId, "web", "nginx:1.28");
         await stacks.SetPinnedAsync(_site.StackId, "worker", true);
 
+        _site.App.Hosts.Respond = c => c.Contains(" ps -a", StringComparison.Ordinal) ? string.Empty : null; // nothing runs on the other host
         var (ok, message, copyId) = await stacks.CopyAsync(_site.StackId, _site.OtherEnvId, null, deploy: false);
+        _site.App.Hosts.Respond = null;
 
         Assert.True(ok, message);
         var copy = _site.App.Db(db => db.Stacks.Single(s => s.Id == copyId));
@@ -232,6 +234,137 @@ public sealed class StackServiceActionTests : IClassFixture<StackServiceActionTe
         var (ok, _, id) = await stacks.CopyAsync(_site.StackId, _site.EnvId, "shop-staging", deploy: false);
         Assert.True(ok);
         Assert.Equal("shop-staging", _site.App.Db(db => db.Stacks.Single(s => s.Id == id).Name));
+    }
+
+    [Theory]
+    [InlineData("services: {web: {image: nginx, volumes: [\"/srv/shop:/data\"]}}", "'/srv/shop'")]
+    [InlineData("services: {web: {image: nginx, volumes: [\"db:/data\"]}}\nvolumes: {db: {name: shop_db}}", "'db'")]
+    [InlineData("include: [other.yml]", "does not tell")]
+    public async Task A_copy_on_the_same_host_is_not_started_on_the_data_of_the_original(string compose, string named)
+    {
+        using var scope = _site.App.Services.CreateScope();
+        var stacks = scope.ServiceProvider.GetRequiredService<StackService>();
+        var name = "bind" + Guid.NewGuid().ToString("N")[..8];
+        var id = _site.App.Db(db =>
+        {
+            var stack = new Stack { Name = name, EnvironmentId = _site.EnvId, ComposeYaml = compose, GitRepoUrl = "https://git.test/shop.git", GitComposePath = "compose.yml", GitSyncCron = "0 * * * *" };
+            db.Stacks.Add(stack);
+            db.SaveChanges();
+            return stack.Id;
+        });
+
+        _site.App.Hosts.Commands.Clear();
+        var (ok, message, copyId) = await stacks.CopyAsync(id, _site.EnvId, name + "-dup", deploy: true);
+        Assert.Equal((false, 0L), (ok, copyId));
+        Assert.Contains(named, message);
+        Assert.Empty(_site.App.Hosts.Commands);
+        Assert.False(_site.App.Db(db => db.Stacks.Any(s => s.Name == name + "-dup")));
+
+        (ok, message, copyId) = await stacks.CopyAsync(id, _site.EnvId, name + "-dup", deploy: false);
+        Assert.True(ok, message);
+        Assert.Contains(named, message);
+        Assert.EndsWith("Its automatic sync is off.", message);
+        Assert.Null(_site.App.Db(db => db.Stacks.Single(s => s.Id == copyId).GitSyncCron)); // the first sync would start it
+
+        (ok, message, copyId) = await stacks.CopyAsync(id, _site.OtherEnvId, name, deploy: false);
+        Assert.True(ok, message);
+        Assert.DoesNotContain(named, message);
+        Assert.NotNull(_site.App.Db(db => db.Stacks.Single(s => s.Id == copyId).GitSyncCron));
+    }
+
+    [Fact]
+    public async Task A_copy_of_a_git_stack_shares_nothing_with_a_folder_of_its_own_repository()
+    {
+        using var scope = _site.App.Services.CreateScope();
+        var stacks = scope.ServiceProvider.GetRequiredService<StackService>();
+        var id = AddGitStack("repo", "services: {web: {image: nginx, volumes: [\"../content:/data\"]}}");
+
+        var (ok, message, copyId) = await stacks.CopyAsync(id, _site.EnvId, "repo-dup", deploy: false);
+
+        Assert.True(ok, message);
+        Assert.Equal("Copied to 'repo-dup'. Its volumes are not copied.", message);
+        Assert.NotNull(_site.App.Db(db => db.Stacks.Single(s => s.Id == copyId).GitSyncCron));
+
+        // Before its first deploy nobody knows the file.
+        id = AddGitStack("fresh", string.Empty);
+        (ok, message, _) = await stacks.CopyAsync(id, _site.EnvId, "fresh-dup", deploy: true);
+        Assert.False(ok);
+        Assert.StartsWith("MatDock knows the compose file of 'fresh' only after its first deploy.", message);
+    }
+
+    private long AddGitStack(string name, string compose) => _site.App.Db(db =>
+    {
+        var stack = new Stack { Name = name, EnvironmentId = _site.EnvId, ComposeYaml = compose, GitRepoUrl = "https://git.test/shop.git", GitComposePath = "deploy/compose.yml", GitSyncCron = "0 * * * *" };
+        db.Stacks.Add(stack);
+        db.SaveChanges();
+        return stack.Id;
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_copy_takes_over_no_stack_that_matdock_does_not_manage(bool deploy)
+    {
+        using var scope = _site.App.Services.CreateScope();
+        var stacks = scope.ServiceProvider.GetRequiredService<StackService>();
+        var hosts = _site.App.Hosts;
+        var other = JsonSerializer.Serialize(new { ID = "ext000000001", Names = "ext-web-1", Image = "x", State = "exited", Status = "Exited (0) 1 hour ago", Labels = "com.docker.compose.project=ext" });
+        hosts.Respond = c => c.Contains(" ps -a", StringComparison.Ordinal) ? other : null;
+        lock (hosts.Commands) { hosts.Commands.Clear(); }
+        try
+        {
+            foreach (var (envId, env) in new[] { (_site.EnvId, "stack-host"), (_site.OtherEnvId, "other-host") })
+            {
+                var (ok, message, copyId) = await stacks.CopyAsync(_site.StackId, envId, "ext", deploy);
+                Assert.Equal((false, 0L), (ok, copyId));
+                Assert.Equal($"A stack named 'ext' already exists on {env}. Choose another name.", message);
+            }
+
+            Assert.All(hosts.Commands, c => Assert.Contains(" ps -a", c)); // it only looked
+            Assert.False(_site.App.Db(db => db.Stacks.Any(s => s.Name == "ext")));
+        }
+        finally
+        {
+            hosts.Respond = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_copy_to_a_host_that_does_not_answer_is_not_started()
+    {
+        using var scope = _site.App.Services.CreateScope();
+        var stacks = scope.ServiceProvider.GetRequiredService<StackService>();
+        var id = AddGitStack("away", "services: {web: {image: nginx}}");
+        _site.App.Hosts.Fails = _ => true;
+        try
+        {
+            var (ok, message, copyId) = await stacks.CopyAsync(id, _site.OtherEnvId, null, deploy: true);
+            Assert.Equal((false, 0L), (ok, copyId));
+            Assert.Equal("other-host does not answer, and it may have a stack 'away' already. Copy it without deploying and check the stacks on other-host first.", message);
+
+            // Without a deploy it is only written down, and no sync starts it.
+            (ok, message, copyId) = await stacks.CopyAsync(id, _site.OtherEnvId, null, deploy: false);
+            Assert.True(ok, message);
+            Assert.EndsWith("Check the stacks on other-host before you deploy it. Its automatic sync is off.", message);
+            Assert.Null(_site.App.Db(db => db.Stacks.Single(s => s.Id == copyId).GitSyncCron));
+        }
+        finally
+        {
+            _site.App.Hosts.Fails = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_copy_with_the_container_name_of_the_original_is_not_started()
+    {
+        using var scope = _site.App.Services.CreateScope();
+        var stacks = scope.ServiceProvider.GetRequiredService<StackService>();
+        var id = AddGitStack("named", "services: {web: {image: nginx, container_name: shop-web-1}}");
+
+        var (ok, message, _) = await stacks.CopyAsync(id, _site.EnvId, "named-dup", deploy: true);
+
+        Assert.False(ok);
+        Assert.Equal("The compose file names a container 'shop-web-1', and stack-host has one already. Copy it without deploying and check its compose file first.", message);
     }
 
     [Fact]

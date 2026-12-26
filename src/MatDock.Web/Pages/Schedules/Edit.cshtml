@@ -1,7 +1,8 @@
 @page
+@using MatDock.Core.Entities
 @model MatDock.Web.Pages.Schedules.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit schedule" : "New schedule";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Schedule") : "New schedule";
     ViewData["Width"] = "narrow";
     ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Schedules", "/Schedules") };
 }
@@ -26,54 +27,55 @@
             <div class="mat-form__grid">
                 <mat-field label="Action" asp-for="Input.Action">
                     <select asp-for="Input.Action" id="Input_Action" class="mat-select">
-                        <option value="Summary">Status summary (notification)</option>
-                        <option value="HealthAlert">Health alert (notify on problems)</option>
-                        <option value="PruneVolumes">Prune volumes</option>
-                        <option value="PruneImages">Prune images</option>
-                        <option value="PruneNetworks">Prune networks</option>
-                        <option value="Backup">Backup volumes</option>
-                        <option value="BundleBackup">Backup stacks (bundle: volumes + compose + .env)</option>
-                        <option value="UpdateStacks">Update stacks (newer images)</option>
-                        <option value="StartStacks">Start stacks</option>
-                        <option value="StopStacks">Stop stacks</option>
-                        <option value="ScanImages">Scan images for vulnerabilities</option>
-                        <option value="ResticMaintenance">Maintain restic repositories (prune + check)</option>
-                        <option value="SelfBackup">Back up MatDock itself (database + keys, encrypted)</option>
-                        <option value="Notify">Send a notification (event)</option>
-                    </select>
-                </mat-field>
-                <mat-field label="Environment" asp-for="Input.EnvironmentId" hint="Empty = all environments.">
-                    <select asp-for="Input.EnvironmentId" class="mat-select">
-                        <option value="">All environments</option>
-                        @foreach (var env in Model.Environments)
+                        @foreach (var (group, actions) in ScheduleView.Actions)
                         {
-                            <option value="@env.Id">@env.Name</option>
+                            <optgroup label="@group">
+                                @foreach (var a in actions)
+                                {
+                                    <option value="@a">@ScheduleView.Action(a)</option>
+                                }
+                            </optgroup>
+                        }
+                        @if (!ScheduleView.Actions.Any(g => g.Actions.Contains(Model.Input.Action)))
+                        {
+                            <option value="@Model.Input.Action">@ScheduleView.Action(Model.Input.Action)</option>
                         }
                     </select>
                 </mat-field>
+                <div data-show-if="#Input_Action" data-show-value="@string.Join(',', Enum.GetValues<ScheduleAction>().Except([ScheduleAction.SelfBackup, ScheduleAction.ResticMaintenance]))">
+                    <mat-field label="Environment" asp-for="Input.EnvironmentId">
+                        <select asp-for="Input.EnvironmentId" class="mat-select" data-msg-required="Choose an environment.">
+                            <option value="">@(Model.Input.Action == ScheduleAction.Backup ? "Choose an environment" : "All environments")</option>
+                            @foreach (var env in Model.Environments)
+                            {
+                                <option value="@env.Id">@env.Name</option>
+                            }
+                        </select>
+                    </mat-field>
+                </div>
             </div>
 
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="PruneImages">
                 <label class="mat-check">
                     <input asp-for="Input.OptionAll" type="checkbox" />
-                    <span>Prune <strong>all</strong> unused images (not just dangling)</span>
+                    <span>All unused images, not only the untagged ones</span>
                 </label>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="PruneVolumes">
                 <label class="mat-check">
                     <input asp-for="Input.OptionIncludeShares" type="checkbox" />
-                    <span>Also remove unused <strong>network shares</strong> (NFS/CIFS), not just local volumes</span>
+                    <span>Also unused network shares (NFS, CIFS)</span>
                 </label>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="Backup">
-                <mat-field label="Volumes" asp-for="Input.VolumesCsv" hint="One volume name per line. Requires a target environment above.">
-                    <textarea asp-for="Input.VolumesCsv" class="mat-textarea" rows="3" placeholder="pgdata&#10;redis-data"></textarea>
+                <mat-field label="Volumes" asp-for="Input.Volumes">
+                    <div id="Input_Volumes" data-names="volumes" data-env="@(Model.Input.Action == ScheduleAction.Backup ? Model.Input.EnvironmentId?.ToString() ?? "" : "-")"><partial name="_NamePicker" model="Model.VolumePicker" /></div>
                 </mat-field>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="UpdateStacks">
                 <label class="mat-check">
                     <input asp-for="Input.UpdateApply" type="checkbox" id="Input_UpdateApply" />
-                    <span>Pull and redeploy the stacks with newer images (otherwise only notify)</span>
+                    <span>Install them (otherwise only report them)</span>
                 </label>
                 <div class="mat-stack" data-show-if="#Input_UpdateApply" data-show-value="true">
                     <label class="mat-check">
@@ -101,61 +103,51 @@
                 </div>
             }
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="@(Model.Plan?.BundleStacks is not null ? "UpdateStacks" : "BundleBackup,UpdateStacks")">
-                <mat-field label="Stack" asp-for="Input.BundleStack" hint="Empty = all managed stacks.">
-                    <input asp-for="Input.BundleStack" class="mat-input" placeholder="e.g. media-stack" />
+                <mat-field label="Stacks" asp-for="Input.BundleStack">
+                    <div data-names="stack" data-env="@Model.Input.EnvironmentId"><partial name="_StackChoice" model='("Input_BundleStack", Model.StackChoices)' /></div>
                 </mat-field>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="StartStacks,StopStacks">
-                <mat-field label="Stacks" for-id="power-stacks" hint="Comma-separated; on the environment above, or everywhere.">
-                    <input id="power-stacks" name="Input.BundleStack" value="@Model.Input.BundleStack" class="mat-input" placeholder="e.g. test-shop, demo" />
+                <mat-field label="Stacks" asp-for="Input.Stacks">
+                    <div id="Input_Stacks" data-names="stacks" data-env="@Model.Input.EnvironmentId"><partial name="_NamePicker" model="Model.StackPicker" /></div>
                 </mat-field>
             </div>
-            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="Backup,BundleBackup">
-                <div class="mat-form__grid">
-                    <mat-field label="Backup target" asp-for="Input.BackupTargetId" hint="Where archives are stored">
-                        <select asp-for="Input.BackupTargetId" class="mat-select">
-                            <option value="">Local (/data/backups)</option>
-                            @foreach (var t in Model.BackupTargets)
-                            {
-                                <option value="@t.Id">@t.Name</option>
-                            }
-                        </select>
-                    </mat-field>
-                    <mat-field label="Keep newest (0 = unlimited)" asp-for="Input.RetentionCount">
-                        <input asp-for="Input.RetentionCount" type="number" min="0" class="mat-input" />
-                    </mat-field>
-                    <mat-field label="Delete older than N days (0 = off)" asp-for="Input.RetentionDays">
-                        <input asp-for="Input.RetentionDays" type="number" min="0" class="mat-input" />
-                    </mat-field>
-                </div>
-                <label class="mat-check">
-                    <input asp-for="Input.StopContainers" type="checkbox" />
-                    <span>Stop the containers during backup (consistent snapshot)</span>
-                </label>
-            </div>
-            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="SelfBackup">
+            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="Backup,BundleBackup,SelfBackup">
                 <div class="mat-form__grid">
                     <mat-field label="Backup target" asp-for="Input.BackupTargetId">
                         <select asp-for="Input.BackupTargetId" class="mat-select">
-                            <option value="">Local (/data/backups)</option>
+                            <option value="">Local (MatDock)</option>
                             @foreach (var t in Model.BackupTargets)
                             {
                                 <option value="@t.Id">@t.Name</option>
                             }
                         </select>
                     </mat-field>
-                    <mat-field label="Keep newest (0 = unlimited)" asp-for="Input.RetentionCount">
+                    <mat-field label="Keep newest" asp-for="Input.RetentionCount" hint="Empty keeps all.">
                         <input asp-for="Input.RetentionCount" type="number" min="0" class="mat-input" />
                     </mat-field>
+                    <div data-show-if="#Input_Action" data-show-value="Backup,BundleBackup">
+                        <mat-field label="Delete after days" asp-for="Input.RetentionDays" hint="Empty keeps them.">
+                            <input asp-for="Input.RetentionDays" type="number" min="0" class="mat-input" />
+                        </mat-field>
+                    </div>
                 </div>
-                <mat-field label="Passphrase" asp-for="Input.SelfBackupPassphrase"
+            </div>
+            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="Backup,BundleBackup">
+                <label class="mat-check">
+                    <input asp-for="Input.StopContainers" type="checkbox" />
+                    <span>Stop the containers meanwhile</span>
+                </label>
+            </div>
+            <div class="mat-stack" data-show-if="#Input_Action" data-show-value="SelfBackup">
+                <mat-field label="Passphrase" asp-for="Input.SelfBackupPassphrase" required="!Model.HasSelfBackupPassphrase"
                            hint="@(Model.HasSelfBackupPassphrase ? "Stored. Empty keeps it." : "At least 12 characters. Write it down: without it no backup opens.")">
                     <input asp-for="Input.SelfBackupPassphrase" type="password" class="mat-input" autocomplete="new-password" />
                 </mat-field>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="ResticMaintenance">
-                <mat-field label="Restic target" asp-for="Input.BackupTargetId" hint="Empty = every restic target. Backups that were deleted or expired free their space here.">
-                    <select asp-for="Input.BackupTargetId" class="mat-select">
+                <mat-field label="Restic target" asp-for="Input.BackupTargetId" for-id="restic-target" hint="Empty: every restic target.">
+                    <select asp-for="Input.BackupTargetId" id="restic-target" class="mat-select">
                         <option value="">All restic targets</option>
                         @foreach (var t in Model.BackupTargets.Where(t => t.Type == MatDock.Core.Entities.BackupTargetType.Restic))
                         {
@@ -168,9 +160,9 @@
             <div class="mat-form__grid">
                 <mat-field label="Trigger" asp-for="Input.Trigger">
                     <select asp-for="Input.Trigger" id="Input_Trigger" class="mat-select">
-                        <option value="Cron">Time (cron)</option>
+                        <option value="Cron">Time</option>
                         <option value="Event">Event</option>
-                        <option value="Manual">By hand only (Run now)</option>
+                        <option value="Manual">By hand only</option>
                     </select>
                 </mat-field>
                 <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="Cron">
@@ -179,7 +171,7 @@
                     </mat-field>
                 </div>
                 <div class="mat-stack" data-show-if="#Input_Trigger" data-show-value="Event">
-                    <mat-field label="On event" asp-for="Input.Event" hint="Runs when this event occurs.">
+                    <mat-field label="On event" asp-for="Input.Event">
                         <select asp-for="Input.Event" class="mat-select">
                             <option value="DeployFailed">Deploy failed</option>
                             <option value="BackupFailed">Backup failed</option>
@@ -207,19 +199,19 @@
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 @if (Model.IsEdit)
                 {
-                    <button type="submit" asp-page-handler="RunNow" class="mat-btn mat-btn--secondary" formnovalidate><icon name="refresh" /><span>Run now</span></button>
+                    <button type="submit" asp-page-handler="RunNow" class="mat-btn mat-btn--secondary" formnovalidate><icon name="play" /><span>Run now</span></button>
                 }
-                <a href="/Schedules" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Schedules" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit && !Model.IsSyncSchedule)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete schedule '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="It does not run any more. What it made stays." data-confirm-title="Delete @Model.Input.Name?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit && !Model.IsSyncSchedule)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

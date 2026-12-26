@@ -5,64 +5,85 @@
     var o = Model.Overview;
     ViewData["Title"] = env.Name;
     ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Environments", "/Environments") };
-    string Bytes(long b) => b <= 0 ? "–" : b >= 1L << 30 ? $"{b / (double)(1L << 30):0.#} GiB" : $"{b / (double)(1L << 20):0} MiB";
+
     string Or(string? v) => string.IsNullOrWhiteSpace(v) ? "–" : v;
 }
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
-<div class="mat-actions md-actions">
-    <a class="mat-btn mat-btn--secondary" href="/Containers?EnvId=@env.Id"><icon name="box" /><span>Containers</span></a>
-    @if (Model.IsAdmin)
-    {
-        <a class="mat-btn mat-btn--secondary" href="/Stacks?EnvId=@env.Id"><icon name="layers" /><span>Stacks</span></a>
-    }
-    <a class="mat-btn mat-btn--secondary" href="/Images?EnvId=@env.Id"><icon name="image" /><span>Images</span></a>
-    <a class="mat-btn mat-btn--secondary" href="/Volumes?EnvId=@env.Id"><icon name="volume" /><span>Volumes</span></a>
-    <a class="mat-btn mat-btn--secondary" href="/Networks?EnvId=@env.Id"><icon name="network" /><span>Networks</span></a>
-    <a class="mat-btn mat-btn--secondary" href="/Events?EnvId=@env.Id"><icon name="activity" /><span>Events</span></a>
-    @if (Model.IsAdmin)
-    {
-        <a class="mat-btn mat-btn--secondary" href="/Terminal?envId=@env.Id&name=@Uri.EscapeDataString(env.Name)"><icon name="terminal" /><span>Shell</span></a>
-        <a class="mat-btn mat-btn--secondary" href="/Environments/Edit?id=@env.Id"><icon name="edit" /><span>Edit</span></a>
-    }
-</div>
-
-@if (Model.Error is not null)
+@if (o is null)
 {
-    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
-}
-
-<section id="live-run" class="mat-card" data-live="@(Model.Running is { IsFinished: false } ? "5" : null)" hidden="@(Model.Running is null ? "hidden" : null)">
-    @if (Model.Running is { } op)
-    {
-        var (text, _) = op.Read(0);
-        <div class="mat-card__head">
-            <icon name="@(op.IsFinished ? (op.Error is null ? "check-circle" : "alert") : "refresh")" />
-            <h2 class="mat-card__title">Cleanup@(op.IsFinished ? string.Empty : "…")</h2>
-        </div>
-        <div class="mat-card__body mat-stack">
-            @if (op.Error is not null)
+    <div class="mat-alert @(env.IsEnabled ? "mat-alert--danger" : "mat-alert--info")" role="alert">
+        <icon name="@(env.IsEnabled ? "x-circle" : "info")" />
+        <div class="mat-alert__body">
+            <strong class="mat-alert__title">@(env.IsEnabled ? "This host does not answer." : "This environment is disabled.")</strong>
+            @if (Model.Error is not null) { <span class="mat-text-break">@EnvironmentView.Address(env): @Model.Error</span> }
+            @if (Model.IsAdmin)
             {
-                <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@op.Error</div></div>
+                <div class="mat-alert__actions">
+                    @if (env.IsEnabled)
+                    {
+                        <form method="post" asp-page-handler="Test">
+                            <input type="hidden" name="id" value="@env.Id" />
+                            <button type="submit" class="mat-btn mat-btn--secondary mat-btn--sm"><icon name="plug" /><span>Test connection</span></button>
+                        </form>
+                    }
+                    <a class="mat-btn mat-btn--secondary mat-btn--sm" href="/Environments/Edit?id=@env.Id"><icon name="edit" /><span>Edit</span></a>
+                </div>
             }
-            <pre class="mat-code md-output">@text</pre>
         </div>
-    }
-</section>
-
-@if (o is not null)
+    </div>
+    @if (Model.Usage is { Points.Count: > 1 }) { <partial name="_MetricCharts" model="Model.Usage" /> }
+}
+else
 {
+    <div class="mat-actions md-actions">
+        @if (Model.IsAdmin)
+        {
+            <a class="mat-btn mat-btn--secondary" href="/Terminal?envId=@env.Id&name=@Uri.EscapeDataString(env.Name)"><icon name="terminal" /><span>Shell</span></a>
+        }
+        <a class="mat-btn mat-btn--secondary" href="/Events?EnvId=@env.Id"><icon name="activity" /><span>Events</span></a>
+        @if (Model.IsAdmin)
+        {
+            <a class="mat-btn mat-btn--secondary" href="/Environments/Edit?id=@env.Id"><icon name="edit" /><span>Edit</span></a>
+        }
+    </div>
+
     @if (o.Errors.Count > 0)
     {
         <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">@string.Join(" · ", o.Errors)</div></div>
     }
+    <section class="mat-card" aria-label="State">
+        <div class="mat-card__body mat-stack">
+            <div class="mat-row">
+                <status-pill of="@StatusView.Environment(env)" />
+                <span class="mat-mono mat-text-break">@EnvironmentView.Address(env)</span>
+                <span class="mat-muted mat-small">Last checked @Ui.Ago(env.LastCheckedAt)</span>
+            </div>
+            <div class="md-host-gauges"><partial name="_HostGauges" model="(Model.Stats, false)" /></div>
+        </div>
+    </section>
+
+    <div class="mat-stats">
+        <a class="mat-stat" href="/Containers?EnvId=@env.Id">
+            <icon name="box" class="mat-stat__icon" /><span class="mat-stat__label">Containers</span><span class="mat-stat__value">@Model.Containers.Count(c => c.IsRunning)</span>
+            <span class="mat-stat__delta">running of @Model.Containers.Count</span>
+        </a>
+        @if (Model.IsAdmin)
+        {
+            <a class="mat-stat" href="/Stacks?EnvId=@env.Id"><icon name="layers" class="mat-stat__icon" /><span class="mat-stat__label">Stacks</span><span class="mat-stat__value">@Model.Stacks</span></a>
+        }
+        <a class="mat-stat" href="/Images?EnvId=@env.Id"><icon name="image" class="mat-stat__icon" /><span class="mat-stat__label">Images</span><span class="mat-stat__value">@o.Images</span></a>
+        <a class="mat-stat" href="/Volumes?EnvId=@env.Id"><icon name="volume" class="mat-stat__icon" /><span class="mat-stat__label">Volumes</span><span class="mat-stat__value">@(Model.Volumes ?? "–")</span></a>
+        <a class="mat-stat" href="/Networks?EnvId=@env.Id"><icon name="network" class="mat-stat__icon" /><span class="mat-stat__label">Networks</span><span class="mat-stat__value">@(Model.Networks?.ToString() ?? "–")</span></a>
+    </div>
+
     @if (o.Warnings.Count > 0)
     {
         <div class="mat-alert mat-alert--warning">
             <icon name="alert" />
             <div class="mat-alert__body">
-                <strong>Docker warns:</strong>
+                <strong class="mat-alert__title">Docker warns:</strong>
                 @foreach (var w in o.Warnings)
                 {
                     <div>@w</div>
@@ -71,10 +92,48 @@
         </div>
     }
 
-    <div class="mat-grid mat-grid--2">
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="whale" /><h2 class="mat-card__title">Engine</h2></div>
-            <div class="mat-card__body">
+    <partial name="_MetricCharts" model="Model.Usage" />
+
+    <section class="mat-card mat-card--flush">
+        <div class="mat-card__head">
+            <icon name="hard-drive" /><h2 class="mat-card__title">Disk usage</h2>
+            @if (Model.IsAdmin)
+            {
+                <a class="mat-btn mat-btn--secondary mat-btn--sm md-card-end" href="/Environments/Cleanup?id=@env.Id"><icon name="broom" /><span>Clean up</span></a>
+            }
+        </div>
+        <div class="mat-card__body">
+            @if (o.DiskUsage.Count == 0)
+            {
+                <div class="mat-empty"><p>Docker did not say.</p></div>
+            }
+            else
+            {
+                <div class="mat-table-wrap">
+                    <table class="mat-table">
+                        <thead><tr><th>Kind</th><th class="mat-num">Count</th><th class="mat-num">In use</th><th class="mat-num">Size</th><th class="mat-num">Reclaimable</th></tr></thead>
+                        <tbody>
+                            @foreach (var row in o.DiskUsage)
+                            {
+                                <tr>
+                                    <td class="mat-table__primary" data-label="Kind">@row.Type</td>
+                                    <td data-label="Count" class="mat-num">@row.TotalCount</td>
+                                    <td data-label="In use" class="mat-num">@row.Active</td>
+                                    <td data-label="Size" class="mat-num">@Ui.DockerSize(row.Size)</td>
+                                    <td data-label="Reclaimable" class="mat-num">@Ui.DockerSize(row.Reclaimable)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </section>
+
+    <div class="mat-accordion">
+        <details class="mat-accordion__item">
+            <summary><span>Details</span><icon name="chevron-down" class="mat-accordion__chev" /></summary>
+            <div class="mat-accordion__body mat-grid mat-grid--2">
                 <dl class="mat-kv">
                     <dt>Docker</dt><dd class="mat-mono">@Or(o.ServerVersion)@(o.ApiVersion is null ? "" : $" (API {o.ApiVersion})")</dd>
                     <dt>Compose</dt><dd class="mat-mono">@Or(o.ComposeVersion)</dd>
@@ -87,7 +146,7 @@
                     <dd class="mat-mono">
                         @if (o.Rootless)
                         {
-                            <span class="mat-pill mat-pill--info">rootless</span>
+                            <span class="mat-pill mat-pill--info">Rootless</span>
                         }
                         @(o.SecurityOptions.Count == 0 ? "–" : string.Join(", ", o.SecurityOptions))
                     </dd>
@@ -96,95 +155,15 @@
                         <dt>Swarm</dt><dd>@swarm</dd>
                     }
                 </dl>
-            </div>
-        </section>
-
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="server" /><h2 class="mat-card__title">Host</h2></div>
-            <div class="mat-card__body">
                 <dl class="mat-kv">
-                    <dt>Name</dt><dd class="mat-mono">@Or(o.HostName)</dd>
+                    <dt>Host</dt><dd class="mat-mono">@Or(o.HostName)</dd>
                     <dt>System</dt><dd>@Or(o.OperatingSystem)</dd>
                     <dt>Kernel</dt><dd class="mat-mono">@Or(o.KernelVersion)</dd>
                     <dt>Architecture</dt><dd class="mat-mono">@Or(o.Architecture)</dd>
                     <dt>CPUs</dt><dd>@(o.Cpus > 0 ? o.Cpus.ToString() : "–")</dd>
-                    <dt>Memory</dt><dd>@Bytes(o.MemoryBytes)</dd>
-                    <dt>Containers</dt><dd>@o.Containers <span class="mat-muted">(@o.ContainersRunning running · @o.ContainersPaused paused · @o.ContainersStopped stopped)</span></dd>
-                    <dt>Images</dt><dd>@o.Images</dd>
+                    <dt>Memory</dt><dd>@Ui.Size(o.MemoryBytes > 0 ? o.MemoryBytes : null)</dd>
                 </dl>
             </div>
-        </section>
+        </details>
     </div>
-
-    @if (Model.Usage is not null)
-    {
-        <partial name="_MetricCharts" model="Model.Usage" />
-    }
-
-    <section class="mat-card">
-        <div class="mat-card__head"><icon name="hard-drive" /><h2 class="mat-card__title">Disk usage</h2></div>
-        @if (o.DiskUsage.Count == 0)
-        {
-            <div class="mat-empty"><p>Docker did not say.</p></div>
-        }
-        else
-        {
-            <div class="mat-table-wrap">
-                <table class="mat-table">
-                    <thead><tr><th>Kind</th><th class="mat-num">Count</th><th class="mat-num">In use</th><th class="mat-num">Size</th><th class="mat-num">Reclaimable</th></tr></thead>
-                    <tbody>
-                        @foreach (var row in o.DiskUsage)
-                        {
-                            <tr>
-                                <td data-label="Kind">@row.Type</td>
-                                <td data-label="Count" class="mat-num">@row.TotalCount</td>
-                                <td data-label="In use" class="mat-num">@row.Active</td>
-                                <td data-label="Size" class="mat-num mat-mono">@row.Size</td>
-                                <td data-label="Reclaimable" class="mat-num mat-mono">@row.Reclaimable</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    </section>
-
-    @if (Model.IsAdmin)
-    {
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="broom" /><h2 class="mat-card__title">Clean up</h2></div>
-            <div class="mat-card__body">
-                <form method="post" asp-page-handler="Cleanup" class="mat-form" data-confirm="Remove what is ticked on @env.Name? Nothing that a container uses is removed.">
-                    <input type="hidden" name="id" value="@env.Id" />
-                    <label class="mat-check"><input type="checkbox" name="containers" value="true" checked /><span>Stopped containers</span></label>
-                    <label class="mat-check"><input type="checkbox" name="danglingImages" value="true" checked /><span>Dangling images (without a tag)</span></label>
-                    <label class="mat-check"><input type="checkbox" name="allImages" value="true" /><span>All images no container uses (they are pulled again when needed)</span></label>
-                    <label class="mat-check"><input type="checkbox" name="networks" value="true" checked /><span>Networks no container uses</span></label>
-                    <label class="mat-check"><input type="checkbox" name="buildCache" value="true" checked /><span>Build cache</span></label>
-                    <p class="mat-hint">Volumes hold data: they have their own <a href="/Volumes/Prune?EnvId=@env.Id">cleanup with a preview</a>.</p>
-                    <mat-form-buttons>
-                        <button type="submit" class="mat-btn mat-btn--danger"><icon name="broom" /><span>Clean up</span></button>
-                    </mat-form-buttons>
-                </form>
-            </div>
-        </section>
-
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="alert" /><h2 class="mat-card__title">Alert limits</h2></div>
-            <div class="mat-card__body">
-                <form method="post" asp-page-handler="Alerts" class="mat-form">
-                    <input type="hidden" name="id" value="@env.Id" />
-                    <p class="mat-hint">Empty = the limit of the <a href="/Settings/Notifications">notification settings</a>, 0 = no alert for this host.</p>
-                    <div class="mat-form__grid">
-                        <mat-field label="Disk %" for-id="alert-disk"><input id="alert-disk" name="disk" type="number" min="0" max="100" value="@env.AlertDiskPercent" class="mat-input" /></mat-field>
-                        <mat-field label="Memory %" for-id="alert-mem"><input id="alert-mem" name="mem" type="number" min="0" max="100" value="@env.AlertMemPercent" class="mat-input" /></mat-field>
-                        <mat-field label="CPU %" for-id="alert-cpu"><input id="alert-cpu" name="cpu" type="number" min="0" max="100" value="@env.AlertCpuPercent" class="mat-input" /></mat-field>
-                    </div>
-                    <mat-form-buttons>
-                        <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
-                    </mat-form-buttons>
-                </form>
-            </div>
-        </section>
-    }
 }

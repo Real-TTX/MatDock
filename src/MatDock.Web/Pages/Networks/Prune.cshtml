@@ -24,70 +24,71 @@
     <div class="mat-alert @(ok ? "mat-alert--success" : "mat-alert--danger")" role="status">
         <icon name="@(ok ? "check-circle" : "alert")" />
         <div class="mat-alert__body">
-            <strong class="mat-alert__title">@removed network(s) removed</strong>
-            Prune finished@(ok ? "" : " with errors").
+            <strong class="mat-alert__title">@Ui.Count(removed, "network") removed@(ok ? "" : ", with errors")</strong>
             <ul class="mat-alert__list">
                 @foreach (var r in Model.Results)
                 {
-                    <li><strong>@r.Environment</strong> — @(r.Success ? $"{r.Removed} removed" : "failed")@(string.IsNullOrWhiteSpace(r.Detail) ? "" : $" · {r.Detail}")</li>
+                    <li><strong>@r.Environment</strong>: @(r.Success ? $"{r.Removed} removed" : "Failed")@(string.IsNullOrWhiteSpace(r.Detail) ? "" : $" · {r.Detail}")</li>
                 }
             </ul>
         </div>
     </div>
     <div class="mat-actions">
-        <a href="/Networks" class="mat-btn mat-btn--primary"><icon name="network" /><span>Back to networks</span></a>
+        <a href="/Networks" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
     </div>
 }
 
-@if (Model.Errors.Count > 0)
-{
-    <div class="mat-alert mat-alert--warning">
-        <icon name="alert" />
-        <div class="mat-alert__body">Unreachable: @string.Join(" · ", Model.Errors.Select(e => $"{e.Environment} ({e.Message})"))</div>
-    </div>
-}
+<partial name="_HostErrors" model="Model.Errors" />
 
 @if (Model.Results is null)
 {
-    if (Model.TotalUnused == 0)
+    if (Model.Unused.Count == 0 && Model.OnlyStopped.Count == 0)
     {
-        <div class="mat-alert mat-alert--success"><icon name="check-circle" /><div class="mat-alert__body">No unused networks — nothing to prune.</div></div>
+        if (Model.Errors.Count == 0)
+        {
+            <div class="mat-alert mat-alert--success"><icon name="check-circle" /><div class="mat-alert__body">No unused networks.</div></div>
+        }
         <div class="mat-actions">
-            <a href="/Networks" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back to networks</span></a>
+            <a href="/Networks" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
         </div>
     }
     else
     {
-        <div class="mat-alert mat-alert--warning">
-            <icon name="alert" />
-            <div class="mat-alert__body">The following <strong>@Model.TotalUnused</strong> unused network(s) will be <strong>permanently deleted</strong>. Predefined networks (bridge/host/none) are never touched.</div>
-        </div>
-
-        @foreach (var g in Model.Groups)
-        {
-            <section class="mat-card">
-                <div class="mat-card__head">
-                    <icon name="server" /><h2 class="mat-card__title">@g.Environment.Name</h2>
-                    <span class="mat-badge">@g.Networks.Count</span>
-                </div>
-                <ul class="md-plain-list md-scroll-list">
-                    @foreach (var name in g.Networks)
-                    {
-                        <li class="mat-mono">@name</li>
-                    }
-                </ul>
-            </section>
-        }
-
-        <form method="post" data-confirm="Permanently delete @Model.TotalUnused unused network(s)?" data-confirm-danger>
+        <form method="post" class="mat-stack" data-confirm-title="Delete the networks?" data-confirm-title-one="Delete 1 network?" data-confirm-title-many="Delete {n} networks?" data-confirm="Compose makes them again with the next deploy." data-confirm-ok="Delete" data-confirm-danger data-count-ticked>
             <input type="hidden" name="Env" value="@Model.EnvId" />
+            @{ await Group("Not used by any container", Model.Unused, ticked: true); }
+            @{ await Group("Only used by stopped containers", Model.OnlyStopped, ticked: false); }
             <mat-form-buttons>
-                <a href="/Networks" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Networks" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 <span class="mat-btn-row__spacer"></span>
-                <button type="submit" class="mat-btn mat-btn--danger">
-                    <icon name="broom" /><span>Prune @Model.TotalUnused network(s)</span>
+                <button type="submit" class="mat-btn mat-btn--danger" disabled="@(Model.Unused.Count == 0)">
+                    <icon name="trash" /><span data-ticked data-one="Delete 1 network" data-many="Delete {n} networks">Delete @Ui.Count(Model.Unused.Count, "network")</span>
                 </button>
             </mat-form-buttons>
         </form>
+    }
+}
+
+@{
+    async Task Group(string title, List<MatDock.Web.Pages.Networks.PruneModel.Candidate> networks, bool ticked)
+    {
+        if (networks.Count == 0)
+        {
+            return;
+        }
+
+        <section class="mat-card">
+            <div class="mat-card__head"><icon name="network" /><h2 class="mat-card__title">@title</h2><span class="mat-badge">@networks.Count</span></div>
+            <div class="mat-card__body mat-checks">
+                @foreach (var c in networks)
+                {
+                    var note = string.Join(" · ", new[] { Model.EnvId == 0 ? c.Environment.Name : null, c.Twin ? c.Network.Id[..Math.Min(12, c.Network.Id.Length)] : null, c.Network.InUse ? string.Join(", ", c.Network.Containers.Select(m => m.Name)) : null }.Where(t => t is not null));
+                    <label class="mat-check">
+                        <input type="checkbox" name="ids" value="@Bulk.Value(c.Environment.Id, c.Key)" checked="@ticked" />
+                        <span>@c.Network.Name <small class="mat-muted">@note</small></span>
+                    </label>
+                }
+            </div>
+        </section>
     }
 }

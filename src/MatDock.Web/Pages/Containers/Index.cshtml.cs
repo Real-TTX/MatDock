@@ -1,6 +1,7 @@
 using MatDock.Core.Containers;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -18,7 +19,7 @@ public class IndexModel : PageModel
         _environmentService = environmentService;
     }
 
-    /// <summary>Globally selected environment (null = all), from the sidebar dropdown / cookie.</summary>
+    /// <summary>The environment shown (null = all): the switcher's, or the one the address names.</summary>
     public long? SelectedEnvId { get; private set; }
     public bool IsAll => SelectedEnvId is null;
 
@@ -27,14 +28,37 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)]
     public string? View { get; set; }
 
+    public bool IsGallery => string.Equals(View, "gallery", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The search field; the rows that do not match are hidden in the page (matdock.js).</summary>
+    [BindProperty(SupportsGet = true)]
+    public string? Q { get; set; }
+
+    /// <summary>running, problems or stopped.</summary>
+    [BindProperty(SupportsGet = true)]
+    public string? Status { get; set; }
+
+    public ToolbarModel Toolbar { get; private set; } = null!;
+
     public List<DockerEnvironment> Environments { get; private set; } = new();
     public List<ContainerRow> Rows { get; private set; } = new();
-    public List<string> LoadErrors { get; private set; } = new();
+    public List<HostError> Errors { get; private set; } = new();
 
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
 
-    public sealed record ContainerRow(DockerEnvironment Env, DockerContainer Container);
+    public sealed record ContainerRow(DockerEnvironment Env, DockerContainer Container)
+    {
+        public StatusView State { get; } = StatusView.Container(Container.State, Container.Status);
+
+        public long? MemBytes { get; } = MatDock.Core.Docker.MemoryText.UsedBytes(Container.MemUsage);
+    }
+
+    private static readonly IReadOnlyList<SortChoice<ContainerRow>> SortChoices = ListView.Sorts<ContainerRow>(
+        ("Name", "Name", r => r.Container.Name),
+        ("Status", "Status", r => r.State.IsProblem ? 0 : r.Container.IsRunning ? 2 : 1),
+        ("Cpu", "CPU", r => r.Container.CpuOfHost),
+        ("Ram", "RAM", r => r.MemBytes));
 
     public async Task OnGetAsync()
     {
@@ -59,7 +83,8 @@ public class IndexModel : PageModel
             await gate.WaitAsync(HttpContext.RequestAborted);
             try
             {
-                var containers = await _containerService.ListAsync(env, HttpContext.RequestAborted);
+                // Without the ones MatDock itself runs for a moment (HelperContainers).
+                IReadOnlyList<DockerContainer> containers = (await _containerService.ListAsync(env, HttpContext.RequestAborted)).Where(c => !c.IsHelper).ToList();
                 return (env, containers, error: (string?)null);
             }
             catch (Exception ex)
@@ -73,19 +98,41 @@ public class IndexModel : PageModel
         });
 
         var results = await Task.WhenAll(tasks);
-        Rows = results
-            .SelectMany(r => r.containers.Select(c => new ContainerRow(r.env, c)))
-            .OrderBy(r => r.Env.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(r => r.Container.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        LoadErrors = results.Where(r => r.error is not null).Select(r => $"{r.env.Name}: {r.error}").ToList();
-        StoppedCount = Rows.Count(r => IsStopped(r.Container));
+        var all = results.SelectMany(r => r.containers.Select(c => new ContainerRow(r.env, c))).ToList();
+        var sort = ListView.Read(Request, SortChoices);
+        Rows = ListView.Order(all.Where(Matches).OrderBy(r => r.Container.Name, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Env.Name, StringComparer.OrdinalIgnoreCase), SortChoices, sort).ToList();
+        Errors = results.Where(r => r.error is not null).Select(r => new HostError(r.env.Id, r.env.Name, r.error!)).ToList();
+        StoppedCount = all.Count(r => r.Container.IsStopped);
+        Toolbar = new ToolbarModel(HttpContext)
+        {
+            Id = "containers",
+            Noun = "container",
+            Search = Q,
+            FilterList = "#live-containers",
+            Filters = [new("Status", "Status", [new("running", "Running"), new("problems", "Problems"), new("stopped", "Stopped")], Status?.ToLowerInvariant())],
+            Sorts = ListView.Options(SortChoices),
+            Sort = sort,
+            View = IsGallery ? "gallery" : "list",
+            Total = all.Count,
+            Matching = Rows.Count,
+            Live = 20,
+        };
+        if (all.Count(r => r.State.IsProblem) is > 0 and var problems && !string.Equals(Status, "problems", StringComparison.OrdinalIgnoreCase))
+        {
+            Toolbar.Notice = (Ui.Count(problems, "problem"), Toolbar.UrlWith("Status", "problems"));
+        }
     }
+
+    private bool Matches(ContainerRow r) => Status?.ToLowerInvariant() switch
+    {
+        "running" => r.Container.IsRunning,
+        "problems" => r.State.IsProblem,
+        "stopped" => r.Container.IsStopped,
+        _ => true,
+    };
 
     /// <summary>How many containers of the shown environments are stopped (exited, created or dead; a paused one is not).</summary>
     public int StoppedCount { get; private set; }
-
-    private static bool IsStopped(DockerContainer c) => !c.IsRunning && !string.Equals(c.State, "paused", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Removes one container (admins only); its anonymous volumes go too.</summary>
     public async Task<IActionResult> OnPostRemoveAsync(long envId, string id, string? name = null)

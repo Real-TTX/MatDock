@@ -139,6 +139,43 @@
         runLint();
     }
 
+    /* "Check": compose on the environment reads the file as it stands in the form (Stacks/Edit?handler=Check) and its answer lands beside the checks;
+       nothing is sent away, so nothing typed is lost. Without a script the button sends the form as before. */
+    var check = document.querySelector("[data-check]");
+    var checkResult = document.querySelector("[data-check-result]");
+    if (check && checkResult) {
+        var showCheck = function (ok, message, output) {
+            checkResult.textContent = "";
+            var alert = document.createElement("div");
+            alert.className = "mat-alert " + (ok ? "mat-alert--success" : "mat-alert--danger");
+            alert.setAttribute("role", ok ? "status" : "alert");
+            alert.innerHTML = '<svg class="mat-icon" aria-hidden="true" focusable="false"><use href="#mat-i-' + (ok ? "check-circle" : "x-circle") + '"></use></svg><div class="mat-alert__body"></div>';
+            alert.querySelector(".mat-alert__body").textContent = message;
+            checkResult.appendChild(alert);
+            if (output) {
+                var pre = document.createElement("pre");
+                pre.className = "mat-code md-output";
+                pre.textContent = output;
+                checkResult.appendChild(pre);
+            }
+            checkResult.hidden = false;
+            checkResult.scrollIntoView({ block: "center" });
+        };
+        check.addEventListener("click", function (e) {
+            e.preventDefault();
+            if (check.classList.contains("is-loading")) { return; }
+            check.classList.add("is-loading");
+            var data = new URLSearchParams(new FormData(check.form));
+            data.delete("__RequestVerificationToken"); // post() adds it
+            post("Check", data).then(function (r) {
+                if (!r.ok || r.redirected) { throw new Error("http " + r.status); }
+                return r.json();
+            }).then(function (d) { showCheck(d.ok, d.message, d.output); })
+                .catch(function () { showCheck(false, "The check did not answer. Try again.", ""); })
+                .then(function () { check.classList.remove("is-loading"); });
+        });
+    }
+
     /* The icon of a stack: a toolkit icon, the logo of a known app (fetched by the server, Stacks/Edit?handler=Logo) or an uploaded image (256 KB at most)
        goes into the hidden field; the preview shows it, an empty field the compose file's icon. */
     var iconPick = document.querySelector("[data-icon-pick]");
@@ -175,6 +212,13 @@
             }
             iconPreview.appendChild(span);
         };
+        var iconChange = iconPick.querySelector("[data-icon-change]");
+        var iconPicker = document.getElementById(iconChange.getAttribute("aria-controls"));
+        iconChange.addEventListener("click", function () {
+            iconPicker.hidden = !iconPicker.hidden;
+            iconChange.setAttribute("aria-expanded", iconPicker.hidden ? "false" : "true");
+            if (!iconPicker.hidden) { iconChoice.focus(); }
+        });
         var setIcon = function (icon) { iconValue.value = icon || ""; showIcon(icon); };
 
         iconChoice.addEventListener("change", function () { setIcon(iconChoice.value); say(""); });
@@ -202,19 +246,26 @@
         });
     }
 
-    /* The App Store picker of a new stack: the search narrows the apps; a pick fills the name and the compose file
+    /* The template picker of a new stack: the search narrows the templates; a pick fills the name and the compose file
        and switches the source to the editor. */
     var appList = document.getElementById("app-list");
     if (!appList) { return; }
     var picks = Array.prototype.slice.call(appList.querySelectorAll("[data-compose]"));
-    var appSearch = document.getElementById("app-search");
-    if (appSearch) {
-        appSearch.addEventListener("input", function () {
-            var q = appSearch.value.trim().toLowerCase();
+    // Not "app-search": that is the search field of the top bar.
+    var storeSearch = document.getElementById("store-search");
+    var storeNone = document.getElementById("store-none");
+    if (storeSearch) {
+        storeSearch.addEventListener("input", function () {
+            var q = storeSearch.value.trim().toLowerCase();
+            var shown = 0;
             picks.forEach(function (b) {
                 b.hidden = !(q === "" || (b.getAttribute("data-search") || "").indexOf(q) !== -1);
+                if (!b.hidden) { shown++; }
             });
+            if (storeNone) { storeNone.hidden = shown > 0; }
         });
+        // The field stands in the stack's form: Enter must not save the stack.
+        storeSearch.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); } });
     }
     picks.forEach(function (b) {
         b.addEventListener("click", function () {

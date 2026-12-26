@@ -39,6 +39,8 @@ public sealed class PaginationTagHelper : TagHelper
         }
 
         output.TagName = "nav";
+        // Written as <pagination … /> in the pages: without this the nav closed itself and its pages were never drawn.
+        output.TagMode = TagMode.StartTagAndEndTag;
         output.Attributes.SetAttribute("class", "mat-pager");
         output.Attributes.SetAttribute("aria-label", "Pagination");
 
@@ -126,7 +128,7 @@ public sealed class PaginationTagHelper : TagHelper
             query[pair.Key] = pair.Value.ToString();
         }
 
-        query[Model!.PageParameter] = page.ToString();
+        query[PaginationModel.PageParameter] = page.ToString();
 
         var sb = new StringBuilder(request.Path);
         var first = true;

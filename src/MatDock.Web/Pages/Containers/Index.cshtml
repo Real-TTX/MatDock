@@ -4,26 +4,23 @@
 @inject MatDock.Core.Execution.SelfContainer Self
 @{
     ViewData["Title"] = "Containers";
-    var isGallery = string.Equals(Model.View, "gallery", StringComparison.OrdinalIgnoreCase);
     var isAdmin = User.IsInRole("Admin");
     var canControl = User.CanControl();
     // The list (not the tiles) has a tick per row and a bar for several containers at once.
-    var selectable = canControl && !isGallery;
+    var selectable = canControl && !Model.IsGallery;
     const string BulkForm = "bulk-containers";
     var bulkButtons = new List<BulkButton>
     {
         new("Start", "play", "Start"),
         new("Restart", "refresh", "Restart"),
-        new("Stop", "stop", "Stop", Danger: true, Confirm: "Stop the selected containers?"),
+        new("Stop", "stop", "Stop", Danger: true, Title: "Stop {0}?", Noun: "container", Confirm: "They stay and can be started again."),
     };
     if (isAdmin)
     {
-        bulkButtons.Add(new("Remove", "trash", "Remove", Danger: true, Confirm: "Remove the selected containers? Running ones are skipped; their anonymous volumes go too."));
+        bulkButtons.Add(new("Remove", "trash", "Remove", Danger: true, Title: "Remove {0}?", Noun: "container", Confirm: "Running ones are skipped. Anonymous volumes go too; named volumes stay."));
     }
 
     string SearchKey(MatDock.Web.Pages.Containers.IndexModel.ContainerRow r) => $"{r.Env.Name} {r.Container.Name} {r.Container.Image} {r.Container.Service} {r.Container.Project} {r.Container.Ports}".ToLowerInvariant();
-    string State(DockerContainer c) => c.IsRunning ? "running" : "stopped";
-    string ViewUrl(string v) => $"/Containers?view={v}";
 
     // The actions of a container (list rows and tiles): power button, logs, the rest in a menu (_ContainerActions).
     MatDock.Web.Support.ContainerActionsModel Acts(MatDock.Web.Pages.Containers.IndexModel.ContainerRow r)
@@ -35,66 +32,44 @@
         };
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
-@foreach (var err in Model.LoadErrors)
-{
-    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@err</div></div>
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
+<partial name="_HostErrors" model="Model.Errors" />
 
 <mat-table data-selectable>
-    <mat-table-toolbar>
-        <div class="mat-input-icon mat-toolbar__search">
-            <icon name="search" />
-            <input type="search" id="container-filter" class="mat-input" placeholder="Filter (name, image, stack, env, port)…" aria-label="Filter the containers" autocomplete="off" data-shortcut="/" />
-        </div>
-        <label class="mat-sr-only" for="container-status">Status</label>
-        <select id="container-status" class="mat-select mat-w-auto">
-            <option value="">All statuses</option>
-            <option value="running">Running</option>
-            <option value="stopped">Stopped</option>
-        </select>
-        <span class="mat-toolbar__spacer"></span>
-        <span class="mat-toolbar__info" aria-live="polite"><strong id="container-count">@Model.Rows.Count</strong> of <span id="container-total">@Model.Rows.Count</span></span>
-        <div class="mat-toolbar__end">
-            <div class="mat-btn-group" role="group" aria-label="View">
-                <a href="@ViewUrl("list")" class="mat-btn mat-btn--sm mat-btn--icon @(isGallery ? "" : "is-active")" aria-current="@(isGallery ? null : "true")" title="List" aria-label="List"><icon name="list" /></a>
-                <a href="@ViewUrl("gallery")" class="mat-btn mat-btn--sm mat-btn--icon @(isGallery ? "is-active" : "")" aria-current="@(isGallery ? "true" : null)" title="Tiles" aria-label="Tiles"><icon name="grid" /></a>
-            </div>
-        </div>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
         @if (selectable)
         {
             <partial name="_BulkBar" model="new BulkBar(BulkForm, bulkButtons)" />
         }
+        @if (Model.Toolbar.Total == 0 && Model.Errors.Count > 0)
+        {
+            @* What is there is not known, as the alert above says. *@
+        }
+        else if (Model.Toolbar.Total == 0)
+        {
+            <div class="mat-empty mat-empty--first">
+                <div class="mat-empty__icon"><icon name="box" /></div>
+                <p class="mat-empty__title">@(Model.Environments.Count == 0 ? "No environment is enabled." : "No containers yet.")</p>
+                @if (isAdmin && Model.Environments.Count > 0)
+                {
+                    <a href="/Containers/Create?envId=@Model.SelectedEnvId" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New container</span></a>
+                }
+            </div>
+        }
+        else
+        {
         <div id="live-containers" data-live="20">
-        @if (Model.Environments.Count == 0)
+        <partial name="_NothingMatches" model="Model.Toolbar" />
+        @if (Model.Rows.Count > 0 && Model.IsGallery)
         {
-            <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="box" /></div><p>No active environment.</p></div>
-        }
-        else if (Model.Rows.Count == 0)
-        {
-            <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="box" /></div><p>No containers found.</p></div>
-        }
-        else if (isGallery)
-        {
-            <div class="mat-grid md-tiles" id="container-grid">
+            <div class="mat-grid md-tiles">
                 @foreach (var r in Model.Rows)
                 {
                     var env = r.Env;
                     var c = r.Container;
-                    <div class="mat-card md-tile" data-item data-state="@State(c)" data-search="@SearchKey(r)">
+                    <div class="mat-card md-tile" data-search="@SearchKey(r)">
                         <div class="mat-card__head">
                             <div class="md-tile__title">
                                 <a class="mat-card__title" href="/Containers/ContainerDetail?envId=@env.Id&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
@@ -121,17 +96,22 @@
                 }
             </div>
         }
-        else
+        else if (Model.Rows.Count > 0)
         {
             <div class="mat-table-wrap">
-                <table class="mat-table" id="container-table">
+                <table class="mat-table md-pick-table">
                     <thead>
                         <tr>
                             @if (selectable)
                             {
                                 <th class="mat-table__select"><input type="checkbox" data-select-all aria-label="Select all containers" /></th>
                             }
-                            <th>Environment</th><th>Container</th><th>Status</th><th>Ports</th><th>Resources</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th>
+                            <th>Name</th><th>Status</th>
+                            @if (Model.IsAll)
+                            {
+                                <th class="mat-hide-sm">Environment</th>
+                            }
+                            <th class="mat-hide-sm">Image</th><th class="mat-num mat-hide-sm">CPU</th><th class="mat-num mat-hide-sm">RAM</th><th>Ports</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -139,30 +119,37 @@
                         {
                             var env = r.Env;
                             var c = r.Container;
-                            <tr data-item data-state="@State(c)" data-search="@SearchKey(r)">
+                            <tr data-search="@SearchKey(r)">
                                 @if (selectable)
                                 {
                                     <td class="mat-table__select"><input type="checkbox" data-select-row name="ids" value="@Bulk.Value(env.Id, c.Name)" form="@BulkForm" aria-label="Select @c.Name" /></td>
                                 }
-                                <td data-label="Environment" class="mat-nowrap">@env.Name</td>
-                                <td data-label="Container">
+                                <td class="mat-table__primary" data-label="Name">
                                     <div class="mat-table__name">
-                                        <span>
-                                            <a href="/Containers/ContainerDetail?envId=@env.Id&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
-                                            @if (Self.IsOn(env.Id, c.Id))
-                                            {
-                                                <span class="mat-pill mat-pill--accent" title="MatDock runs in this container">This MatDock</span>
-                                            }
+                                        <div class="md-name">
+                                            <div class="md-name__line">
+                                                <a href="/Containers/ContainerDetail?envId=@env.Id&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
+                                                @if (Self.IsOn(env.Id, c.Id))
+                                                {
+                                                    <span class="mat-pill mat-pill--accent" title="MatDock runs in this container">This MatDock</span>
+                                                }
+                                            </div>
                                             @if (!string.IsNullOrEmpty(c.Project))
                                             {
-                                                <small class="mat-mono">@c.Project@(string.IsNullOrEmpty(c.Service) ? "" : " / " + c.Service)</small>
+                                                <small>@c.Project</small>
                                             }
-                                        </span>
+                                        </div>
                                     </div>
                                 </td>
-                                <td data-label="Status"><container-status state="@c.State" status="@c.Status" /></td>
-                                <td data-label="Ports"><container-ports ports="@c.Ports" urls="@MatDock.Core.Containers.ProxyUrls.From(c.Labels)" host="@MatDock.Web.Support.OpenUrls.PortLinkHost(env)" max="3" /></td>
-                                <td data-label="Resources"><usage mem="@c.MemPercent" cpu="@c.CpuOfHost" mem-text="@c.MemUsage" /></td>
+                                <td class="md-pick-table__state" data-label="Status"><status-pill of="@r.State" /></td>
+                                @if (Model.IsAll)
+                                {
+                                    <td class="mat-nowrap" data-label="Environment">@env.Name</td>
+                                }
+                                <td class="md-cell-image" data-label="Image"><span class="mat-mono mat-truncate" title="@c.Image">@c.Image</span></td>
+                                <td class="mat-num mat-hide-sm" data-label="CPU">@Ui.Percent(c.CpuOfHost)</td>
+                                <td class="mat-num mat-hide-sm" data-label="RAM" title="@Ui.DockerSize(c.MemUsage)">@Ui.Size(r.MemBytes)</td>
+                                <td class="md-pick-table__ports" data-label="Ports"><container-ports ports="@c.Ports" urls="@MatDock.Core.Containers.ProxyUrls.From(c.Labels)" host="@MatDock.Web.Support.OpenUrls.PortLinkHost(env)" max="3" /></td>
                                 <td class="mat-table__cell-actions">
                                     <partial name="_ContainerActions" model="Acts(r)" />
                                 </td>
@@ -173,18 +160,19 @@
             </div>
         }
         </div>
+        }
     </mat-table-body>
 
     <mat-table-actions>
         @if (isAdmin)
         {
-            <a href="/Containers/Create" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New container</span></a>
+            <a href="/Containers/Create?envId=@Model.SelectedEnvId" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New container</span></a>
         }
-        <a href="@ViewUrl(Model.View ?? "list")" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
+        <a href="@Model.Toolbar.UrlOfThis" class="mat-btn mat-btn--secondary" data-list-link><icon name="refresh" /><span>Refresh</span></a>
         @if (isAdmin && Model.StoppedCount > 0)
         {
             <span class="mat-btn-row__spacer"></span>
-            <form method="post" asp-page-handler="Prune" class="md-inline-form" data-confirm="Remove @Model.StoppedCount stopped container(s)@(Model.IsAll ? " in all environments" : string.Empty)? Containers of stacks come back with the next deploy.">
+            <form method="post" asp-page-handler="Prune" data-confirm-title="Remove @Ui.Count(Model.StoppedCount, "stopped container")@(Model.IsAll ? " in all environments" : string.Empty)?" data-confirm="Containers of stacks come back with the next deploy." data-confirm-ok="Remove" data-confirm-danger>
                 <button type="submit" class="mat-btn mat-btn--danger"><icon name="trash" /><span>Remove stopped (@Model.StoppedCount)</span></button>
             </form>
         }

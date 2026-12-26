@@ -102,17 +102,24 @@ public sealed class ImageOverridePageTests : IClassFixture<ImageOverridePageTest
     }
 
     [Fact]
-    public async Task The_updates_page_sets_an_override_and_shows_both_images()
+    public async Task The_image_page_sets_an_override_and_the_updates_page_shows_both_images()
     {
         await CreateStackAsync("shop");
         var id = _site.App.Db(db => db.Stacks.Single(s => s.Name == "shop").Id);
         var browser = await AdminAsync();
 
         var page = await (await browser.GetAsync($"/Stacks/Update?id={id}")).Content.ReadAsStringAsync();
-        Assert.Contains("aria-label=\"Image of web\"", page); // a field for the service that runs
+        Assert.Contains($"/Stacks/Image?id={id}&amp;service=web", page); // the way to the page that edits it
         Assert.DoesNotContain("Compose: ", page);
 
-        var post = await browser.PostAsync($"/Stacks/Update?id={id}&handler=Image", new FormUrlEncodedContent(new Dictionary<string, string>
+        var image = $"/Stacks/Image?id={id}&service=web";
+        var form = await (await browser.GetAsync(image)).Content.ReadAsStringAsync();
+        UiTests.AssertToolkitRules(image, form);
+        Assert.Contains("value=\"localhost:1/app:latest\"", form);
+        Assert.DoesNotContain("handler=Reset", form); // nothing to take back yet
+        Assert.Contains("value=\"localhost:1/app:2.0\"", await (await browser.GetAsync(image + "&tag=2.0")).Content.ReadAsStringAsync()); // from the pill "Newer: 2.0"
+
+        var post = await browser.PostAsync(image, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
             ["id"] = id.ToString(),
@@ -127,24 +134,22 @@ public sealed class ImageOverridePageTests : IClassFixture<ImageOverridePageTest
 
         var after = await (await browser.GetAsync(SignIn.Path(post))).Content.ReadAsStringAsync();
         Assert.Contains("Compose: localhost:1/app:latest", after); // what the file says, beside what runs
-        Assert.Contains("Override", after);
-        Assert.Contains("value=\"localhost:1/app:1.27.3\"", after);
+        Assert.Contains("localhost:1/app:1.27.3", after);
 
-        // The button next to the field takes it back to the compose file's image, whatever the field says.
-        Assert.Contains("name=\"reset\"", after);
-        var reset = await browser.PostAsync($"/Stacks/Update?id={id}&handler=Image", new FormUrlEncodedContent(new Dictionary<string, string>
+        // Another button takes it back to the compose file's image, whatever the field says.
+        Assert.Contains("handler=Reset", await (await browser.GetAsync(image)).Content.ReadAsStringAsync());
+        var reset = await browser.PostAsync(image + "&handler=Reset", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(after),
             ["id"] = id.ToString(),
             ["service"] = "web",
             ["image"] = "localhost:1/app:1.27.3",
-            ["reset"] = "true",
         }));
         Assert.Equal(HttpStatusCode.Redirect, reset.StatusCode);
         Assert.Empty(ImageOverrides.Of(_site.App.Db(db => db.Stacks.Single(s => s.Id == id))));
 
         // Set again: the editor says so, and shows the file as it is.
-        var again = await browser.PostAsync($"/Stacks/Update?id={id}&handler=Image", new FormUrlEncodedContent(new Dictionary<string, string>
+        var again = await browser.PostAsync(image, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(after),
             ["id"] = id.ToString(),

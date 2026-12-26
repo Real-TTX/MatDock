@@ -342,7 +342,7 @@ public sealed class DeviceSignInTests : IClassFixture<DeviceSignInTests.Site>
         var page = await (await admin.GetAsync("/Settings/ApiKeys")).Content.ReadAsStringAsync();
         Assert.Contains("LISTED-PC", page);
         Assert.Contains("connected by ", page);
-        Assert.DoesNotContain("<option value=\"Device\"", page);
+        Assert.DoesNotContain("<option value=\"Device\"", await (await admin.GetAsync("/Settings/ApiKeyEdit")).Content.ReadAsStringAsync());
     }
 
     [Fact]

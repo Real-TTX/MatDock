@@ -10,34 +10,15 @@
             : Model.RestrictedCounts.TryGetValue(u.Id, out var n) && n > 0 ? $"{n} selected" : "None";
 }
 
-<partial name="_SystemTabs" />
-
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar>
-        <form method="get" class="mat-row js-autosubmit md-toolbar-form">
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search…" aria-label="Search users" />
-            </div>
-            <select id="sort-field" name="SortKey" class="mat-select mat-w-auto" aria-label="Sort">
-                    <option value="UsernameAsc" selected="@(Model.SortKey == "UsernameAsc")">A–Z: Username</option>
-                    <option value="UsernameDesc" selected="@(Model.SortKey == "UsernameDesc")">Z–A: Username</option>
-                    <option value="DisplayNameAsc" selected="@(Model.SortKey == "DisplayNameAsc")">A–Z: Display name</option>
-                    <option value="DisplayNameDesc" selected="@(Model.SortKey == "DisplayNameDesc")">Z–A: Display name</option>
-                    <option value="RoleAsc" selected="@(Model.SortKey == "RoleAsc")">A–Z: Role</option>
-                    <option value="RoleDesc" selected="@(Model.SortKey == "RoleDesc")">Z–A: Role</option>
-                    <option value="LastLoginDesc" selected="@(Model.SortKey == "LastLoginDesc")">9–0: Last login</option>
-                    <option value="LastLoginAsc" selected="@(Model.SortKey == "LastLoginAsc")">0–9: Last login</option>
-                </select>
-        </form>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
         @if (Model.Items.Count == 0)
         {
-            <div class="mat-empty"><div class="mat-empty__icon"><icon name="users" /></div><p class="mat-empty__title">No users found.</p></div>
+            <partial name="_NothingMatches" model="Model.Toolbar" />
         }
         else
         {
@@ -54,17 +35,8 @@
                             <td data-label="Display name">@u.DisplayName</td>
                             <td data-label="Role"><span class="mat-tag">@u.Role</span></td>
                             <td data-label="Environments">@(RestrictionText(u))</td>
-                            <td data-label="Status">
-                                @if (u.IsActive)
-                                {
-                                    <span class="mat-pill mat-pill--ok"><icon name="check-circle" /><span>Active</span></span>
-                                }
-                                else
-                                {
-                                    <span class="mat-pill mat-pill--plain"><span>Inactive</span></span>
-                                }
-                            </td>
-                            <td class="mat-muted mat-nowrap" data-label="Last login">@(u.LastLoginAt?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</td>
+                            <td data-label="Status"><status-pill of="@StatusView.Enabled(u.IsActive)" /></td>
+                            <td class="mat-muted mat-nowrap" data-label="Last login">@Ui.Ago(u.LastLoginAt)</td>
                         </tr>
                     }
                 </tbody>

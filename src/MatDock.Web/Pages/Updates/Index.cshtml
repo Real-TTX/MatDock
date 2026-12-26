@@ -9,17 +9,7 @@
     string Window(EffectiveUpdatePolicy p) => p.WindowStartHour is { } s && p.WindowEndHour is { } e && s != e ? $" · {s:00}–{e:00} h" : string.Empty;
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 @* The background run (checking or updating many stacks) refreshes itself every 2 s while it runs, and with it the hosts and the rows below, so each
    result shows as soon as it is there; at its end the page is read once more (the buttons count what can be updated). *@
@@ -39,6 +29,177 @@
     }
 </section>
 
+@if (Model.Total > 0)
+{
+    <div id="live-update-state" data-live="@live">
+        <div class="mat-alert @(Model.WithUpdates == 0 && Model.NotChecked == 0 && Model.WithNewer == 0 ? "mat-alert--success" : "mat-alert--info")">
+            <icon name="@(Model.WithUpdates > 0 ? "arrow-up" : Model.NotChecked > 0 || Model.WithNewer > 0 ? "info" : "check-circle")" />
+            <div class="mat-alert__body">
+                @(Model.WithUpdates > 0 ? $"{Ui.Count(Model.WithUpdates, "stack")} {(Model.WithUpdates == 1 ? "has" : "have")} updates."
+                    : Model.NotChecked > 0 ? $"{Ui.Count(Model.NotChecked, "stack")} {(Model.NotChecked == 1 ? "is" : "are")} not checked yet."
+                    : Model.WithNewer > 0 ? $"No updates. {Ui.Count(Model.WithNewer, "stack")} {(Model.WithNewer == 1 ? "has" : "have")} a newer version."
+                    : Model.Total == 1 ? "The stack is up to date." : $"All {Model.Total} stacks are up to date.")
+                @if (Model.LastChecked is { } last && (Model.WithUpdates > 0 || Model.NotChecked == 0))
+                {
+                    <span class="mat-muted">Checked @Ui.Ago(last)</span>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+<mat-table>
+<mat-table-toolbar model="Model.Toolbar" />
+<mat-table-body>
+@if (Model.Total == 0)
+{
+    <div class="mat-empty"><div class="mat-empty__icon"><icon name="layers" /></div><p class="mat-empty__title">No stacks yet.</p></div>
+}
+else if (Model.Rows.Count == 0)
+{
+    <partial name="_NothingMatches" model="Model.Toolbar" />
+}
+else
+{
+    <div class="mat-table-wrap" id="live-update-rows" data-live="@live">
+        <table class="mat-table">
+            <thead>
+                <tr><th>Stack</th><th>Updates</th><th>Rule</th><th>Checked</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var row in Model.Rows)
+                {
+                    <tr>
+                        <td data-label="Stack" class="mat-table__primary">
+                            <div class="md-name">
+                                <div class="md-name__line">
+                                    <a href="@StackHome.Url(row.EnvId, row.Name)">@row.Name</a>
+                                    @if (row.Stack is null)
+                                    {
+                                        <span class="mat-tag" title="Running on the host, not managed by MatDock: the rule of its environment applies, and a moved tag is updated in place with its own compose files">External</span>
+                                    }
+                                </div>
+                                @if (Model.EnvId == 0)
+                                {
+                                    <small>@row.EnvName</small>
+                                }
+                            </div>
+                        </td>
+                        <td data-label="Updates">
+                            @if (row.Plan is null)
+                            {
+                                <span class="mat-muted">Not checked yet</span>
+                            }
+                            else if (row.Plan.Items.Count == 0 && row.Hints.Count == 0)
+                            {
+                                <span class="mat-muted">Up to date</span>
+                            }
+                            @foreach (var item in row.Plan?.Items ?? [])
+                            {
+                                var from = ImageRef.TryParse(item.Current)?.Tag ?? item.Current;
+                                <div class="md-update">
+                                    @if (row.Stack is { } own)
+                                    {
+                                        <a class="mat-pill mat-pill--warn" href="/Stacks/Update?id=@own.Id">Update</a>
+                                    }
+                                    else
+                                    {
+                                        <span class="mat-pill mat-pill--warn">Update</span>
+                                    }
+                                    @if (item.Kind == PlannedKind.Version)
+                                    {
+                                        <span class="mat-mono" title="@item.Current → @item.Target">@item.Service: @from → @(ImageRef.TryParse(item.Target)?.Tag ?? item.Target)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mat-mono" title="The registry has a newer @item.Current">@item.Service: new @from</span>
+                                    }
+                                </div>
+                            }
+                            @foreach (var (service, tag) in row.Hints)
+                            {
+                                var hint = $"A newer version of {service}. The rule does not take it by itself.";
+                                if (row.Stack is { } own)
+                                {
+                                    <a class="mat-pill mat-pill--info" href="/Stacks/Image?id=@own.Id&service=@Uri.EscapeDataString(service)&tag=@Uri.EscapeDataString(tag)" title="@hint">Newer: @tag</a>
+                                }
+                                else
+                                {
+                                    <span class="mat-pill mat-pill--info" title="@hint">Newer: @tag</span>
+                                }
+                            }
+                            @if (row.Blocked is { } reason && row.Pending > 0)
+                            {
+                                <div class="mat-muted md-update-blocked"><icon name="alert" /> @reason</div>
+                            }
+                        </td>
+                        <td data-label="Rule">
+                            <span class="mat-pill @ModePill(row.Policy.Mode)">@row.Policy.Mode</span>
+                            @if (row.Policy.Mode != UpdateMode.Off)
+                            {
+                                <span class="mat-muted">@row.Policy.Strategy@Window(row.Policy)</span>
+                            }
+                        </td>
+                        <td data-label="Checked" class="mat-nowrap mat-muted">@Ui.Ago(row.CheckedUtc)</td>
+                        <td class="mat-table__cell-actions">
+                            <div class="mat-table__actions">
+                                @if (row.Stack is { } stack)
+                                {
+                                    <form method="post" asp-page-handler="CheckOne">
+                                        <input type="hidden" name="id" value="@stack.Id" />
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Check now" aria-label="Check @row.Name now"><icon name="refresh" /></button>
+                                    </form>
+                                    @if (row.Pending > 0)
+                                    {
+                                        <form method="post" asp-page-handler="UpdateOne" data-confirm-title="Update @row.Name?" data-confirm="Pulls the new images and redeploys, with the backup and the health check of its rule." data-confirm-ok="Update">
+                                            <input type="hidden" name="id" value="@stack.Id" /><input type="hidden" name="target" value="@row.Name" />
+                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Update" aria-label="Update @row.Name"><icon name="arrow-up" /></button>
+                                        </form>
+                                    }
+                                    <a href="/Updates/Rules?scope=Stack&id=@stack.Id" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Rule" aria-label="Rule of @row.Name"><icon name="sliders" /></a>
+                                }
+                                else
+                                {
+                                    <form method="post" asp-page-handler="CheckProject">
+                                        <input type="hidden" name="envId" value="@row.EnvId" /><input type="hidden" name="project" value="@row.Name" />
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Check now" aria-label="Check @row.Name now"><icon name="refresh" /></button>
+                                    </form>
+                                    @if (row.Pending > 0)
+                                    {
+                                        <form method="post" asp-page-handler="UpdateProject" data-confirm-title="Update @row.Name?" data-confirm="Pulls the new images and starts its services again with its own compose files." data-confirm-ok="Update">
+                                            <input type="hidden" name="envId" value="@row.EnvId" /><input type="hidden" name="project" value="@row.Name" />
+                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Update" aria-label="Update @row.Name"><icon name="arrow-up" /></button>
+                                        </form>
+                                    }
+                                    <a href="/Updates/Rules?scope=Environment&id=@row.EnvId" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Rule of @row.EnvName" aria-label="Rule of @row.EnvName"><icon name="sliders" /></a>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+</mat-table-body>
+<mat-table-actions>
+    @if (Model.PendingStacks > 0)
+    {
+        <form method="post" asp-page-handler="UpdateAll" data-confirm-title="Update @Ui.Count(Model.PendingStacks, "stack")?" data-confirm="One after the other, each with the backup and the health check of its rule." data-confirm-ok="Update all">
+            <button type="submit" class="mat-btn mat-btn--primary"><icon name="arrow-up" /><span>Update all (@Model.PendingStacks)</span></button>
+        </form>
+    }
+    <form method="post" asp-page-handler="Check">
+        <button type="submit" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Check all</span></button>
+    </form>
+    <a href="/Updates/Rules?scope=Global" class="mat-btn mat-btn--secondary"><icon name="sliders" /><span>Default rule</span></a>
+    @if (Model.EnvId > 0)
+    {
+        <a href="/Updates/Rules?scope=Environment&id=@Model.EnvId" class="mat-btn mat-btn--secondary"><icon name="server" /><span>Rule of @Model.EnvName</span></a>
+    }
+</mat-table-actions>
+</mat-table>
+
 @* The hosts: Docker Engine and the system's packages (apt), looked at by a throwaway container on each host. *@
 @if (Model.HostRows.Count > 0)
 {
@@ -47,7 +208,7 @@
         <div class="mat-table-wrap">
             <table class="mat-table">
                 <thead>
-                    <tr><th>Environment</th><th>System</th><th>Docker</th><th>Packages</th><th>Package lists</th><th>Checked</th><th><span class="mat-sr-only">Actions</span></th></tr>
+                    <tr><th>Environment</th><th>System</th><th>Docker</th><th>Packages</th><th>Package lists</th><th>Checked</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                     @foreach (var host in Model.HostRows)
@@ -82,13 +243,13 @@
                                 }
                                 else if (report.Packages.Count == 0)
                                 {
-                                    <span class="mat-pill mat-pill--ok">Up to date</span>
+                                    <span class="mat-muted">Up to date</span>
                                 }
                                 else
                                 {
                                     <details>
                                         <summary>
-                                            @report.Packages.Count packages
+                                            @Ui.Count(report.Packages.Count, "package")
                                             @if (report.SecurityCount > 0)
                                             {
                                                 <span class="mat-pill mat-pill--warn">@report.SecurityCount security</span>
@@ -110,24 +271,24 @@
                             <td data-label="Package lists" class="mat-nowrap">
                                 @if (report?.ListsUpdatedUtc is { } lists)
                                 {
-                                    <span class="@(report.ListsStale(DateTime.UtcNow) ? "mat-pill mat-pill--warn" : "mat-muted")" title="When the host last fetched its package lists">@lists.ToUserTime().ToString("dd.MM.yyyy HH:mm")</span>
+                                    <span class="@(report.ListsStale(DateTime.UtcNow) ? "mat-pill mat-pill--warn" : "mat-muted")">@Ui.Ago(lists)</span>
                                 }
                                 else
                                 {
                                     <span class="mat-muted">–</span>
                                 }
                             </td>
-                            <td data-label="Checked" class="mat-nowrap mat-muted">@(host.CheckedUtc is { } at ? at.ToUserTime().ToString("dd.MM.yyyy HH:mm") : "–")</td>
+                            <td data-label="Checked" class="mat-nowrap mat-muted">@Ui.Ago(host.CheckedUtc)</td>
                             <td class="mat-table__cell-actions">
                                 <div class="mat-table__actions">
-                                    <form method="post" asp-page-handler="CheckHost" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey">
+                                    <form method="post" asp-page-handler="CheckHost">
                                         <input type="hidden" name="id" value="@host.Env.Id" />
-                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Look at the host (refreshes its package lists)" aria-label="Look at the host of @host.Env.Name"><icon name="search" /></button>
+                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Check now" aria-label="Check @host.Env.Name now"><icon name="refresh" /></button>
                                     </form>
                                     @if (host.DockerPending)
                                     {
-                                        <form method="post" asp-page-handler="UpgradeDocker" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey" data-confirm="Update Docker on @host.Env.Name to @report!.DockerTarget? Docker restarts at the end, and with it every container on this host.">
-                                            <input type="hidden" name="id" value="@host.Env.Id" />
+                                        <form method="post" asp-page-handler="UpgradeDocker" data-confirm-title="Update Docker on @host.Env.Name to @report!.DockerTarget?" data-confirm="At the end Docker restarts, and with it every container on this host." data-confirm-ok="Update">
+                                            <input type="hidden" name="id" value="@host.Env.Id" /><input type="hidden" name="target" value="@host.Env.Name" />
                                             <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Update Docker" aria-label="Update Docker on @host.Env.Name"><icon name="arrow-up" /></button>
                                         </form>
                                     }
@@ -140,136 +301,3 @@
         </div>
     </section>
 }
-
-<mat-table>
-<mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
-<mat-table-body>
-@if (Model.Rows.Count == 0)
-{
-    <div class="mat-empty"><div class="mat-empty__icon"><icon name="layers" /></div><p class="mat-empty__title">@(Model.Total == 0 ? "No stacks." : "No stacks found.")</p></div>
-}
-else
-{
-    <div class="mat-table-wrap" id="live-update-rows" data-live="@live">
-        <table class="mat-table">
-            <thead>
-                <tr><th>Environment</th><th>Stack</th><th>Rule</th><th>Updates</th><th>Checked</th><th><span class="mat-sr-only">Actions</span></th></tr>
-            </thead>
-            <tbody>
-                @foreach (var row in Model.Rows)
-                {
-                    <tr>
-                        <td data-label="Environment">@row.EnvName</td>
-                        <td data-label="Stack" class="mat-table__primary">
-                            @if (row.Stack is { } managed)
-                            {
-                                <a href="/Stacks/Update?id=@managed.Id">@row.Name</a>
-                            }
-                            else
-                            {
-                                <a href="/Containers/Stack?envId=@row.EnvId&project=@row.Name">@row.Name</a>
-                                <span class="mat-tag" title="Running on the host, not managed by MatDock: the rule of its environment applies, and a moved tag is updated in place with its own compose files">External</span>
-                            }
-                        </td>
-                        <td data-label="Rule">
-                            <span class="mat-pill @ModePill(row.Policy.Mode)">@row.Policy.Mode</span>
-                            @if (row.Policy.Mode != UpdateMode.Off)
-                            {
-                                <span class="mat-muted">@row.Policy.Strategy@Window(row.Policy)</span>
-                            }
-                        </td>
-                        <td data-label="Updates" class="mat-mono">
-                            @if (row.Plan is null)
-                            {
-                                <span class="mat-muted">–</span>
-                            }
-                            else if (row.Plan.Items.Count == 0)
-                            {
-                                <span class="mat-pill mat-pill--ok">Up to date</span>
-                            }
-                            else
-                            {
-                                @foreach (var item in row.Plan.Items)
-                                {
-                                    <div title="@item.Current">
-                                        @item.Service:
-                                        @if (item.Kind == PlannedKind.Version)
-                                        {
-                                            <span>@item.Current → @item.Target</span>
-                                        }
-                                        else
-                                        {
-                                            <span>@item.Current <span class="mat-muted">(new digest)</span></span>
-                                        }
-                                    </div>
-                                }
-                            }
-                            @foreach (var (service, tag) in row.Hints)
-                            {
-                                <div class="mat-muted" title="A newer version exists. The rule does not take it by itself.">@service: @tag available</div>
-                            }
-                            @if (row.Blocked is { } reason && row.Pending > 0)
-                            {
-                                <div class="mat-muted md-update-blocked"><icon name="alert" /> @reason</div>
-                            }
-                        </td>
-                        <td data-label="Checked" class="mat-nowrap mat-muted">@(row.CheckedUtc is { } at ? at.ToUserTime().ToString("dd.MM.yyyy HH:mm") : "–")</td>
-                        <td class="mat-table__cell-actions">
-                            <div class="mat-table__actions">
-                                @if (row.Stack is { } stack)
-                                {
-                                    <form method="post" asp-page-handler="CheckOne" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey">
-                                        <input type="hidden" name="id" value="@stack.Id" />
-                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Check" aria-label="Look for updates in @row.Name"><icon name="search" /></button>
-                                    </form>
-                                    @if (row.Pending > 0)
-                                    {
-                                        <form method="post" asp-page-handler="UpdateOne" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey" data-confirm="Update stack '@row.Name' now?">
-                                            <input type="hidden" name="id" value="@stack.Id" />
-                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Update" aria-label="Update @row.Name"><icon name="arrow-up" /></button>
-                                        </form>
-                                    }
-                                    <a href="/Updates/Rules?scope=Stack&id=@stack.Id" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Rule" aria-label="Rule of @row.Name"><icon name="sliders" /></a>
-                                }
-                                else
-                                {
-                                    <form method="post" asp-page-handler="CheckProject" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey">
-                                        <input type="hidden" name="envId" value="@row.EnvId" /><input type="hidden" name="project" value="@row.Name" />
-                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Check" aria-label="Look for updates in @row.Name"><icon name="search" /></button>
-                                    </form>
-                                    @if (row.Pending > 0)
-                                    {
-                                        <form method="post" asp-page-handler="UpdateProject" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey" data-confirm="Update '@row.Name' on @row.EnvName now? MatDock pulls the new images and starts these services again with the project's own compose files.">
-                                            <input type="hidden" name="envId" value="@row.EnvId" /><input type="hidden" name="project" value="@row.Name" />
-                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Update" aria-label="Update @row.Name"><icon name="arrow-up" /></button>
-                                        </form>
-                                    }
-                                    <a href="/Updates/Rules?scope=Environment&id=@row.EnvId" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Rule of @row.EnvName" aria-label="Rule of @row.EnvName"><icon name="sliders" /></a>
-                                }
-                            </div>
-                        </td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    </div>
-}
-</mat-table-body>
-<mat-table-actions>
-    @if (Model.PendingStacks > 0)
-    {
-        <form method="post" asp-page-handler="UpdateAll" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey" class="md-inline-form" data-confirm="Update @Model.PendingStacks stack(s) now? Each gets the backup and the health check of its rule.">
-            <button type="submit" class="mat-btn mat-btn--primary"><icon name="arrow-up" /><span>Update all (@Model.PendingStacks)</span></button>
-        </form>
-    }
-    <form method="post" asp-page-handler="Check" asp-route-Q="@Model.Q" asp-route-SortKey="@Model.SortKey" class="md-inline-form">
-        <button type="submit" class="mat-btn mat-btn--secondary"><icon name="search" /><span>Check all</span></button>
-    </form>
-    <a href="/Updates/Rules?scope=Global" class="mat-btn mat-btn--secondary"><icon name="sliders" /><span>Default rule</span></a>
-    @if (Model.EnvId > 0)
-    {
-        <a href="/Updates/Rules?scope=Environment&id=@Model.EnvId" class="mat-btn mat-btn--secondary"><icon name="server" /><span>Rule of @Model.EnvName</span></a>
-    }
-</mat-table-actions>
-</mat-table>
-

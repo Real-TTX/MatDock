@@ -4,56 +4,34 @@
     ViewData["Title"] = "Activity";
 }
 
-<partial name="_SystemTabs" />
-
 <mat-table>
-    <mat-table-toolbar>
-        <form method="get" class="mat-row js-autosubmit md-toolbar-form">
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search (user, action, target, environment)…" aria-label="Search the activity" />
-            </div>
-            <select id="activity-failed" name="Failed" class="mat-select mat-w-auto" aria-label="Result">
-                <option value="false" selected="@(!Model.Failed)">All</option>
-                <option value="true" selected="@Model.Failed">Failed only</option>
-            </select>
-            <span class="mat-toolbar__spacer"></span>
-            <span class="mat-toolbar__info">@Model.Pagination.TotalItems entries</span>
-        </form>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
-        @if (Model.Items.Count == 0)
+        @if (Model.Items.Count == 0 && Model.Toolbar.Visible)
         {
-            <div class="mat-empty"><div class="mat-empty__icon"><icon name="clock" /></div><p class="mat-empty__title">@(string.IsNullOrWhiteSpace(Model.Q) && !Model.Failed ? "Nothing recorded yet" : "No entries match the filter")</p></div>
+            <partial name="_NothingMatches" model="Model.Toolbar" />
+        }
+        else if (Model.Items.Count == 0)
+        {
+            <div class="mat-empty"><div class="mat-empty__icon"><icon name="clock" /></div><p class="mat-empty__title">Nothing recorded yet.</p></div>
         }
         else
         {
             <div class="mat-table-wrap">
             <table class="mat-table">
-                <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Target</th><th>Environment</th><th>Result</th></tr></thead>
+                <thead><tr><th>Time</th><th>Change</th><th>Environment</th><th>By</th><th>Result</th></tr></thead>
                 <tbody>
                     @foreach (var e in Model.Items)
                     {
                         <tr>
-                            <td class="mat-muted mat-nowrap" data-label="Time">@e.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm:ss")</td>
-                            <td class="mat-nowrap" data-label="User">@e.Actor@if (e.Source is "api" or "mcp") { <span class="mat-pill mat-pill--plain">@e.Source.ToUpperInvariant()</span> }</td>
-                            <td data-label="Action">@e.Action</td>
-                            <td class="mat-mono mat-text-wrap" data-label="Target">@(e.Target ?? "–")</td>
-                            <td class="mat-nowrap" data-label="Environment">@(e.Environment ?? "–")</td>
+                            <td class="mat-muted mat-nowrap" data-label="Time">@e.CreateDate.ToUserStamp(seconds: true)</td>
+                            <td class="mat-table__primary mat-text-break" data-label="Change"><span title="@e.Action">@ActivityView.Words(e.Action, e.Target)</span></td>
+                            <td data-label="Environment">@(string.IsNullOrEmpty(e.Environment) ? "–" : e.Environment)</td>
+                            <td class="mat-nowrap" data-label="By">@e.Actor @if (e.Source is "api" or "mcp") { <span class="mat-pill mat-pill--plain">@e.Source.ToUpperInvariant()</span> }</td>
                             <td data-label="Result">
-                                @if (e.Ok)
-                                {
-                                    <span class="mat-pill mat-pill--ok" title="@e.Message"><icon name="check-circle" /> OK</span>
-                                }
-                                else
-                                {
-                                    <span class="mat-pill mat-pill--error" title="@e.Message"><icon name="x-circle" /> Failed</span>
-                                }
-                                @if (!string.IsNullOrEmpty(e.Message))
-                                {
-                                    <small class="mat-muted mat-d-block mat-mt-1">@e.Message</small>
-                                }
+                                <status-pill of="@StatusView.Result(e.Ok)" />
+                                @if (!e.Ok && !string.IsNullOrEmpty(e.Message)) { <small class="mat-muted mat-text-break">@e.Message</small> }
                             </td>
                         </tr>
                     }

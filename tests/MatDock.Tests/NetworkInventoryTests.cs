@@ -133,7 +133,7 @@ public sealed class NetworkInventoryTests
     {
         Assert.Contains("ids=$(docker network ls -q --no-trunc) || exit 1; if [ -z \"$ids\" ]; then echo '[]'; else docker network inspect $ids; fi",
             NetworkCommands.InspectAll());
-        Assert.Contains("docker ps -a --no-trunc --format '{{.Names}}\\t{{.Networks}}'", NetworkCommands.ContainerNetworks());
+        Assert.Contains("docker ps -a --no-trunc --format '{{.Names}}\\t{{.Networks}}\\t{{.Label \"matdock.helper\"}}'", NetworkCommands.ContainerNetworks());
         Assert.Contains("docker container inspect 'web' --format '{{.Name}}{{range $k, $v := .NetworkSettings.Networks}} {{$k}}{{end}}'",
             NetworkCommands.ContainerNetworksOf("web"));
         Assert.Throws<ArgumentException>(() => NetworkCommands.ContainerNetworksOf("a b"));

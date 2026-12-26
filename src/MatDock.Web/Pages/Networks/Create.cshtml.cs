@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using Microsoft.AspNetCore.Mvc;
@@ -25,6 +26,7 @@ public class CreateModel : PageModel
     public sealed class InputModel
     {
         public long EnvironmentId { get; set; }
+        [Required(ErrorMessage = "Name is required.")]
         public string Name { get; set; } = string.Empty;
         public string Driver { get; set; } = "bridge";
         public bool Internal { get; set; }
@@ -55,7 +57,11 @@ public class CreateModel : PageModel
         var env = Environments.FirstOrDefault(e => e.Id == Input.EnvironmentId);
         if (env is null)
         {
-            ModelState.AddModelError(string.Empty, "Please choose an environment.");
+            ModelState.AddModelError(string.Empty, "Choose an environment.");
+        }
+
+        if (env is null || !ModelState.IsValid)
+        {
             return Page();
         }
 
@@ -73,7 +79,7 @@ public class CreateModel : PageModel
 
         StatusMessage = message;
         IsError = false;
-        return RedirectToPage("/Networks/Index", new { EnvId = env.Id, Refresh = true });
+        return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Networks", env.Id, refresh: true));
     }
 
     private async Task LoadAsync()

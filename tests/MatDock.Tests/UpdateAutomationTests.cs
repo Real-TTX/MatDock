@@ -24,7 +24,9 @@ internal sealed class RecordingNotifications : INotificationService
 
     public Task NotifyBackupResultAsync(string title, string summary, bool success, CancellationToken ct = default) => Task.CompletedTask;
 
-    public Task<(bool Ok, string Message)> SendTestAsync(CancellationToken ct = default) => Task.FromResult((true, "ok"));
+    public Task<(bool Ok, string Message)> SendTestAsync(NotificationTarget target, CancellationToken ct = default) => Task.FromResult((true, "ok"));
+
+    public Task<bool> ReachesAnyoneAsync(CancellationToken ct = default) => Task.FromResult(true);
 
     public Task<(bool Ok, string Message)> NotifyAsync(string subject, string body, CancellationToken ct = default)
     {
@@ -65,10 +67,10 @@ internal sealed class UpdateRig : IDisposable
         var environments = new EnvironmentService(Db.Context, secrets, Connection, options);
         var registries = new RegistryService(Db.Context, secrets,
             new RegistryApiClient(new Factory(new Registry(this)), NullLogger<RegistryApiClient>.Instance));
-        Stacks = new StackService(Db.Context, Hosts, environments, new MatDock.Core.Git.GitCredentialService(Db.Context, secrets),
-            new MatDock.Core.Git.GitRepositoryService(NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance), registries,
-            new NoopScheduleEventBus(), options, NullLogger<StackService>.Instance);
         var containers = new ContainerService(Hosts, environments, options, NullLogger<ContainerService>.Instance);
+        Stacks = new StackService(Db.Context, Hosts, environments, new MatDock.Core.Git.GitCredentialService(Db.Context, secrets),
+            new MatDock.Core.Git.GitRepositoryService(NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance), registries, containers,
+            new NoopScheduleEventBus(), options, NullLogger<StackService>.Instance);
         Updates = new UpdateService(containers, Connection, environments, registries, Stacks, null!, Cache, Db.Context, NullLogger<UpdateService>.Instance);
         Policies = new UpdatePolicyService(Db.Context);
         Automation = new UpdateAutomation(environments, Stacks, Updates, Policies, Notes, State, Db.Context, NullLogger<UpdateAutomation>.Instance);

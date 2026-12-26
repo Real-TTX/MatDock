@@ -1,7 +1,9 @@
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using MatDock.Core.Containers;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -34,6 +36,8 @@ public class CreateModel : PageModel
     public sealed class InputModel
     {
         public long EnvironmentId { get; set; }
+
+        [Required(ErrorMessage = "Image is required.")]
         public string Image { get; set; } = string.Empty;
         public string? Name { get; set; }
 
@@ -82,9 +86,20 @@ public class CreateModel : PageModel
         }
 
         var env = Environments.FirstOrDefault(e => e.Id == Input.EnvironmentId);
-        if (env is null || await _containerService.GetRunSpecAsync(env, from, HttpContext.RequestAborted) is not { } found)
+        if (env is null)
         {
             return NotFound();
+        }
+
+        if (await _containerService.GetRunSpecAsync(env, from, HttpContext.RequestAborted) is not { } found)
+        {
+            if (await _containerService.WhyUnreadAsync(env, from, HttpContext.RequestAborted) is not { } problem)
+            {
+                return this.Gone("container");
+            }
+
+            (StatusMessage, IsError) = (problem, true);
+            return RedirectToPage("Index");
         }
 
         FromName = found.Container.Name;
@@ -100,7 +115,11 @@ public class CreateModel : PageModel
         var env = Environments.FirstOrDefault(e => e.Id == Input.EnvironmentId);
         if (env is null)
         {
-            ModelState.AddModelError(string.Empty, "Please choose an environment.");
+            ModelState.AddModelError(string.Empty, "Choose an environment.");
+        }
+
+        if (env is null || !ModelState.IsValid)
+        {
             return Page();
         }
 

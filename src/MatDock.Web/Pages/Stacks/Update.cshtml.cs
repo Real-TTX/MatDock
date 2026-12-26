@@ -2,6 +2,7 @@ using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Stacks;
 using MatDock.Core.Updates;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -16,7 +17,7 @@ public class UpdateModel : PageModel
     private readonly UpdatePolicyService _policies;
     private readonly UpdateCheckCache _cache;
 
-    /// <summary>How old the last look may be to be shown as it is; an older one is taken again when the page opens ("Re-check" always takes a new one).</summary>
+    /// <summary>How old the last look may be to be shown as it is; an older one is taken again when the page opens ("Check now" always takes a new one).</summary>
     public static readonly TimeSpan LookFor = TimeSpan.FromHours(6);
 
     public UpdateModel(UpdateService updates, StackService stacks, EnvironmentService environments, MatDock.Core.Operations.OperationRegistry operations,
@@ -45,7 +46,6 @@ public class UpdateModel : PageModel
     [TempData] public bool IsError { get; set; }
 
     public Stack? Stack { get; private set; }
-    public string? EnvName { get; private set; }
     public StackUpdateReport? Report { get; private set; }
 
     /// <summary>What the rule of the stack makes of the look: the services an update would change, and to what (the same the overview shows).</summary>
@@ -68,7 +68,7 @@ public class UpdateModel : PageModel
         Stack = await _stacks.GetAsync(Id, ct);
         if (Stack is null)
         {
-            return RedirectToPage("Index");
+            return this.Gone("stack");
         }
 
         var env = await _environments.GetAsync(Stack.EnvironmentId, ct);
@@ -78,7 +78,6 @@ public class UpdateModel : PageModel
             return Page();
         }
 
-        EnvName = env.Name;
         // The page reads itself again every 2 s while an update runs (matdock.js, only the run's section is taken): no registry check for that.
         if (Running is not null && Request.Headers["X-Requested-With"] == "matdock-live")
         {
@@ -96,7 +95,7 @@ public class UpdateModel : PageModel
         }
 
         // The last look (of "Check all", the automation or this page) is shown at once: asking the host and the registries takes seconds, and a
-        // tab that is only opened should not cost them each time. "Re-check" takes a new one.
+        // tab that is only opened should not cost them each time. "Check now" takes a new one.
         if (_cache.Report(env.Id, Stack.Name) is { Report.NewerTags: true } last && DateTime.UtcNow - last.CheckedUtc < LookFor)
         {
             (Report, CheckedUtc) = last;
@@ -120,14 +119,14 @@ public class UpdateModel : PageModel
         CheckedUtc = DateTime.UtcNow;
     }
 
-    /// <summary>Looks for updates again now ("Re-check").</summary>
+    /// <summary>Looks for updates again now ("Check now").</summary>
     public async Task<IActionResult> OnPostCheckAsync()
     {
         var ct = HttpContext.RequestAborted;
         Stack = await _stacks.GetAsync(Id, ct);
         if (Stack is null || await _environments.GetAsync(Stack.EnvironmentId, ct) is not { } env)
         {
-            return RedirectToPage("Index");
+            return this.Gone("stack");
         }
 
         Policy = (await _policies.LoadAsync(ct)).For(Stack);
@@ -135,14 +134,14 @@ public class UpdateModel : PageModel
         if (Report?.Error is null)
         {
             var count = Plan?.Items.Count ?? 0;
-            StatusMessage = count == 0 ? "Up to date." : $"{count} update(s) available.";
+            StatusMessage = count == 0 ? "Up to date." : $"{MatDock.Web.Support.Ui.Count(count, "update")} available.";
             IsError = false;
         }
 
         return RedirectToPage(new { Id });
     }
 
-    /// <summary>A pin or another image changes what an update would do: the last look no longer says it.</summary>
+    /// <summary>A pin changes what an update would do: the last look no longer says it.</summary>
     private async Task ForgetLookAsync()
     {
         if (await _stacks.GetAsync(Id, HttpContext.RequestAborted) is { } stack)
@@ -151,32 +150,10 @@ public class UpdateModel : PageModel
         }
     }
 
-    /// <summary>The address a CI calls to redeploy this stack, or null when the webhook is off.</summary>
-    public string? WebhookUrl => Stack?.WebhookToken is { } token ? $"{Request.Scheme}://{Request.Host}/webhooks/stacks/{token}" : null;
-
-    /// <summary>Switches the redeploy webhook on with a new secret, or off.</summary>
-    public async Task<IActionResult> OnPostWebhookAsync(bool enabled)
-    {
-        var (ok, _) = await _stacks.SetWebhookAsync(Id, enabled, HttpContext.RequestAborted);
-        StatusMessage = !ok ? "Stack not found." : enabled ? "Webhook on: a former address no longer works." : "Webhook off.";
-        IsError = !ok;
-        return RedirectToPage(new { Id });
-    }
-
     /// <summary>Pins or unpins one service: updates skip a pinned service.</summary>
     public async Task<IActionResult> OnPostPinAsync(string service, bool pin)
     {
         var (ok, message) = await _stacks.SetPinnedAsync(Id, service, pin, HttpContext.RequestAborted);
-        await ForgetLookAsync();
-        StatusMessage = message;
-        IsError = !ok;
-        return RedirectToPage(new { Id });
-    }
-
-    /// <summary>Makes MatDock run another image for a service than the compose file names (empty = the compose file's again). Applied by the next update.</summary>
-    public async Task<IActionResult> OnPostImageAsync(string service, string? image, bool reset)
-    {
-        var (ok, message) = await _stacks.SetImageOverrideAsync(Id, service, reset ? null : image, HttpContext.RequestAborted);
         await ForgetLookAsync();
         StatusMessage = message;
         IsError = !ok;
@@ -192,7 +169,7 @@ public class UpdateModel : PageModel
         var stack = await _stacks.GetAsync(Id, HttpContext.RequestAborted);
         if (stack is null)
         {
-            return RedirectToPage("Index");
+            return this.Gone("stack");
         }
 
         var (id, pre, safety) = (Id, PreBackup, HealthGate ? UpdateSafety.Default : null);

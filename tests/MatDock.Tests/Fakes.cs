@@ -38,6 +38,12 @@ public sealed class FakeConnectionService : IEnvironmentConnectionService
     /// <summary>What <see cref="GetHostStatsAsync"/> answers.</summary>
     public HostStats Stats { get; set; } = new();
 
+    /// <summary>When set: why the host does not answer <see cref="ListImagesAsync"/> and the inspect of a volume or a network.</summary>
+    public string? ListFails { get; set; }
+
+    /// <summary>The volumes and networks <see cref="InspectVolumeAsync"/> and <see cref="InspectNetworkAsync"/> do not know.</summary>
+    public HashSet<string> Missing { get; } = [];
+
     /// <summary>What <see cref="ListImagesAsync"/> answers.</summary>
     public IReadOnlyList<DockerImage> Images { get; set; } = new List<DockerImage>();
 
@@ -86,7 +92,7 @@ public sealed class FakeConnectionService : IEnvironmentConnectionService
     public Task<DockerVolumeDetail?> InspectVolumeAsync(SshConnectionSettings settings, string volume, CancellationToken cancellationToken = default)
     {
         LastSettings = settings;
-        return Task.FromResult<DockerVolumeDetail?>(new DockerVolumeDetail { Name = volume, Driver = "local" });
+        return ListFails is null ? Task.FromResult(Missing.Contains(volume) ? null : new DockerVolumeDetail { Name = volume, Driver = "local" }) : throw new InvalidOperationException(ListFails);
     }
 
     public Task<(bool Ok, string Message)> CreateVolumeAsync(SshConnectionSettings settings, string name, CancellationToken cancellationToken = default)
@@ -107,8 +113,11 @@ public sealed class FakeConnectionService : IEnvironmentConnectionService
     public Task<IReadOnlyList<DockerUnusedVolume>> ListUnusedVolumesDetailedAsync(SshConnectionSettings settings, CancellationToken cancellationToken = default)
     {
         LastSettings = settings;
-        return Task.FromResult<IReadOnlyList<DockerUnusedVolume>>(new List<DockerUnusedVolume>());
+        return Task.FromResult(UnusedVolumes);
     }
+
+    /// <summary>What <see cref="ListUnusedVolumesDetailedAsync"/> answers.</summary>
+    public IReadOnlyList<DockerUnusedVolume> UnusedVolumes { get; set; } = [];
 
     public Task<PruneResult> RemoveVolumesAsync(SshConnectionSettings settings, IReadOnlyList<string> names, CancellationToken cancellationToken = default)
     {
@@ -126,7 +135,7 @@ public sealed class FakeConnectionService : IEnvironmentConnectionService
     public Task<DockerNetworkDetail?> InspectNetworkAsync(SshConnectionSettings settings, string nameOrId, CancellationToken cancellationToken = default)
     {
         LastSettings = settings;
-        return Task.FromResult<DockerNetworkDetail?>(new DockerNetworkDetail { Name = nameOrId, Driver = "bridge" });
+        return ListFails is null ? Task.FromResult(Missing.Contains(nameOrId) ? null : new DockerNetworkDetail { Name = nameOrId, Driver = "bridge" }) : throw new InvalidOperationException(ListFails);
     }
 
     public Task<(bool Ok, string Message)> RemoveNetworkAsync(SshConnectionSettings settings, string nameOrId, CancellationToken cancellationToken = default)
@@ -145,7 +154,7 @@ public sealed class FakeConnectionService : IEnvironmentConnectionService
     public Task<IReadOnlyList<DockerImage>> ListImagesAsync(SshConnectionSettings settings, CancellationToken cancellationToken = default)
     {
         LastSettings = settings;
-        return Task.FromResult(Images);
+        return ListFails is null ? Task.FromResult(Images) : throw new InvalidOperationException(ListFails);
     }
 
     public Task<(bool Ok, string Message)> RemoveImageAsync(SshConnectionSettings settings, string reference, bool force, CancellationToken cancellationToken = default)
@@ -283,15 +292,18 @@ internal static class TestServices
     {
         var options = Microsoft.Extensions.Options.Options.Create(new MatDock.Core.Configuration.MatDockOptions());
         var secrets = new FakeSecretProtector();
+        var environments = new EnvironmentService(db.Context, secrets, new FakeConnectionService(), options);
         return new MatDock.Core.Stacks.StackService(
             db.Context,
             new NoHostSessionFactory(),
-            new EnvironmentService(db.Context, secrets, new FakeConnectionService(), options),
+            environments,
             new MatDock.Core.Git.GitCredentialService(db.Context, secrets),
             new MatDock.Core.Git.GitRepositoryService(Microsoft.Extensions.Logging.Abstractions.NullLogger<MatDock.Core.Git.GitRepositoryService>.Instance),
             new MatDock.Core.Registries.RegistryService(db.Context, secrets,
                 new MatDock.Core.Registries.RegistryApiClient(new NoHttpClientFactory(),
                     Microsoft.Extensions.Logging.Abstractions.NullLogger<MatDock.Core.Registries.RegistryApiClient>.Instance)),
+            new MatDock.Core.Containers.ContainerService(new NoHostSessionFactory(), environments, options,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<MatDock.Core.Containers.ContainerService>.Instance),
             new NoopScheduleEventBus(),
             options,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<MatDock.Core.Stacks.StackService>.Instance);

@@ -117,19 +117,19 @@ public sealed class SystemViewTests : IClassFixture<SystemViewTests.Site>
         Assert.Contains("overlay2", html);
         Assert.Contains("Debian GNU/Linux 12", html);
         Assert.Contains("No swap limit support", html);
-        Assert.Contains("2.1GB (40%)", html);
-        Assert.Contains("handler=Cleanup", html);
-        Assert.Contains("href=\"/Volumes/Prune?EnvId=", html); // volumes are not part of the cleanup
+        Assert.Contains("2 GiB (40%)", html);
+        Assert.Contains($"/Environments/Cleanup?id={_site.EnvId}", html);
     }
 
     [Fact]
     public async Task The_cleanup_runs_only_what_was_ticked_and_never_touches_volumes()
     {
         var browser = await SignInAsync();
-        var page = await (await browser.GetAsync($"/Environments/Detail?id={_site.EnvId}")).Content.ReadAsStringAsync();
+        var page = await (await browser.GetAsync($"/Environments/Cleanup?id={_site.EnvId}")).Content.ReadAsStringAsync();
+        Assert.Contains("href=\"/Volumes/Prune?", page); // volumes are not part of the cleanup
         _site.App.Hosts.Commands.Clear();
 
-        var post = await browser.PostAsync($"/Environments/Detail?id={_site.EnvId}&handler=Cleanup", new FormUrlEncodedContent(new Dictionary<string, string>
+        var post = await browser.PostAsync($"/Environments/Cleanup?id={_site.EnvId}", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
             ["id"] = _site.EnvId.ToString(),
@@ -156,10 +156,11 @@ public sealed class SystemViewTests : IClassFixture<SystemViewTests.Site>
 
         var html = await (await browser.GetAsync($"/Environments/Detail?id={_site.EnvId}")).Content.ReadAsStringAsync();
         Assert.Contains("27.3.1", html);
-        Assert.DoesNotContain("handler=Cleanup", html);
+        Assert.DoesNotContain("/Environments/Cleanup", html);
+        Assert.StartsWith("/Account/AccessDenied", SignIn.Path(await browser.GetAsync($"/Environments/Cleanup?id={_site.EnvId}")));
 
         _site.App.Hosts.Commands.Clear();
-        var post = await browser.PostAsync($"/Environments/Detail?id={_site.EnvId}&handler=Cleanup", new FormUrlEncodedContent(new Dictionary<string, string>
+        var post = await browser.PostAsync($"/Environments/Cleanup?id={_site.EnvId}", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(html),
             ["id"] = _site.EnvId.ToString(),

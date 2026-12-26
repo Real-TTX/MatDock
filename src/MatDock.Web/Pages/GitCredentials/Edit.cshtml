@@ -1,12 +1,10 @@
 @page
 @model MatDock.Web.Pages.GitCredentials.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit git credential" : "New git credential";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Git credential") : "New git credential";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Git credentials", "/GitCredentials") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Git credentials", "/GitCredentials") };
 }
-
-<partial name="_SystemTabs" />
 
 <div class="mat-card">
     <div class="mat-card__body">
@@ -15,7 +13,7 @@
             <partial name="_ValidationSummary" />
 
             <div class="mat-form__grid">
-                <mat-field label="Name" asp-for="Input.Name" class="mat-field--full" hint="Display name, e.g. GitHub – Deploy.">
+                <mat-field label="Name" asp-for="Input.Name" class="mat-field--full">
                     <input asp-for="Input.Name" class="mat-input" placeholder="e.g. GitHub – Deploy" />
                 </mat-field>
 
@@ -29,12 +27,12 @@
 
             <div class="mat-stack" data-show-if="#GitAuthType" data-show-value="HttpsToken">
                 <div class="mat-form__grid">
-                    <mat-field label="User" asp-for="Input.Username" hint="Git username (for GitHub any value usually works, e.g. the account name).">
+                    <mat-field label="User" asp-for="Input.Username" hint="For GitHub any name works.">
                         <input asp-for="Input.Username" class="mat-input" autocomplete="off" placeholder="e.g. your-github-name" />
                     </mat-field>
 
                     @{
-                        var tokenHint = Model.IsEdit ? "Leave blank to keep the stored token." : "Personal access token (repo read access is enough).";
+                        var tokenHint = Model.IsEdit ? "Leave blank to keep the stored token." : "Read access to the repository is enough.";
                         var keyHint = Model.IsEdit ? "Leave blank to keep the stored key." : "A deploy key with read access is enough.";
                     }
                     <mat-field label="Token" asp-for="Input.Token" hint="@tokenHint">
@@ -51,7 +49,7 @@
                     <mat-field label="Key passphrase" asp-for="Input.Passphrase" hint="Optional.">
                         <input asp-for="Input.Passphrase" type="password" class="mat-input" autocomplete="new-password" />
                     </mat-field>
-                    <mat-field label="Host key of the Git server" asp-for="Input.HostKeyFingerprint" hint="SHA256:…; empty = saved at the first clone, another one is then refused.">
+                    <mat-field label="Host key of the Git server" asp-for="Input.HostKeyFingerprint" hint="Empty: saved at the first clone; another one is then refused.">
                         <input asp-for="Input.HostKeyFingerprint" class="mat-input mat-mono" autocomplete="off" placeholder="SHA256:…" />
                     </mat-field>
                 </div>
@@ -59,17 +57,17 @@
 
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
-                <a href="/GitCredentials" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/GitCredentials" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete git credential '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="What signs in with it cannot fetch from Git any more." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

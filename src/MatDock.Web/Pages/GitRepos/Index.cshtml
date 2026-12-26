@@ -2,18 +2,28 @@
 @model MatDock.Web.Pages.GitRepos.IndexModel
 @{
     ViewData["Title"] = "Git repositories";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings") };
 }
 
 <partial name="_SystemTabs" />
+<partial name="_GitTabs" />
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
     <mat-table-body>
-    @if (Model.Repos.Count == 0)
+    @if (Model.Total == 0)
     {
-        <div class="mat-empty"><div class="mat-empty__icon"><icon name="git" /></div><p class="mat-empty__title">@(Model.Total == 0 ? "No git repositories yet." : "No git repositories found.")</p></div>
+        <div class="mat-empty mat-empty--first">
+            <div class="mat-empty__icon"><icon name="git" /></div>
+            <p class="mat-empty__title">No repositories yet.</p>
+            <a href="/GitRepos/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New git repository</span></a>
+        </div>
+    }
+    else if (Model.Repos.Count == 0)
+    {
+        <partial name="_NothingMatches" model="Model.Toolbar" />
     }
     else
     {
@@ -28,8 +38,8 @@
                 <tr>
                     <td data-label="Name"><a href="/GitRepos/Edit?id=@r.Id"><strong>@r.Name</strong></a></td>
                     <td class="mat-text-wrap" data-label="Repository"><span class="mat-mono">@r.Url</span></td>
-                    <td class="mat-muted" data-label="Branch/tag">@(string.IsNullOrEmpty(r.Reference) ? "default" : r.Reference)</td>
-                    <td class="mat-muted" data-label="Credentials">@(r.GitCredentialId is > 0 && Model.CredentialNames.TryGetValue(r.GitCredentialId.Value, out var n) ? n : "public")</td>
+                    <td class="mat-muted" data-label="Branch/tag">@(string.IsNullOrEmpty(r.Reference) ? "Default" : r.Reference)</td>
+                    <td class="mat-muted" data-label="Credentials">@(r.GitCredentialId is > 0 && Model.CredentialNames.TryGetValue(r.GitCredentialId.Value, out var n) ? n : "–")</td>
                 </tr>
             }
         </tbody>

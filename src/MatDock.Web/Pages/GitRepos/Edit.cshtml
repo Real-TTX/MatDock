@@ -1,12 +1,10 @@
 @page
 @model MatDock.Web.Pages.GitRepos.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit git repository" : "New git repository";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Git repository") : "New git repository";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Git repositories", "/GitRepos") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Git repositories", "/GitRepos") };
 }
-
-<partial name="_SystemTabs" />
 
 @if (Model.TestMessage is not null)
 {
@@ -29,12 +27,12 @@
                 <mat-field label="Repository URL" asp-for="Input.Url">
                     <input asp-for="Input.Url" class="mat-input" placeholder="https://github.com/org/repo.git" />
                 </mat-field>
-                <mat-field label="Branch / tag (optional)" asp-for="Input.Reference">
+                <mat-field label="Branch or tag" asp-for="Input.Reference" hint="Optional.">
                     <input asp-for="Input.Reference" class="mat-input" placeholder="main" />
                 </mat-field>
-                <mat-field label="Credentials (private repos)" asp-for="Input.GitCredentialId">
+                <mat-field label="Credentials" asp-for="Input.GitCredentialId">
                     <select asp-for="Input.GitCredentialId" class="mat-select">
-                        <option value="">— none (public) —</option>
+                        <option value="">None (public repository)</option>
                         @foreach (var c in Model.Credentials)
                         {
                             <option value="@c.Id">@c.Name</option>
@@ -46,17 +44,17 @@
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 <button type="submit" asp-page-handler="Test" class="mat-btn mat-btn--secondary" formnovalidate><icon name="plug" /><span>Test connection</span></button>
-                <a href="/GitRepos" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/GitRepos" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete git repository '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="MatDock forgets the repository. Nothing in Git changes." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

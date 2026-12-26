@@ -45,8 +45,26 @@ public sealed class ActivityTests(MatDockFactory site) : IClassFixture<MatDockFa
         Assert.False(site.Db(db => db.ActivityEntries.Any(e => (e.Target + e.Message + e.Action).Contains("SuperSecret-4711"))));
 
         var page = await (await browser.GetAsync("/Settings/Activity?Q=" + name)).Content.ReadAsStringAsync();
-        Assert.Contains("Environments / Edit", page);
-        Assert.Contains(name, page);
+        Assert.Contains("title=\"Environments / Edit", page); // what is stored, for who looks for it
+        Assert.Contains($"Saved environment {name}", page);
+        Assert.Contains(name, await (await browser.GetAsync("/Settings/Activity?Q=saved+environment")).Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_check_that_changes_nothing_is_not_recorded()
+    {
+        var (browser, html) = await AdminAsync("/Environments/Edit");
+        var before = site.Db(db => db.ActivityEntries.Count());
+        var response = await browser.PostAsync("/Environments/Edit?handler=Test", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(html), ["Input.ConnectionType"] = "Ssh", ["Input.Host"] = "",
+        }));
+
+        // The answer goes to the form that is still open: whether it worked, and why not.
+        var answer = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.False(answer.GetProperty("ok").GetBoolean());
+        Assert.NotEqual(string.Empty, answer.GetProperty("message").GetString());
+        Assert.Equal(before, site.Db(db => db.ActivityEntries.Count()));
     }
 
     [Fact]

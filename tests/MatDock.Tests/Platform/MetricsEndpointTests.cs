@@ -68,6 +68,6 @@ public sealed class MetricsEndpointTests : IClassFixture<MatDockFactory>
         Assert.Contains("id=\"usage\"", html);
         Assert.Contains("md-spark__disk", html);
         Assert.Contains($"/Environments/Detail?id={envId}&amp;range=7d#usage", html);
-        Assert.Contains("max 75 %", html);
+        Assert.Contains("max 75%", html);
     }
 }

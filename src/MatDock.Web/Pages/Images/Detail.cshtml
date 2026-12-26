@@ -2,8 +2,8 @@
 @model MatDock.Web.Pages.Images.DetailModel
 @{
     ViewData["Title"] = Model.Reference;
-    string Fb(long b) => MatDock.Core.Volumes.VolumeMigrationResult.FormatBytes(b);
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Images", $"/Images?EnvId={Model.EnvId}") };
+
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Images", EnvSelection.List(HttpContext, "/Images", Model.EnvId)) };
 }
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
@@ -14,6 +14,8 @@
 }
 else if (Model.Detail is { } d)
 {
+    <partial name="_UsedByCard" model='(Model.EnvId, Model.UsedBy, "image")' />
+
     <section class="mat-card">
         <div class="mat-card__head"><icon name="image" /><h2 class="mat-card__title">Details</h2></div>
         <div class="mat-card__body">
@@ -22,8 +24,8 @@ else if (Model.Detail is { } d)
                 <dt>ID</dt><dd class="mat-mono">@d.Id</dd>
                 @if (d.Tags.Count > 0) { <dt>Tags</dt><dd class="mat-mono">@string.Join(", ", d.Tags)</dd> }
                 @if (d.Digests.Count > 0) { <dt>Digest</dt><dd class="mat-mono">@string.Join(", ", d.Digests)</dd> }
-                <dt>Created</dt><dd>@(d.CreatedUtc?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</dd>
-                <dt>Size</dt><dd>@Fb(d.SizeBytes)</dd>
+                <dt>Created</dt><dd>@d.CreatedUtc.ToUserStamp()</dd>
+                <dt>Size</dt><dd>@Ui.Size(d.SizeBytes)</dd>
                 <dt>Platform</dt><dd>@d.Platform</dd>
                 @if (d.Entrypoint is not null) { <dt>Entrypoint</dt><dd class="mat-mono">@d.Entrypoint</dd> }
                 @if (d.Command is not null) { <dt>Command</dt><dd class="mat-mono">@d.Command</dd> }
@@ -36,44 +38,8 @@ else if (Model.Detail is { } d)
 
     @if (d.Labels.Count > 0)
     {
-        <section class="mat-card">
-            <div class="mat-card__head"><icon name="tag" /><h2 class="mat-card__title">Labels</h2></div>
-            <div class="mat-card__body">
-                <dl class="mat-kv">
-                    @foreach (var (key, value) in d.Labels)
-                    {
-                        <dt class="mat-mono">@key</dt><dd class="mat-mono">@value</dd>
-                    }
-                </dl>
-            </div>
-        </section>
+        <div class="mat-accordion"><partial name="_KeyValues" model='("Labels", d.Labels.AsEnumerable())' /></div>
     }
-
-    <section class="mat-card">
-        <div class="mat-card__head"><icon name="box" /><h2 class="mat-card__title">Used by</h2><span class="mat-badge">@Model.UsedBy.Count</span></div>
-        @if (Model.UsedBy.Count == 0)
-        {
-            <div class="mat-empty"><p>No container uses this image.</p></div>
-        }
-        else
-        {
-            <div class="mat-table-wrap">
-                <table class="mat-table">
-                    <thead><tr><th>Container</th><th>Stack</th><th>Status</th></tr></thead>
-                    <tbody>
-                        @foreach (var c in Model.UsedBy)
-                        {
-                            <tr>
-                                <td data-label="Container"><a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a></td>
-                                <td data-label="Stack">@(c.Project ?? "–")</td>
-                                <td data-label="Status"><container-status state="@c.State" status="@c.Status" /></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    </section>
 
     @if (User.IsInRole("Admin"))
     {
@@ -101,7 +67,7 @@ else if (Model.Detail is { } d)
                 <div class="mat-actions">
                     @foreach (var tag in d.Tags.Where(t => !t.EndsWith(":<none>", StringComparison.Ordinal)))
                     {
-                        <form method="post" asp-page-handler="Push" data-confirm="Push @tag to its registry?">
+                        <form method="post" asp-page-handler="Push" data-confirm-title="Push @tag?" data-confirm="It goes to its registry and replaces the image of that name there." data-confirm-ok="Push">
                             <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="reference" value="@Model.Reference" /><input type="hidden" name="tag" value="@tag" />
                             <button type="submit" class="mat-btn mat-btn--secondary"><icon name="upload" /><span>Push @tag</span></button>
                         </form>
@@ -133,7 +99,7 @@ else if (Model.Detail is { } d)
                 var findings = MatDock.Core.Images.ImageScanService.Findings(scan);
                 <p class="mat-row">
                     <span class="mat-pill @(scan.Critical > 0 ? "mat-pill--error" : scan.High > 0 ? "mat-pill--warn" : "mat-pill--ok")">@scan.Critical critical · @scan.High high · @scan.Medium medium · @scan.Low low</span>
-                    <small class="mat-muted">scanned @scan.ScannedAt.ToUserTime().ToString("dd.MM.yyyy HH:mm")</small>
+                    <small class="mat-muted">Scanned @scan.ScannedAt.ToUserStamp()</small>
                     @if (scan.Error is null)
                     {
                         @foreach (var format in new[] { "csv", "json", "sarif" })
@@ -155,7 +121,7 @@ else if (Model.Detail is { } d)
                                 @foreach (var f in findings)
                                 {
                                     <tr>
-                                        <td data-label="Severity"><span class="mat-pill @(f.Severity == "CRITICAL" ? "mat-pill--error" : f.Severity == "HIGH" ? "mat-pill--warn" : "mat-pill--plain")">@f.Severity.ToLowerInvariant()</span></td>
+                                        <td data-label="Severity"><span class="mat-pill @(f.Severity == "CRITICAL" ? "mat-pill--error" : f.Severity == "HIGH" ? "mat-pill--warn" : "mat-pill--plain")">@(f.Severity.Length == 0 ? "–" : f.Severity[..1].ToUpperInvariant() + f.Severity[1..].ToLowerInvariant())</span></td>
                                         <td class="mat-text-wrap" data-label="Vulnerability">
                                             <div class="mat-table__name"><span><strong class="mat-mono">@f.Id</strong>@if (f.Title is not null) { <small>@(f.Title.Length > 140 ? f.Title[..140] + "…" : f.Title)</small> }</span></div>
                                         </td>
@@ -175,7 +141,7 @@ else if (Model.Detail is { } d)
             }
             else if (Model.ScanRunning is null)
             {
-                <p class="mat-hint">Not scanned yet.</p>
+                <p class="mat-hint">Not checked yet.</p>
             }
             @if (User.IsInRole("Admin") && Model.ScanRunning is not { IsFinished: false })
             {
@@ -200,14 +166,14 @@ else if (Model.Detail is { } d)
         {
             <div class="mat-table-wrap">
                 <table class="mat-table">
-                    <thead><tr><th>Instruction</th><th>Size</th><th>Created</th></tr></thead>
+                    <thead><tr><th>Instruction</th><th class="mat-num">Size</th><th>Created</th></tr></thead>
                     <tbody>
                         @foreach (var layer in d.Layers)
                         {
                             <tr>
-                                <td class="mat-mono mat-text-wrap" data-label="Instruction">@layer.CreatedBy</td>
-                                <td class="mat-nowrap" data-label="Size">@layer.Size</td>
-                                <td class="mat-nowrap mat-muted" data-label="Created">@layer.CreatedSince</td>
+                                <td class="mat-mono mat-text-wrap md-layer" data-label="Instruction">@layer.CreatedBy</td>
+                                <td class="mat-num mat-nowrap" data-label="Size">@Ui.DockerSize(layer.Size)</td>
+                                <td class="mat-nowrap mat-muted" data-label="Created">@Ui.DockerAge(layer.CreatedSince)</td>
                             </tr>
                         }
                     </tbody>
@@ -215,4 +181,19 @@ else if (Model.Detail is { } d)
             </div>
         }
     </section>
+
+    @if (User.IsAdmin())
+    {
+        <div class="mat-actions md-actions">
+            <span class="mat-btn-row__spacer"></span>
+            <form method="post" asp-page="/Images/Index" asp-page-handler="Remove" data-confirm-title="Delete @Model.Reference?" data-confirm="It is pulled again when it is needed." data-confirm-ok="Delete" data-confirm-danger>
+                <input type="hidden" name="envId" value="@Model.EnvId" />
+                <input type="hidden" name="reference" value="@Model.Reference" />
+                <button type="submit" class="mat-btn mat-btn--danger" disabled="@(Model.UsedBy.Count > 0)"
+                        title="@(Model.UsedBy.Count > 0 ? $"Used by {Ui.Count(Model.UsedBy.Count, "container")}" : null)">
+                    <icon name="trash" /><span>Delete</span>
+                </button>
+            </form>
+        </div>
+    }
 }

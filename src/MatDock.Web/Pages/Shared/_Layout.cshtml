@@ -2,10 +2,13 @@
 @inject MatDock.Core.Environments.EnvironmentService EnvSvc
 @inject MatDock.Core.Proxies.ProxyConnectionService ProxySvc
 @inject MatDock.Core.Registries.RegistryService RegistrySvc
+@inject MatDock.Core.Updates.UpdateCheckCache UpdateChecks
 @*
     The shell of every signed-in page (MatUi): the menu on the left, the bar with the breadcrumb on top, the page with its heading.
-    A page fills in: Title (also the heading), Heading (a heading other than the title), Sub (a line under the heading), Crumbs (the way back,
-    a list of (Text, Url)), Width ("narrow" or "wide") and the section Actions (buttons in the top bar).
+    A page fills in: Title (also the heading and the end of the breadcrumb), Heading and Crumb (another heading, another end), HeadingPill (the state of what the page shows, a StatusView
+    beside the heading; HeadingLive: read again every so many seconds), HeadingTag (a tag behind it and its tooltip), Sub (a line under the heading), Crumbs (the pages between the dashboard and
+    this one, a list of (Text, Url)), Width ("narrow" or "wide") and the section Actions (icon buttons in the top bar, for the whole page; everything
+    with a text stands on the page itself, .md-actions).
     A page without the menu (sign-in, setup, error) uses _Bare.
 *@
 @{
@@ -19,32 +22,53 @@
     var title = ViewData["Title"] as string ?? name;
     var heading = ViewData["Heading"] as string ?? title;
     var sub = ViewData["Sub"] as string;
+    var pill = ViewData["HeadingPill"] as StatusView;
+    var tag = ViewData["HeadingTag"] as (string Text, string Title)?;
     var width = ViewData["Width"] as string;
     var crumbs = ViewData["Crumbs"] as IReadOnlyList<(string Text, string? Url)> ?? [];
     var userName = User.GetDisplayName();
     var role = User.GetRole();
 
     var environments = await EnvSvc.GetEnabledAsync(Context.RequestAborted);
-    var currentEnv = MatDock.Web.Support.EnvSelection.Current(Context);
-    var currentEnvName = environments.FirstOrDefault(e => e.Id == currentEnv)?.Name ?? "All environments";
+    string EnvNameOf(long? id) => environments.FirstOrDefault(e => e.Id == id)?.Name ?? "All environments";
+    var currentEnv = EnvSelection.Chosen(Context);
+    // A list of another environment than the switcher's (?EnvId=) says so, with the way back to the switcher's choice.
+    var viewEnv = EnvSelection.View(Context) is { } view && EnvNameOf(view) != EnvNameOf(currentEnv) ? EnvNameOf(view) : null;
+    var viewBack = path + QueryString.Create(Context.Request.Query
+        .Where(q => !q.Key.Equals(EnvSelection.Parameter, StringComparison.OrdinalIgnoreCase) && q.Key != PaginationModel.PageParameter));
     // Proxy and Registry only appear once one is configured (admins only).
     var hasProxy = isAdmin && await ProxySvc.AnyAsync(Context.RequestAborted);
     var hasRegistry = isAdmin && await RegistrySvc.AnyAsync(Context.RequestAborted);
+
+    // The numbers in the menu come from the last checks (the stored state of a host, the last look for updates): no page waits for a host for them.
+    var offline = environments.Count(e => e.Status is EnvironmentStatus.Offline or EnvironmentStatus.Error);
+    var updates = isAdmin ? UpdateChecks.PendingStacks(environments.Select(e => e.Id).ToHashSet()) : 0;
+
+    // The backup targets are a tab of /Settings by their address, and belong to the backups.
+    var onBackupTargets = IsActive("/Settings/BackupTargetEdit")
+        || (path.TrimEnd('/').Equals("/Settings", StringComparison.OrdinalIgnoreCase) && string.Equals(Context.Request.Query["tab"], "backup", StringComparison.OrdinalIgnoreCase));
+
+    // A shell belongs to what it is opened in: a container or a host.
+    var onShell = IsActive("/Terminal") ? (string.IsNullOrEmpty(Context.Request.Query["container"]) ? "/Environments" : "/Containers") : null;
 
     var menu = new List<(string? Group, List<(string Href, string Icon, string Text, bool Active)> Items)>
     {
         (null, [
             ("/", "dashboard", "Dashboard", IsActive("/")),
-            ("/Environments", "server", "Environments", IsActive("/Environments")),
+            ("/Environments", "server", "Environments", IsActive("/Environments") || onShell == "/Environments"),
             ("/Launchpad", "apps", "Apps", IsActive("/Launchpad")),
         ]),
     };
     var docker = new List<(string Href, string Icon, string Text, bool Active)>();
+    // The containers of a stack belong to the stacks, for whoever has them in the menu.
+    var onStack = isAdmin && (IsActive("/Containers/Stack") || IsActive("/Containers/Scale")
+        || (IsActive("/Containers/Logs") && !string.IsNullOrEmpty(Context.Request.Query["stack"])));
     if (isAdmin)
     {
-        docker.Add(("/Stacks", "layers", "Stacks", IsActive("/Stacks") && !IsActive("/Stacks/SyncJobs")));
+        docker.Add(("/Stacks", "layers", "Stacks", (IsActive("/Stacks") && !IsActive("/Stacks/SyncJobs")) || onStack));
+        docker.Add(("/Apps", "template", "Templates", IsActive("/Apps")));
     }
-    docker.Add(("/Containers", "box", "Containers", IsActive("/Containers")));
+    docker.Add(("/Containers", "box", "Containers", (IsActive("/Containers") && !onStack) || onShell == "/Containers"));
     docker.Add(("/Images", "image", "Images", IsActive("/Images")));
     docker.Add(("/Volumes", "volume", "Volumes", IsActive("/Volumes")));
     docker.Add(("/Networks", "network", "Networks", IsActive("/Networks")));
@@ -54,10 +78,10 @@
     {
         var operations = new List<(string Href, string Icon, string Text, bool Active)>
         {
-            ("/Stacks/SyncJobs", "refresh", "Sync", IsActive("/Stacks/SyncJobs")),
+            ("/Stacks/SyncJobs", "refresh", "Sync jobs", IsActive("/Stacks/SyncJobs")),
             ("/Updates", "arrow-up", "Updates", IsActive("/Updates")),
             ("/Schedules", "clock", "Schedules", IsActive("/Schedules")),
-            ("/Backups", "save", "Backups", IsActive("/Backups")),
+            ("/Backups", "save", "Backups", IsActive("/Backups") || onBackupTargets),
         };
         if (hasProxy)
         {
@@ -69,7 +93,9 @@
         }
         menu.Add(("Operations", operations));
         menu.Add(("Administration", [
-            ("/Settings", "settings", "System", IsActive("/Settings") || IsActive("/Users") || IsActive("/GitCredentials") || IsActive("/GitRepos")),
+            ("/Settings", "settings", "Settings", (IsActive("/Settings") && !IsActive("/Settings/Activity") && !onBackupTargets) || IsActive("/GitCredentials") || IsActive("/GitRepos")),
+            ("/Users", "users", "Users", IsActive("/Users")),
+            ("/Settings/Activity", "list", "Activity", IsActive("/Settings/Activity")),
         ]));
     }
 }
@@ -98,7 +124,7 @@
                     <span class="mat-switcher__icon">@Ui.Icon("server")</span>
                     <span class="mat-switcher__text">
                         <small>Environment</small>
-                        <span class="mat-switcher__name">@currentEnvName</span>
+                        <span class="mat-switcher__name">@(currentEnv is null ? "All" : EnvNameOf(currentEnv))</span>
                     </span>
                     @Ui.Icon("chevron-down", "mat-switcher__chev")
                 </button>
@@ -118,6 +144,14 @@
                             <li>
                                 <a class="mat-nav__item @(item.Active ? "is-active" : "")" href="@item.Href" aria-current="@(item.Active ? "page" : null)">
                                     @Ui.Icon(item.Icon)<span>@item.Text</span>
+                                    @if (item.Href == "/Environments" && offline > 0)
+                                    {
+                                        <span class="mat-nav__badge mat-nav__badge--error">@offline<span class="mat-sr-only"> offline</span></span>
+                                    }
+                                    else if (item.Href == "/Updates" && updates > 0)
+                                    {
+                                        <span class="mat-nav__badge">@updates<span class="mat-sr-only"> @(updates == 1 ? "stack" : "stacks") with updates</span></span>
+                                    }
                                 </a>
                             </li>
                         }
@@ -150,25 +184,25 @@
                 <button type="button" class="mat-burger" data-nav-toggle aria-label="Open the menu" aria-controls="mat-nav" aria-expanded="false">@Ui.Icon("menu")</button>
                 <nav class="mat-crumbs" aria-label="Breadcrumb">
                     <ol>
-                        @if (crumbs.Count == 0)
+                        @if (path == "/")
                         {
-                            <li aria-current="page">@title</li>
+                            <li aria-current="page">@name</li>
                         }
                         else
                         {
-                            @for (var i = 0; i < crumbs.Count; i++)
+                            <li><a href="/">@name</a></li>
+                            @foreach (var (text, url) in crumbs)
                             {
-                                var c = crumbs[i];
-                                if (c.Url is null)
+                                if (url is null)
                                 {
-                                    <li>@c.Text</li>
+                                    <li>@text</li>
                                 }
                                 else
                                 {
-                                    <li><a href="@c.Url">@c.Text</a></li>
+                                    <li><a href="@url">@text</a></li>
                                 }
                             }
-                            <li aria-current="page">@title</li>
+                            <li aria-current="page">@(ViewData["Crumb"] ?? title)</li>
                         }
                     </ol>
                 </nav>
@@ -192,10 +226,33 @@
             <main class="mat-page @(width == "narrow" ? "mat-page--narrow" : width == "wide" ? "mat-page--wide" : "")" id="main">
                 <div class="mat-page__head">
                     <div class="mat-page__title">
-                        <h1>@heading</h1>
+                        @if (pill is null && tag is null)
+                        {
+                            <h1>@heading</h1>
+                        }
+                        else
+                        {
+                            <div class="md-heading">
+                                <h1>@heading</h1>
+                                <span id="heading-pill" data-live="@ViewData["HeadingLive"]"><status-pill of="@pill" /></span>
+                                @if (tag is { } mark)
+                                {
+                                    <span class="mat-tag" title="@mark.Title">@mark.Text</span>
+                                }
+                            </div>
+                        }
                         @if (!string.IsNullOrEmpty(sub))
                         {
                             <p class="mat-page__sub">@sub</p>
+                        }
+                        @if (viewEnv is not null)
+                        {
+                            <div class="mat-chips md-env-view">
+                                <span class="mat-chip">
+                                    @Ui.Icon("server")<span class="mat-chip__text">@(viewEnv == EnvNameOf(null) ? viewEnv : $"Only {viewEnv}")</span>
+                                    <a class="mat-chip__x" href="@viewBack" data-tip="Back to @EnvNameOf(currentEnv)" aria-label="Back to @EnvNameOf(currentEnv)">@Ui.Icon("x")</a>
+                                </span>
+                            </div>
                         }
                     </div>
                 </div>
@@ -222,7 +279,7 @@
             <span class="mat-avatar" aria-hidden="true">@Ui.Initials(userName)</span>
             <div><strong>@userName</strong><small>@role</small></div>
         </div>
-        <a class="mat-menu__item" role="menuitem" href="/Account/Profile">@Ui.Icon("user")<span>Profile</span></a>
+        <a class="mat-menu__item" role="menuitem" href="/Account/Profile">@Ui.Icon("user")<span>Account</span></a>
         <button type="button" class="mat-menu__item" role="menuitem" data-pwa-install hidden>@Ui.Icon("download")<span>Install the app</span></button>
         <div class="mat-menu__sep" role="separator"></div>
         <form method="post" asp-page="/Account/Logout">

@@ -17,43 +17,46 @@
     </select>
 </div>
 
-@if (Model.Results is not null)
+@if (Model.Problem is { } problem)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@problem</div></div>
+    <div class="mat-actions">
+        <a href="/Volumes" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+    </div>
+}
+else if (Model.Results is not null)
 {
     var removed = Model.Results.Sum(r => r.Removed);
     var ok = Model.Results.All(r => r.Success);
     <div class="mat-alert @(ok ? "mat-alert--success" : "mat-alert--danger")" role="status">
         <icon name="@(ok ? "check-circle" : "alert")" />
         <div class="mat-alert__body">
-            <strong class="mat-alert__title">@removed volume(s) removed</strong>
-            Prune finished@(ok ? "" : " with errors").
+            <strong class="mat-alert__title">@Ui.Count(removed, "volume") removed@(ok ? "" : ", with errors")</strong>
             <ul class="mat-alert__list">
                 @foreach (var r in Model.Results)
                 {
-                    <li><strong>@r.Environment</strong> — @(r.Success ? $"{r.Removed} removed" : "failed")@(string.IsNullOrWhiteSpace(r.Detail) ? "" : $" · {r.Detail}")</li>
+                    <li><strong>@r.Environment</strong>: @(r.Success ? $"{r.Removed} removed" : "Failed")@(string.IsNullOrWhiteSpace(r.Detail) ? "" : $" · {r.Detail}")</li>
                 }
             </ul>
         </div>
     </div>
     <div class="mat-actions">
-        <a href="/Volumes" class="mat-btn mat-btn--primary"><icon name="volume" /><span>Back to volumes</span></a>
+        <a href="/Volumes" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
     </div>
 }
 
-@if (Model.Errors.Count > 0)
-{
-    <div class="mat-alert mat-alert--warning">
-        <icon name="alert" />
-        <div class="mat-alert__body">Unreachable: @string.Join(" · ", Model.Errors.Select(e => $"{e.Environment} ({e.Message})"))</div>
-    </div>
-}
+<partial name="_HostErrors" model="Model.Errors" />
 
 @if (Model.Results is null)
 {
     if (Model.TotalUnused == 0)
     {
-        <div class="mat-alert mat-alert--success"><icon name="check-circle" /><div class="mat-alert__body">No unused volumes — nothing to prune.</div></div>
+        if (Model.Errors.Count == 0)
+        {
+            <div class="mat-alert mat-alert--success"><icon name="check-circle" /><div class="mat-alert__body">No unused volumes.</div></div>
+        }
         <div class="mat-actions">
-            <a href="/Volumes" class="mat-btn mat-btn--secondary"><icon name="back" /><span>Back to volumes</span></a>
+            <a href="/Volumes" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
         </div>
     }
     else
@@ -61,8 +64,7 @@
         <div class="mat-alert mat-alert--warning">
             <icon name="alert" />
             <div class="mat-alert__body">
-                <strong>@Model.LocalCount</strong> local volume(s) and <strong>@Model.ShareCount</strong> network share(s) are unused.
-                Deleted permanently. Network shares are excluded unless you include them.
+                <strong>@Ui.Count(Model.LocalCount, "local volume")</strong> and <strong>@Ui.Count(Model.ShareCount, "network share")</strong> are unused. What you tick is deleted for good.
             </div>
         </div>
 
@@ -88,8 +90,9 @@
             </section>
         }
 
-        <form method="post" class="mat-form" data-confirm="Permanently delete the selected unused volumes? This cannot be undone." data-confirm-danger>
+        <form method="post" class="mat-form" data-confirm-title="Delete the unused volumes?" data-confirm="Everything in them goes too. It cannot be undone." data-confirm-ok="Delete" data-confirm-danger>
             <input type="hidden" name="Env" value="@Model.EnvId" />
+            <input type="hidden" name="Shown" value="@Model.ShownNow" />
             <fieldset class="mat-field mat-fieldset">
                 <legend class="mat-label">Include</legend>
                 <label class="mat-check">
@@ -98,11 +101,11 @@
                 </label>
                 <label class="mat-check">
                     <input asp-for="IncludeShares" type="checkbox" />
-                    <span>Network shares — NFS/CIFS (@Model.ShareCount) — off by default</span>
+                    <span>Network shares (@Model.ShareCount)</span>
                 </label>
             </fieldset>
             <mat-form-buttons>
-                <a href="/Volumes" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Volumes" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 <span class="mat-btn-row__spacer"></span>
                 <button type="submit" class="mat-btn mat-btn--danger">
                     <icon name="broom" /><span>Prune selected volumes</span>

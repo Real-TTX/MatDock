@@ -41,7 +41,7 @@ public class LoadModel : PageModel
         var env = Environments.FirstOrDefault(e => e.Id == EnvironmentId);
         if (env is null)
         {
-            ModelState.AddModelError(string.Empty, "Please choose an environment.");
+            ModelState.AddModelError(string.Empty, "Choose an environment.");
             return Page();
         }
 
@@ -61,6 +61,6 @@ public class LoadModel : PageModel
 
         StatusMessage = message;
         IsError = false;
-        return Redirect($"/Images?EnvId={env.Id}");
+        return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Images", env.Id));
     }
 }

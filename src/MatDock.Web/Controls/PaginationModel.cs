@@ -9,8 +9,8 @@ public sealed class PaginationModel
 
     public int TotalItems { get; set; }
 
-    /// <summary>Query-string parameter that carries the page number.</summary>
-    public string PageParameter { get; set; } = "page";
+    /// <summary>Query-string parameter that carries the page number. Not <c>page</c>: that is a route value of Razor Pages, which wins over the query.</summary>
+    public const string PageParameter = "p";
 
     public int TotalPages => PageSize <= 0 ? 1 : Math.Max(1, (int)Math.Ceiling(TotalItems / (double)PageSize));
 

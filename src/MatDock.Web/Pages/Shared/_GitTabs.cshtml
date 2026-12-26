@@ -1,0 +1,7 @@
+@{
+    var onRepos = (Context.Request.Path.Value ?? "").StartsWith("/GitRepos", StringComparison.OrdinalIgnoreCase);
+}
+<nav class="mat-tabs mat-tabs--pills" aria-label="Git">
+    <a class="mat-tab @(onRepos ? "" : "is-active")" aria-current="@(onRepos ? null : "page")" href="/GitCredentials"><icon name="key" /><span>Credentials</span></a>
+    <a class="mat-tab @(onRepos ? "is-active" : "")" aria-current="@(onRepos ? "page" : null)" href="/GitRepos"><icon name="git" /><span>Repositories</span></a>
+</nav>

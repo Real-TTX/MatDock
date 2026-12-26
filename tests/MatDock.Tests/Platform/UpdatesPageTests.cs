@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using MatDock.Core.Entities;
 using MatDock.Core.Updates;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace MatDock.Tests.Platform;
@@ -44,9 +45,50 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
     private async Task<HttpResponseMessage> SaveRuleAsync(HttpClient browser, string query, params (string Key, string Value)[] fields)
     {
         var page = await (await browser.GetAsync("/Updates/Rules?" + query)).Content.ReadAsStringAsync();
-        var data = fields.ToDictionary(f => f.Key, f => f.Value);
+        // Every field of the page, as a browser sends them: one that is not given stands on "not set".
+        var data = System.Text.RegularExpressions.Regex.Matches(page, "name=\"(Input\\.[^\"]+)\"").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)).Distinct().ToDictionary(f => f, _ => string.Empty);
+        foreach (var (key, value) in fields)
+        {
+            data[key] = value;
+        }
+
         data["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page);
         return await browser.PostAsync("/Updates/Rules?" + query, new FormUrlEncodedContent(data));
+    }
+
+    /// <summary>Only these fields: a browser leaves out what the page hides.</summary>
+    private static async Task<HttpResponseMessage> SaveOnlyAsync(HttpClient browser, string query, params (string Key, string Value)[] fields)
+    {
+        var page = await browser.GetStringAsync("/Updates/Rules?" + query);
+        return await browser.PostAsync("/Updates/Rules?" + query,
+            new FormUrlEncodedContent(fields.Append(("__RequestVerificationToken", SignIn.AntiforgeryToken(page))).Select(f => new KeyValuePair<string, string>(f.Item1, f.Item2))));
+    }
+
+    [Theory]
+    [InlineData("")]    // not set, under a rule that is off
+    [InlineData("Off")]
+    [InlineData("Notify")]
+    public async Task What_the_page_hides_stays_as_it_was_stored(string mode)
+    {
+        var browser = await AdminAsync();
+        var query = $"scope=Stack&id={_site.StackId}";
+        await SaveRuleAsync(browser, query, ("Input.Mode", "Auto"), ("Input.Strategy", "Minor"), ("Input.PreBackup", "false"), ("Input.WindowStartHour", "2"), ("Input.WindowEndHour", "4"),
+            ("Input.CheckEveryHours", "12"), ("Input.MinAgeHours", "48"), ("Input.ServiceStrategies[db]", "Pinned"));
+        try
+        {
+            Assert.Equal(HttpStatusCode.Redirect, (await SaveOnlyAsync(browser, query, ("Input.Mode", mode))).StatusCode);
+
+            var row = Row(UpdatePolicyScope.Stack, _site.StackId)!;
+            Assert.Equal(mode, row.Mode?.ToString() ?? string.Empty);
+            Assert.Equal((UpdateStrategy.Minor, false, 2, 4, 12, 48), (row.Strategy, row.PreBackup, row.WindowStartHour, row.WindowEndHour, row.CheckEveryHours, row.MinAgeHours));
+            Assert.Equal(UpdateStrategy.Pinned, UpdatePolicies.ServiceStrategies(row.ServiceStrategiesJson)["db"]);
+        }
+        finally
+        {
+            await SaveRuleAsync(browser, query);
+        }
+
+        Assert.Null(Row(UpdatePolicyScope.Stack, _site.StackId)); // sent empty, it is taken back
     }
 
     private UpdatePolicy? Row(UpdatePolicyScope scope, long id)
@@ -125,7 +167,8 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
             var html = await (await browser.GetAsync("/Updates")).Content.ReadAsStringAsync();
 
             Assert.Contains("rules-host", html);
-            Assert.Contains($"/Stacks/Update?id={_site.StackId}", html);
+            Assert.Contains($"/Containers/Stack?envId={_site.EnvId}&amp;project=shop", html);
+            Assert.Contains("1 stack is not checked yet.", html);
             Assert.Matches("mat-pill--ok\">Auto</span>\\s*<span class=\"mat-muted\">Latest", html); // from the rule of the environment
             Assert.Contains($"/Updates/Rules?scope=Stack&id={_site.StackId}", html);
         }
@@ -175,6 +218,25 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
         }
     }
 
+    [Theory]
+    [InlineData("2.0.0", "No updates. 1 stack has a newer version.")]
+    [InlineData(null, "The stack is up to date.")]
+    public async Task The_overview_does_not_call_a_stack_up_to_date_that_has_a_newer_version(string? newer, string says)
+    {
+        var browser = await AdminAsync();
+        var cache = _site.App.Services.GetRequiredService<UpdateCheckCache>();
+        cache.Set(_site.EnvId, "shop", new StackUpdateReport([new ImageUpdateStatus("web", "localhost:1/app:1.2.0", "sha256:a", "sha256:a", UpdateAvailable: false, Note: null, NewerTag: newer)], null, NewerTags: true));
+        cache.SetPlan(_site.EnvId, "shop", new StackUpdatePlan([], null));
+        try
+        {
+            Assert.Contains(says, await browser.GetStringAsync("/Updates"));
+        }
+        finally
+        {
+            cache.Clear(_site.EnvId, "shop");
+        }
+    }
+
     [Fact]
     public async Task The_overview_lists_a_stack_MatDock_did_not_deploy_under_the_rule_of_its_environment()
     {
@@ -188,10 +250,10 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
         {
             var html = await (await browser.GetAsync("/Updates")).Content.ReadAsStringAsync();
 
-            Assert.Contains($"/Containers/Stack?envId={_site.EnvId}&project=blog", html); // no page of its own in MatDock: its containers
+            Assert.Contains($"/Containers/Stack?envId={_site.EnvId}&amp;project=blog", html);
             Assert.Contains(">External</span>", html);
             Assert.Contains($"/Updates/Rules?scope=Environment&id={_site.EnvId}\" class=\"mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm\" data-tip=\"Rule of rules-host", html);
-            Assert.Contains($"/Stacks/Update?id={_site.StackId}", html); // the managed one beside it, as before
+            Assert.Contains($"/Updates/Rules?scope=Stack&id={_site.StackId}", html); // the managed one beside it, as before
 
             // Looked at by hand: the answer names the project, and the look is kept for the overview.
             var check = await browser.PostAsync("/Updates?handler=CheckProject", new FormUrlEncodedContent(new Dictionary<string, string>
@@ -222,7 +284,7 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
 
     private async Task LooksAsync(HttpClient browser, string page, FakeHostSessionFactory hosts, Func<int> Looks, Func<int> Usage, int usageBefore)
     {
-        // Whatever was known before (another test may have checked): "Re-check" takes a look now, with the container that runs.
+        // Whatever was known before (another test may have checked): "Check now" takes a look now, with the container that runs.
         await browser.PostAsync($"/Stacks/Update?id={_site.StackId}&handler=Check", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
@@ -243,7 +305,7 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(second),
         }));
         Assert.Equal(HttpStatusCode.Redirect, recheck.StatusCode);
-        Assert.True(Looks() > looks); // "Re-check" asks again
+        Assert.True(Looks() > looks); // "Check now" asks again
         Assert.Equal(usageBefore, Usage()); // and none of it waits for docker stats
     }
 
@@ -254,7 +316,6 @@ public sealed class UpdatesPageTests : IClassFixture<UpdatesPageTests.Site>
 
         var html = await (await browser.GetAsync("/")).Content.ReadAsStringAsync();
 
-        Assert.Contains("Updates available", html);
-        Assert.Contains("href=\"/Updates\"", html);
+        Assert.Matches("<a class=\"mat-stat[^\"]*\" href=\"/Updates\">", html);
     }
 }

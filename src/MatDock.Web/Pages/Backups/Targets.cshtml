@@ -1,157 +1,66 @@
 @page
 @model MatDock.Web.Pages.Backups.TargetsModel
 @{
-    ViewData["Title"] = "Backup targets";
-    string Fmt(long b)
-    {
-        string[] u = { "B", "KB", "MB", "GB", "TB" };
-        double v = b; int i = 0;
-        while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
-        return $"{v:0.#} {u[i]}";
-    }
+    ViewData["Title"] = $"Archives: {Model.SelectedName}";
+    ViewData["Crumb"] = Model.SelectedName;
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backups", "/Backups"), ("Targets", "/Settings?tab=backup") };
 }
 
 <partial name="_BackupTabs" />
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
-<nav class="mat-tabs mat-tabs--pills" aria-label="Target">
-    <a class="mat-tab @(Model.TargetId == 0 ? "is-active" : "")" href="/Backups/Targets" aria-current="@(Model.TargetId == 0 ? "page" : null)"><icon name="save" /><span>Local (MatDock)</span></a>
-    @foreach (var t in Model.Targets)
-    {
-        <a class="mat-tab @(Model.TargetId == t.Id ? "is-active" : "")" href="/Backups/Targets?targetId=@t.Id" aria-current="@(Model.TargetId == t.Id ? "page" : null)"><icon name="server" /><span>@t.Name</span></a>
-    }
-</nav>
-
 @if (Model.Error is not null)
 {
-    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.SelectedName: @Model.Error</div></div>
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
 }
-
-<div class="mat-list">
-    <div class="mat-toolbar" role="toolbar" aria-label="@Model.SelectedName">
-        <strong>@Model.SelectedName</strong>
-        <span class="mat-toolbar__spacer"></span>
-        <span class="mat-toolbar__info">@Model.Archives.Count archive(s)</span>
-    </div>
-
-    @if (Model.Archives.Count == 0)
-    {
-        <div class="mat-empty">
-            <div class="mat-empty__icon"><icon name="save" /></div>
-            <p class="mat-empty__title">No archives found at this target</p>
-        </div>
-    }
-    else
-    {
-        <div class="mat-table-wrap">
-            <table class="mat-table">
-                <thead>
-                    <tr><th>Archive</th><th>Type</th><th class="mat-num">Size</th><th>Modified</th><th><span class="mat-sr-only">Actions</span></th></tr>
-                </thead>
-                <tbody>
-                    @for (var i = 0; i < Model.Archives.Count; i++)
-                    {
-                        var a = Model.Archives[i];
-                        <tr>
-                            <td data-label="Archive">
-                                <div class="mat-table__name">
-                                    <span>
-                                        <span class="mat-mono mat-text-break">@a.FileName</span>
-                                        <small>
-                                            @if (a.Known) { <span class="mat-tag">This instance</span> } else { <span class="mat-tag" title="Not recorded by this MatDock instance">Foreign</span> }
-                                            @if (!string.IsNullOrEmpty(a.VolumeName)) { <span>· @a.VolumeName</span> }
-                                            @if (!string.IsNullOrEmpty(a.SourceEnvName)) { <span>· @a.SourceEnvName</span> }
-                                        </small>
-                                    </span>
-                                </div>
-                            </td>
-                            <td data-label="Type">@(a.IsBundle ? "Bundle" : "Volume")</td>
-                            <td class="mat-num" data-label="Size">@Fmt(a.SizeBytes)</td>
-                            <td class="mat-muted mat-nowrap" data-label="Modified">@(a.ModifiedUtc?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</td>
-                            <td class="mat-table__cell-actions">
-                                <div class="mat-table__actions">
-                                    <button type="button" class="mat-btn mat-btn--sm mat-btn--secondary" data-dialog-open="restore-@i" aria-haspopup="dialog"><icon name="restore" /><span>Restore</span></button>
-                                    <a class="mat-btn mat-btn--sm mat-btn--ghost mat-btn--icon" href="/Backups/Targets?handler=Download&targetId=@Model.TargetId&fileName=@Uri.EscapeDataString(a.FileName)" title="Download" aria-label="Download"><icon name="download" /></a>
-                                    <form method="post" asp-page-handler="Delete" data-confirm-danger data-confirm="Delete '@a.FileName' from this target?">
-                                        <input type="hidden" name="targetId" value="@Model.TargetId" />
-                                        <input type="hidden" name="fileName" value="@a.FileName" />
-                                        <button type="submit" class="mat-btn mat-btn--sm mat-btn--ghost mat-btn--icon" title="Delete" aria-label="Delete"><icon name="trash" /></button>
-                                    </form>
-                                </div>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    }
-</div>
-
-@* One restore dialog per archive: a volume goes into a volume, a bundle becomes a stack again. *@
-@for (var i = 0; i < Model.Archives.Count; i++)
+else
 {
-    var a = Model.Archives[i];
-    MatDock.Core.Volumes.VolumeBackupService.TryParseArchiveName(a.FileName, out var parsedEnv, out _, out _);
-    <dialog class="mat-dialog mat-dialog--sm" id="restore-@i" aria-labelledby="restore-@i-title">
-        <form method="post" asp-page-handler="@(a.IsBundle ? "RestoreBundle" : "Restore")" class="mat-dialog__form">
-            <div class="mat-dialog__head">
-                <icon name="restore" />
-                <h2 class="mat-dialog__title" id="restore-@i-title">@(a.IsBundle ? "Restore stack" : "Restore volume")</h2>
-                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-dialog__close" data-dialog-close aria-label="Close"><icon name="x" /></button>
-            </div>
-            <div class="mat-dialog__body mat-form">
-                <p class="mat-mono mat-text-break">@a.FileName</p>
-                <input type="hidden" name="targetId" value="@Model.TargetId" />
-                <input type="hidden" name="fileName" value="@a.FileName" />
-                <div class="mat-field">
-                    <label class="mat-label" for="restore-@i-env">Target environment</label>
-                    <select id="restore-@i-env" name="envId" class="mat-select" required>
-                        @foreach (var e in Model.Environments)
-                        {
-                            <option value="@e.Id" selected="@(!a.IsBundle && e.Id == parsedEnv)">@e.Name</option>
-                        }
-                    </select>
-                    <span class="mat-error" aria-live="polite"></span>
+    <mat-table>
+        <mat-table-toolbar model="Model.Toolbar" />
+        <mat-table-body>
+            @if (Model.Archives.Count == 0)
+            {
+                <div class="mat-empty">
+                    <div class="mat-empty__icon"><icon name="save" /></div>
+                    <p class="mat-empty__title">No archives here yet.</p>
                 </div>
-                @if (a.IsBundle)
-                {
-                    <div class="mat-field">
-                        <label class="mat-label" for="restore-@i-name">Stack name (optional)</label>
-                        <input id="restore-@i-name" name="newName" class="mat-input" placeholder="keep original" />
+            }
+            else
+            {
+                <div id="archives">
+                    <partial name="_NothingMatches" model="Model.Toolbar" />
+                    <div class="mat-table-wrap" data-filter-group>
+                        <table class="mat-table">
+                            <thead><tr><th>Archive</th><th>Of</th><th>Environment</th><th class="mat-num">Size</th><th>When</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                            <tbody>
+                                @foreach (var a in Model.Archives)
+                                {
+                                    <tr data-search>
+                                        <td class="mat-table__primary mat-text-break" data-label="Archive"><span class="mat-mono">@a.FileName</span></td>
+                                        <td data-label="Of">@(a.IsBundle ? "Stack" : "Volume") @a.VolumeName</td>
+                                        <td data-label="Environment">
+                                            @if (a.Known) { @a.SourceEnvName } else { <span class="mat-tag" title="This MatDock has no record of it">From another MatDock</span> }
+                                        </td>
+                                        <td class="mat-num mat-nowrap" data-label="Size">@Ui.Size(a.SizeBytes)</td>
+                                        <td class="mat-muted mat-nowrap" data-label="When">@Ui.Ago(a.ModifiedUtc)</td>
+                                        <td class="mat-table__cell-actions">
+                                            <div class="mat-table__actions">
+                                                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups/Restore?targetId=@Model.TargetId&fileName=@Uri.EscapeDataString(a.FileName)" data-tip="Restore" aria-label="Restore @a.FileName"><icon name="restore" /></a>
+                                                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups/Targets?handler=Download&targetId=@Model.TargetId&fileName=@Uri.EscapeDataString(a.FileName)" download data-tip="Download" aria-label="Download @a.FileName"><icon name="download" /></a>
+                                                <form method="post" asp-page-handler="Delete" data-confirm-danger data-confirm-ok="Delete" data-confirm-title="Delete this archive?" data-confirm="@a.FileName">
+                                                    <input type="hidden" name="targetId" value="@Model.TargetId" />
+                                                    <input type="hidden" name="fileName" value="@a.FileName" />
+                                                    <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Delete" aria-label="Delete @a.FileName"><icon name="trash" /></button>
+                                                </form>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
                     </div>
-                    <label class="mat-check"><input type="checkbox" name="overwriteVolumes" value="true" /><span>Overwrite existing volume data</span></label>
-                }
-                else
-                {
-                    <div class="mat-field">
-                        <label class="mat-label" for="restore-@i-volume">Target volume <span class="mat-req" aria-hidden="true">*</span></label>
-                        <input id="restore-@i-volume" name="targetVolume" class="mat-input" value="@a.VolumeName" placeholder="volume name" required />
-                        <span class="mat-error" aria-live="polite"></span>
-                    </div>
-                    <label class="mat-check"><input type="checkbox" name="overwrite" value="true" /><span>Overwrite if the volume already contains data</span></label>
-                    <label class="mat-check"><input type="checkbox" name="stopContainers" value="true" /><span>Stop containers during restore</span></label>
-                }
-            </div>
-            <div class="mat-dialog__foot">
-                <div class="mat-btn-row mat-btn-row--plain">
-                    @if (a.IsBundle)
-                    {
-                        <button type="submit" class="mat-btn mat-btn--primary" data-confirm="Restore stack from '@a.FileName'? (restore volumes, recreate &amp; deploy)"><icon name="restore" /><span>Restore stack</span></button>
-                    }
-                    else
-                    {
-                        <button type="submit" class="mat-btn mat-btn--primary" data-confirm="Restore '@a.FileName' into the selected volume?"><icon name="restore" /><span>Restore now</span></button>
-                    }
-                    <button type="button" class="mat-btn mat-btn--secondary" data-dialog-close>Cancel</button>
                 </div>
-            </div>
-        </form>
-    </dialog>
-}
-
-@section Actions {
-    @if (User.IsInRole("Admin"))
-    {
-        <a href="/Settings?tab=backup" class="mat-btn mat-btn--secondary"><icon name="settings" /><span>Manage targets</span></a>
-    }
+            }
+        </mat-table-body>
+    </mat-table>
 }

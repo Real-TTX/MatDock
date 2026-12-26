@@ -33,7 +33,7 @@ public class ImageScanTests
     [Fact]
     public void Trivy_runs_on_the_images_host_with_its_cache_volume()
     {
-        Assert.Equal(VolumeCommands.PathPrefix + "docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v matdock-trivy-cache:/root/.cache/ 'aquasec/trivy:latest' image --quiet --format json --scanners vuln --timeout 20m 'postgres:16'",
+        Assert.Equal(VolumeCommands.PathPrefix + "docker run --rm --label matdock.helper=1 -v /var/run/docker.sock:/var/run/docker.sock:ro -v matdock-trivy-cache:/root/.cache/ 'aquasec/trivy:latest' image --quiet --format json --scanners vuln --timeout 20m 'postgres:16'",
             ImageScanService.ScanCommand("docker", "aquasec/trivy:latest", "postgres:16"));
         Assert.Throws<ArgumentException>(() => ImageScanService.ScanCommand("docker", "aquasec/trivy:latest", "x; reboot"));
     }

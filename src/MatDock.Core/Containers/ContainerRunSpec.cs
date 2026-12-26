@@ -341,11 +341,11 @@ public static partial class ContainerRunCommands
         }
         if (!string.IsNullOrEmpty(update.Memory) && update.Memory != "0" && !SizeRegex().IsMatch(update.Memory))
         {
-            return "Memory limit like 512m or 2g (0 = no limit).";
+            return "Memory limit like 512m or 2g.";
         }
         if (!string.IsNullOrEmpty(update.Cpus) && update.Cpus != "0" && (!CpusRegex().IsMatch(update.Cpus) || double.Parse(update.Cpus, CultureInfo.InvariantCulture) <= 0))
         {
-            return "CPU limit like 0.5 or 2 (0 = no limit).";
+            return "CPU limit like 0.5 or 2.";
         }
         if (!string.IsNullOrEmpty(update.Restart) && !RestartPolicies.Contains(update.Restart))
         {

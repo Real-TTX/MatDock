@@ -16,6 +16,10 @@ public static class EnvironmentView
             _ => $"{env.Username}@{env.Host}:{env.Port}",
         };
 
+    /// <summary>How many containers run there; "–" while it does not answer (a reading that failed counts none).</summary>
+    public static string Running(DockerEnvironment env, int? count)
+        => count is null || env.Status is EnvironmentStatus.Offline or EnvironmentStatus.Error ? "–" : count.Value.ToString();
+
     /// <summary>The tone of a usage meter (MatUi <c>data-tone</c>): ok below 70 %, warn below 90 %, error above.</summary>
     public static string Tone(double percent) => percent >= 90 ? "error" : percent >= 70 ? "warn" : "ok";
 

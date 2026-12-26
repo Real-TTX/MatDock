@@ -7,6 +7,7 @@ using MatDock.Core.Stacks;
 using MatDock.Core.Templates;
 using MatDock.Web.Api;
 using MatDock.Web.Support;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Caching.Memory;
@@ -78,6 +79,12 @@ public class EditModel : PageModel
     /// <summary>The commit of the repository the last deploy or sync of a Git stack saw.</summary>
     public string? LastCommit { get; private set; }
 
+    /// <summary>The address that redeploys the stack (a CI after a push, the push webhook of a Git repository), or null when it is off.</summary>
+    public string? WebhookUrl { get; private set; }
+
+    /// <summary>The webhook was just switched: its section is open.</summary>
+    [TempData] public bool WebhookChanged { get; set; }
+
     /// <summary>The icon of the compose file's <c>x-matdock</c> block (shown when MatDock has none of its own).</summary>
     public string? ComposeIcon { get; private set; }
 
@@ -101,8 +108,9 @@ public class EditModel : PageModel
         [RegularExpression(@"^[a-z0-9][a-z0-9_-]{0,62}\z", ErrorMessage = "Only lowercase letters, digits, _ and -, must start alphanumeric (max. 63 characters).")]
         public string Name { get; set; } = string.Empty;
 
-        [Range(1, long.MaxValue, ErrorMessage = "Environment is required.")]
-        public long EnvironmentId { get; set; }
+        [Required(ErrorMessage = "Choose an environment.")]
+        [Range(1, long.MaxValue, ErrorMessage = "Choose an environment.")]
+        public long? EnvironmentId { get; set; }
 
         /// <summary>"inline" (compose editor) or "git" (clone a repository).</summary>
         public string Source { get; set; } = "inline";
@@ -184,6 +192,7 @@ public class EditModel : PageModel
 
     public async Task<IActionResult> OnGetAsync(long? id, long? templateId, string? source, string? op)
     {
+        Input.Id = id;
         await LoadListsAsync();
 
         if (id is > 0)
@@ -191,11 +200,9 @@ public class EditModel : PageModel
             var stack = await _stackService.GetAsync(id.Value, HttpContext.RequestAborted);
             if (stack is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("stack");
             }
 
-            ManagedBy = stack.ManagedBy;
-            Overrides = MatDock.Core.Stacks.ImageOverrides.Of(stack);
             Input = new InputModel
             {
                 Id = stack.Id,
@@ -213,10 +220,8 @@ public class EditModel : PageModel
                 Tags = stack.Tags,
                 Icon = stack.Icon,
             };
-            ComposeIcon = MatDock.Core.Apps.AppMetadataParser.FromJson(stack.AppMetaJson)?.Icon;
             Input.SetOptions(DeployOptions.FromJson(stack.DeployOptionsJson));
             Input.SetSync(stack.GitSyncCron);
-            LastCommit = stack.GitLastCommit;
 
             if (!string.IsNullOrEmpty(op) && _operations.Get(op) is { } running)
             {
@@ -229,7 +234,7 @@ public class EditModel : PageModel
             var template = await _templateService.GetAsync(templateId.Value, HttpContext.RequestAborted);
             if (template is null)
             {
-                return RedirectToPage("/Apps/Index");
+                return this.Gone("template", "/Apps/Index");
             }
 
             FromTemplateName = template.Name;
@@ -244,6 +249,13 @@ public class EditModel : PageModel
         else if (string.IsNullOrEmpty(Input.ComposeYaml))
         {
             Input.ComposeYaml = "services:\n  app:\n    image: nginx:alpine\n    restart: unless-stopped\n    ports:\n      - \"8080:80\"\n";
+        }
+
+        if (!IsEdit)
+        {
+            // The environment of the switcher, or the only one there is.
+            var current = EnvSelection.Current(HttpContext);
+            Input.EnvironmentId = Environments.Any(e => e.Id == current) ? current : Environments is [var only] ? only.Id : null;
         }
 
         return Page();
@@ -285,7 +297,7 @@ public class EditModel : PageModel
         }
 
         // The deploy runs in the background; the page follows it in its console.
-        var operation = StackOperations.Deploy(_operations, Input.EnvironmentId, result.Id, Input.Name.Trim(),
+        var operation = StackOperations.Deploy(_operations, Input.EnvironmentId!.Value, result.Id, Input.Name.Trim(),
             new DeployRequest(Input.Options, DeployTrigger.Manual, User.Identity?.Name));
         // What the save said about an image override that the edit made obsolete stays visible.
         const string saved = "Stack saved. ";
@@ -298,23 +310,34 @@ public class EditModel : PageModel
         return RedirectToPage(new { id = result.Id, op = operation.Id });
     }
 
-    /// <summary>Lets compose on the chosen environment check the compose file and the .env, without saving or deploying.</summary>
+    /// <summary>
+    /// Lets compose on the chosen environment check the compose file and the .env, without saving or deploying. The editor asks for JSON and writes the
+    /// answer beside the checks (<c>stack-forms.js</c>); without a script the page comes back with it.
+    /// </summary>
     public async Task<IActionResult> OnPostCheckAsync()
     {
         await LoadListsAsync();
         ModelState.Clear();
-        if (Input.EnvironmentId <= 0 || string.IsNullOrWhiteSpace(Input.ComposeYaml))
+        if (Input.EnvironmentId is not > 0 || string.IsNullOrWhiteSpace(Input.ComposeYaml))
         {
-            StatusMessage = "Choose an environment and enter a compose file to check it.";
-            IsError = true;
-            return Page();
+            return Checked(false, "Choose an environment and enter a compose file to check it.", string.Empty);
         }
 
         // With the stored secrets, so compose resolves the variables as a deploy will.
         var secrets = IsEdit ? (await _stackService.GetAsync(Input.Id!.Value, HttpContext.RequestAborted))?.SecretsJson : null;
-        var (ok, output) = await _stackService.CheckComposeAsync(Input.EnvironmentId, Input.ComposeYaml, Input.EnvContent, secrets, HttpContext.RequestAborted);
-        DeployOutput = output.Trim();
-        StatusMessage = ok ? "Compose accepts the file." : "Compose found a problem.";
+        var (ok, output) = await _stackService.CheckComposeAsync(Input.EnvironmentId.Value, Input.ComposeYaml, Input.EnvContent, secrets, HttpContext.RequestAborted);
+        return Checked(ok, ok ? "Compose accepts the file." : "Compose found a problem.", output.Replace(StackCommands.CheckPassed, string.Empty, StringComparison.Ordinal).Trim());
+    }
+
+    private IActionResult Checked(bool ok, string message, string output)
+    {
+        if (Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            return new JsonResult(new { ok, message, output });
+        }
+
+        DeployOutput = output;
+        StatusMessage = message;
         IsError = !ok;
         return Page();
     }
@@ -347,7 +370,7 @@ public class EditModel : PageModel
         var input = new StackInput
         {
             Name = Input.Name,
-            EnvironmentId = Input.EnvironmentId,
+            EnvironmentId = Input.EnvironmentId!.Value,
             ComposeYaml = isGit ? string.Empty : (Input.ComposeYaml ?? string.Empty),
             EnvContent = Input.EnvContent,
             GitRepoUrl = isGit ? Input.GitRepoUrl : null,
@@ -384,7 +407,7 @@ public class EditModel : PageModel
             if (await _stackService.GetAsync(result.Id, HttpContext.RequestAborted) is { } saved)
             {
                 await _gitSync.ApplyAsync(saved, HttpContext.RequestAborted);
-                // A new tag name joins the catalog (without a colour; System > Tags gives it one).
+                // A new tag name joins the catalog (without a colour; Settings > Tags gives it one).
                 await _tags.EnsureAsync(TagService.Parse(saved.Tags), HttpContext.RequestAborted);
             }
             if (set.Count > 0 || remove.Count > 0)
@@ -544,6 +567,16 @@ public class EditModel : PageModel
         return RedirectToPage("Index");
     }
 
+    /// <summary>Switches the redeploy webhook on with a new secret, or off.</summary>
+    public async Task<IActionResult> OnPostWebhookAsync(long id, bool enabled)
+    {
+        var (ok, _) = await _stackService.SetWebhookAsync(id, enabled, HttpContext.RequestAborted);
+        StatusMessage = !ok ? "Stack not found." : enabled ? "Webhook on: a former address no longer works." : "Webhook off.";
+        IsError = !ok;
+        WebhookChanged = ok;
+        return RedirectToPage(null, null, new { id }, "webhook");
+    }
+
     /// <summary>Syncs a Git stack now (in the background, followed in the console): deploys only when the compose folder changed.</summary>
     public async Task<IActionResult> OnPostSyncNowAsync(long id)
     {
@@ -574,9 +607,14 @@ public class EditModel : PageModel
         SavedRepos = await _gitRepoService.GetAllAsync(HttpContext.RequestAborted);
         Apps = await _templateService.GetAllAsync(HttpContext.RequestAborted);
         TagCatalog = await _tags.GetAllAsync(HttpContext.RequestAborted);
-        if (Input.Id is > 0)
+        // What the page shows of the stored stack besides the form, also when a save or a check comes back with a message.
+        if (Input.Id is > 0 && await _stackService.GetAsync(Input.Id.Value, HttpContext.RequestAborted) is { } stack)
         {
-            ManagedBy = (await _stackService.GetAsync(Input.Id.Value, HttpContext.RequestAborted))?.ManagedBy;
+            ManagedBy = stack.ManagedBy;
+            Overrides = MatDock.Core.Stacks.ImageOverrides.Of(stack);
+            ComposeIcon = MatDock.Core.Apps.AppMetadataParser.FromJson(stack.AppMetaJson)?.Icon;
+            LastCommit = stack.GitLastCommit;
+            WebhookUrl = stack.WebhookToken is { } token ? $"{Request.Scheme}://{Request.Host}/webhooks/stacks/{token}" : null;
         }
     }
 }

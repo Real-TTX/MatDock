@@ -1,0 +1,29 @@
+@page
+@model MatDock.Web.Pages.Stacks.ImageModel
+@{
+    ViewData["Title"] = $"Image of {Model.Service}";
+    ViewData["Width"] = "narrow";
+    var back = $"/Stacks/Update?id={Model.Id}";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", EnvSelection.List(HttpContext, "/Stacks", Model.Stack.EnvironmentId)), (Model.Stack.Name, back) };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <input type="hidden" asp-for="Id" /><input type="hidden" asp-for="Service" />
+            @* For the activity log, which would only have the number. *@
+            <input type="hidden" name="stack" value="@Model.Stack.Name" />
+            <mat-field label="Image" asp-for="Image" required="true" hint="@($"The compose file names {Model.ComposeImage} and stays as it is.")">
+                <input asp-for="Image" class="mat-input mat-mono" required autofocus spellcheck="false" autocomplete="off" />
+            </mat-field>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                @if (Model.Overridden)
+                {
+                    <button type="submit" asp-page-handler="Reset" formnovalidate class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Use the compose file's image</span></button>
+                }
+                <a href="@back" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

@@ -22,6 +22,20 @@ public sealed class ActivityPageFilter : IAsyncPageFilter
     /// <summary>Pages whose POSTs are not actions on the system (sign-in, sign-out, first setup).</summary>
     private static readonly HashSet<string> Skipped = new(StringComparer.OrdinalIgnoreCase) { "/Account/Login", "/Account/Logout", "/Setup" };
 
+    /// <summary>
+    /// Handlers that change nothing: they check, test or fill in a form (some while one types), so a failure of theirs is no failed action.
+    /// </summary>
+    public static readonly IReadOnlySet<(string Page, string Handler)> Harmless = new HashSet<(string, string)>
+    {
+        ("/Environments/Detail", "Test"), ("/Environments/Edit", "Test"), ("/Environments/Edit", "GenerateKey"),
+        ("/GitRepos/Edit", "Test"),
+        ("/Settings/Index", "Test"), ("/Settings/BackupTargetEdit", "Test"), ("/Settings/ChannelEdit", "Test"), ("/Settings/EmailEdit", "Test"),
+        ("/Settings/WebhookEdit", "Test"), ("/Settings/Proxies/Edit", "Test"), ("/Settings/Registries/Edit", "Test"),
+        ("/Stacks/Edit", "Check"), ("/Stacks/Edit", "Lint"), ("/Stacks/Edit", "Fix"), ("/Stacks/Edit", "Logo"),
+        ("/Stacks/Import", "Scan"), ("/Stacks/SyncJobs/Edit", "Scan"), ("/Stacks/Update", "Check"),
+        ("/Updates/Index", "Check"), ("/Updates/Index", "CheckHost"), ("/Updates/Index", "CheckOne"), ("/Updates/Index", "CheckProject"),
+    };
+
     private readonly ILogger<ActivityPageFilter> _logger;
 
     public ActivityPageFilter(ILogger<ActivityPageFilter> logger) => _logger = logger;
@@ -33,7 +47,8 @@ public sealed class ActivityPageFilter : IAsyncPageFilter
         var executed = await next();
         var http = context.HttpContext;
         var page = context.ActionDescriptor.ViewEnginePath;
-        if (!HttpMethods.IsPost(http.Request.Method) || http.User.Identity?.IsAuthenticated != true || Skipped.Contains(page))
+        if (!HttpMethods.IsPost(http.Request.Method) || http.User.Identity?.IsAuthenticated != true || Skipped.Contains(page)
+            || Harmless.Contains((page, context.HandlerMethod?.Name ?? string.Empty)))
         {
             return;
         }
@@ -44,7 +59,7 @@ public sealed class ActivityPageFilter : IAsyncPageFilter
             string? Field(string key) => form is not null && form.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.ToString() : null;
 
             var handler = context.HandlerMethod?.Name;
-            var verb = Field("action") ?? handler;
+            var verb = Field("action") ?? (handler == "Stack" ? Field("verb") : null) ?? handler; // the page of a stack has one handler for its verbs
             var action = Describe(page) + (string.IsNullOrEmpty(verb) ? string.Empty : " · " + verb);
             var target = TargetFields.Select(Field).FirstOrDefault(v => v is not null);
 

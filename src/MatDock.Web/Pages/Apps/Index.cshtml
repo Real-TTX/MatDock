@@ -1,44 +1,30 @@
 @page
 @model MatDock.Web.Pages.Apps.IndexModel
 @{
-    ViewData["Title"] = "Store";
+    ViewData["Title"] = "Templates";
+    var toolbar = new ToolbarModel(HttpContext) { Id = "templates", Noun = "template", Search = Model.Q, FilterList = "#app-grid", Total = Model.Templates.Count, Matching = Model.Templates.Count };
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <div class="mat-list">
     @if (Model.Templates.Count == 0)
     {
         <div class="mat-empty mat-empty--first">
             <div class="mat-empty__icon"><icon name="template" /></div>
-            <p class="mat-empty__title">No apps yet.</p>
-            <a href="/Apps/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New app</span></a>
+            <p class="mat-empty__title">No templates yet.</p>
+            <a href="/Apps/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New template</span></a>
         </div>
     }
     else
     {
-        <div class="mat-toolbar" role="toolbar" aria-label="Store tools">
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" class="mat-input" placeholder="Search apps…" aria-label="Search apps" data-filter-table="#app-grid" autocomplete="off" />
-            </div>
-            <span class="mat-toolbar__spacer"></span>
-            <span class="mat-toolbar__info">@Model.Templates.Count @(Model.Templates.Count == 1 ? "app" : "apps")</span>
-        </div>
-        <div class="mat-gallery md-app-grid" id="app-grid">
+        <partial name="_Toolbar" model="toolbar" />
+        <div id="app-grid">
+        <partial name="_NothingMatches" model="toolbar" />
+        <div class="mat-gallery md-app-grid">
             @foreach (var t in Model.Templates)
             {
-                <article class="mat-card md-app-tile" data-filter-row>@* filterable by the search above *@
+                <article class="mat-card md-app-tile" data-search="@t.Name @t.Category @t.Description">
                     <div class="md-app-tile__head">
                         @if (!string.IsNullOrEmpty(t.IconUrl))
                         {
@@ -63,15 +49,16 @@
                     }
 
                     <div class="mat-actions md-app-tile__actions">
-                        <a class="mat-btn mat-btn--sm mat-btn--primary" href="/Stacks/Edit?templateId=@t.Id" title="Install as stack"><icon name="download" /><span>Install</span></a>
-                        <a class="mat-btn mat-btn--secondary mat-btn--sm" href="/Apps/Edit?id=@t.Id" title="Open"><icon name="edit" /><span>Open</span></a>
+                        <a class="mat-btn mat-btn--sm mat-btn--primary" href="/Stacks/Edit?templateId=@t.Id" title="New stack from this template"><icon name="download" /><span>Install</span></a>
+                        <a class="mat-btn mat-btn--secondary mat-btn--sm" href="/Apps/Edit?id=@t.Id" ><icon name="edit" /><span>Edit</span></a>
                     </div>
                 </article>
             }
         </div>
+        </div>
     }
 
     <div class="mat-actions">
-        <a href="/Apps/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New app</span></a>
+        <a href="/Apps/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New template</span></a>
     </div>
 </div>

@@ -3,53 +3,32 @@
 @{
     ViewData["Title"] = "Volumes";
     var isAdmin = User.IsInRole("Admin");
+    var isAll = Model.EnvId <= 0;
     const string BulkForm = "bulk-volumes";
-    var bulkBar = new BulkBar(BulkForm, [new BulkButton("Remove", "trash", "Delete", Danger: true, Confirm: "Delete the selected volumes and all data in them?")]);
+    var bulkBar = new BulkBar(BulkForm, [new BulkButton("Remove", "trash", "Delete", Danger: true, Title: "Delete {0}?", Noun: "volume", Confirm: "Everything in them goes too. It cannot be undone.")]);
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
-@if (Model.Errors.Count > 0)
-{
-    <div class="mat-alert mat-alert--warning">
-        <icon name="alert" />
-        <div class="mat-alert__body">Unreachable: @string.Join(" · ", Model.Errors.Select(e => $"{e.Environment} ({e.Message})"))</div>
-    </div>
-}
+<partial name="_HostErrors" model="Model.Errors" />
 
 <mat-table data-selectable>
-    <mat-table-toolbar>
-        <form method="get" class="js-autosubmit md-contents">
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search (volume, mountpoint, environment)…" aria-label="Search volumes" />
-            </div>
-            <select id="filter-status" name="Status" class="mat-select mat-w-auto" aria-label="Status">
-                <option value="">All statuses</option>
-                <option value="used" selected="@(Model.Status == "used")">Used</option>
-                <option value="unused" selected="@(Model.Status == "unused")">Unused</option>
-            </select>
-            <span class="mat-toolbar__spacer"></span>
-            <span class="mat-toolbar__info">@Model.Rows.Count volumes</span>
-        </form>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
-        @if (Model.Rows.Count == 0)
+        @if (Model.Toolbar.Total == 0 && Model.Errors.Count > 0)
         {
-            <div class="mat-empty">
+            @* What is there is not known, as the alert above says. *@
+        }
+        else if (Model.Toolbar.Total == 0)
+        {
+            <div class="mat-empty mat-empty--first">
                 <div class="mat-empty__icon"><icon name="volume" /></div>
-                <p>No volumes found.@(Model.Environments.Count == 0 ? " Create an environment first." : "")</p>
+                <p class="mat-empty__title">@(Model.Environments.Count == 0 ? "No environment is enabled." : "No volumes yet.")</p>
+                @if (isAdmin && Model.Environments.Count > 0)
+                {
+                    <a href="/Volumes/Create?EnvId=@Model.EnvId" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New volume</span></a>
+                }
             </div>
         }
         else
@@ -58,17 +37,27 @@
             {
                 <partial name="_BulkBar" model="bulkBar" />
             }
+            <div id="volume-list">
+            <partial name="_NothingMatches" model="Model.Toolbar" />
+            @if (Model.Rows.Count > 0)
+            {
             <div class="mat-table-wrap">
-                <table class="mat-table">
+                <table class="mat-table md-pick-table">
                     <thead>
                         <tr>
                             @if (isAdmin)
                             {
                                 <th class="mat-table__select"><input type="checkbox" data-select-all aria-label="Select all volumes" /></th>
                             }
-                            <th>Environment</th>
-                            <th>Volume</th>
-                            <th>Status</th>
+                            <th>Name</th>
+                            <th>Used by</th>
+                            @if (isAll)
+                            {
+                                <th class="mat-hide-sm">Environment</th>
+                            }
+                            <th class="mat-hide-sm">Type</th>
+                            <th class="mat-num mat-hide-sm">Size</th>
+                            <th class="mat-hide-sm">Created</th>
                             <th><span class="mat-sr-only">Actions</span></th>
                         </tr>
                     </thead>
@@ -76,39 +65,26 @@
                         @foreach (var row in Model.Rows)
                         {
                             var detail = $"/Volumes/Detail?envId={row.Environment.Id}&volume={Uri.EscapeDataString(row.Volume.Name)}";
-                            <tr>
+                            var v = row.Volume;
+                            <tr data-search="@v.Name @row.Kind @row.Environment.Name @string.Join(' ', v.Containers)">
                                 @if (isAdmin)
                                 {
-                                    <td class="mat-table__select"><input type="checkbox" data-select-row name="ids" value="@Bulk.Value(row.Environment.Id, row.Volume.Name)" form="@BulkForm" disabled="@(!row.Unused)" title="@(row.Unused ? null : "In use")" aria-label="Select @row.Volume.Name" /></td>
+                                    <td class="mat-table__select"><input type="checkbox" data-select-row name="ids" value="@Bulk.Value(row.Environment.Id, v.Name)" form="@BulkForm" disabled="@v.InUse" title="@(v.InUse ? "In use" : null)" aria-label="Select @v.Name" /></td>
                                 }
-                                <td class="mat-nowrap" data-label="Environment">@row.Environment.Name</td>
-                                <td class="mat-text-wrap" data-label="Volume">
-                                    <div class="mat-table__name">
-                                        <span>
-                                            <a href="@detail">@row.Volume.Name</a>
-                                            @if (!string.IsNullOrEmpty(row.Volume.Mountpoint))
-                                            {
-                                                <small class="mat-mono">@row.Volume.Mountpoint</small>
-                                            }
-                                        </span>
-                                    </div>
-                                </td>
-                                <td data-label="Status">
-                                    @if (row.Unused)
-                                    {
-                                        <span class="mat-pill mat-pill--plain" title="Not used by any container"><icon name="alert" /> Unused</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="mat-pill mat-pill--ok" title="Mounted by at least one container"><icon name="check-circle" /> Used</span>
-                                    }
-                                </td>
+                                <td class="mat-table__primary mat-text-wrap" data-label="Name"><a href="@detail"><strong>@v.Name</strong></a></td>
+                                <td data-label="Used by"><partial name="_UsedBy" model="(row.Environment.Id, v.Containers)" /></td>
+                                @if (isAll)
+                                {
+                                    <td class="mat-nowrap" data-label="Environment">@row.Environment.Name</td>
+                                }
+                                <td data-label="Type"><span class="mat-tag">@row.Kind</span></td>
+                                <td class="mat-num mat-nowrap" data-label="Size">@Ui.Size(v.SizeBytes)</td>
+                                <td class="mat-nowrap mat-muted mat-hide-sm" data-label="Created">@Ui.Ago(row.CreatedAt)</td>
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
-                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@detail" title="Open" aria-label="Open @row.Volume.Name"><icon name="external" /></a>
                                         @if (isAdmin)
                                         {
-                                            <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Volumes/Files?envId=@row.Environment.Id&volume=@Uri.EscapeDataString(row.Volume.Name)" title="File explorer" aria-label="Files of @row.Volume.Name"><icon name="folder" /></a>
+                                            <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Volumes/Files?envId=@row.Environment.Id&volume=@Uri.EscapeDataString(v.Name)" data-tip="Files" aria-label="Files of @v.Name"><icon name="folder" /></a>
                                         }
                                     </div>
                                 </td>
@@ -117,17 +93,19 @@
                     </tbody>
                 </table>
             </div>
+            }
+            </div>
         }
     </mat-table-body>
 
     <mat-table-actions>
         @if (isAdmin && Model.Environments.Count > 0)
         {
-            <a href="/Volumes/Create" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New volume</span></a>
+            <a href="/Volumes/Create?EnvId=@Model.EnvId" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New volume</span></a>
             <a href="/Environments/Migrate?sourceId=@Model.EnvId" class="mat-btn mat-btn--secondary"><icon name="server" /><span>Migrate</span></a>
             <a href="/Backups" class="mat-btn mat-btn--secondary"><icon name="save" /><span>Backups</span></a>
         }
-        <a href="/Volumes?EnvId=@Model.EnvId&Q=@Uri.EscapeDataString(Model.Q ?? string.Empty)&Refresh=true" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
+        <a href="@Model.Toolbar.UrlWith("Refresh", "true")" class="mat-btn mat-btn--secondary" data-list-link><icon name="refresh" /><span>Refresh</span></a>
         @if (isAdmin && Model.Environments.Count > 0)
         {
             <a href="/Volumes/Prune?env=@Model.EnvId" class="mat-btn mat-btn--secondary mat-btn--end"><icon name="broom" /><span>Prune</span></a>
@@ -136,5 +114,5 @@
 </mat-table>
 @if (isAdmin)
 {
-    <form method="post" asp-page-handler="Bulk" id="@BulkForm"><input type="hidden" name="EnvId" value="@Model.EnvId" /><input type="hidden" name="Q" value="@Model.Q" /><input type="hidden" name="Status" value="@Model.Status" /></form>
+    <form method="post" asp-page-handler="Bulk" id="@BulkForm"></form>
 }

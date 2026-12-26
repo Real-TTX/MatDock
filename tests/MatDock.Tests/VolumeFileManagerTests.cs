@@ -72,7 +72,7 @@ public class VolumeFileManagerTests
     public void A_part_of_a_file_seeks_by_block_and_is_guarded()
     {
         var command = VolumeFileCommands.ReadRange(Head, Image, FileTarget.ForVolume("media"), "films/a'b.mp4", 70000, 1024);
-        Assert.StartsWith(VolumeCommands.PathPrefix + "docker run --rm -v 'media':/data:ro", command);
+        Assert.StartsWith(VolumeCommands.PathPrefix + "docker run --rm --label matdock.helper=1 -v 'media':/data:ro", command);
         Assert.Contains("dd if=", command);
         Assert.Contains("in_root", command);
         Assert.EndsWith(" sh '/data/films/a'\\''b.mp4' 70000 1024", command);
@@ -82,7 +82,7 @@ public class VolumeFileManagerTests
     public void An_appended_part_is_written_never_through_a_link()
     {
         var command = VolumeFileCommands.Append(Head, Image, FileTarget.ForVolume("v"), "up/big.iso");
-        Assert.Contains("docker run --rm -i -v 'v':/data ", command);
+        Assert.Contains("docker run --rm --label matdock.helper=1 -i -v 'v':/data ", command);
         Assert.Contains("[ -L \"$1\" ] && { echo OUTSIDE", command);
         Assert.Contains("cat >> \"$1\"", command);
     }

@@ -33,7 +33,7 @@ public static class DockerErrorMessages
                  + "(a user in the \"docker\" group, or - with rootless Docker - connect as the Docker owner). ";
         }
         else if (lower.Contains("cannot connect to the docker daemon") || lower.Contains("is the docker daemon running")
-                 || lower.Contains("connection refused"))
+                 || lower.Contains("connection refused") || lower.Contains("failed to connect to the docker api"))
         {
             hint = "The Docker daemon is not reachable. Is the Docker service running (possibly a rootless socket)? ";
         }

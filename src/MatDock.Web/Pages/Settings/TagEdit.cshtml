@@ -1,0 +1,27 @@
+@page
+@model MatDock.Web.Pages.Settings.TagEditModel
+@{
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Name, "Tag") : "New tag";
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Tags", "/Settings/Tags") };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body">
+        <form method="post" class="mat-form">
+            <partial name="_ValidationSummary" />
+            <div class="mat-form__grid">
+                <mat-field label="Name" asp-for="Name" required="true">
+                    <input asp-for="Name" class="mat-input" maxlength="32" required placeholder="e.g. production" autocomplete="off" />
+                </mat-field>
+                <mat-field label="Colour" asp-for="Color">
+                    <div class="mat-picker" data-picker="colour"><input asp-for="Color" class="mat-picker__input" /></div>
+                </mat-field>
+            </div>
+            <mat-form-buttons>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
+                <a href="/Settings/Tags" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+            </mat-form-buttons>
+        </form>
+    </div>
+</div>

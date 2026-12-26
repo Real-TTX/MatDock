@@ -42,17 +42,23 @@ public sealed class ActivityLogService
     public Task<int> PruneAsync(DateTime before, CancellationToken ct = default)
         => _db.ActivityEntries.IgnoreQueryFilters().Where(e => e.CreateDate < before).ExecuteDeleteAsync(ct);
 
+    /// <summary>The actions the pages wrote, each once.</summary>
+    public Task<List<string>> PageActionsAsync(CancellationToken ct = default)
+        => _db.ActivityEntries.AsNoTracking().Where(e => e.Source == "ui").Select(e => e.Action).Distinct().ToListAsync(ct);
+
     /// <summary>One page of the log, newest first, optionally filtered by a text (actor, action, target, environment, message)
-    /// and to the failures.</summary>
+    /// and to the failures. <paramref name="orActions"/>: entries of these actions match the text as well (a page shows them in other words).</summary>
     public async Task<(IReadOnlyList<ActivityEntry> Items, int Total)> QueryAsync(string? text, bool failedOnly, int page, int pageSize,
-        CancellationToken ct = default)
+        CancellationToken ct = default, IReadOnlyCollection<string>? orActions = null)
     {
+        orActions ??= [];
         var query = _db.ActivityEntries.AsNoTracking();
         if (!string.IsNullOrWhiteSpace(text))
         {
             var t = text.Trim();
             query = query.Where(e => e.Actor.Contains(t) || e.Action.Contains(t) || (e.Target != null && e.Target.Contains(t))
-                                     || (e.Environment != null && e.Environment.Contains(t)) || (e.Message != null && e.Message.Contains(t)));
+                                     || (e.Environment != null && e.Environment.Contains(t)) || (e.Message != null && e.Message.Contains(t))
+                                     || orActions.Contains(e.Action));
         }
 
         if (failedOnly)

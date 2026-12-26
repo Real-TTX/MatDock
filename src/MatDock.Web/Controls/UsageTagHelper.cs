@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 
 namespace MatDock.Web.Controls;
 
 /// <summary>
 /// RAM and CPU of a container or a stack as two MatUi meters with their value (<c>mat-meter</c>, the width comes from
-/// <c>data-value</c>, no inline style). <c>large</c> is the variant of a tile: taller meters, the RAM as text ("120MiB / 2GiB")
+/// <c>data-value</c>, no inline style). <c>large</c> is the variant of a tile: taller meters, the RAM as text ("120 MiB / 2 GiB")
 /// and always shown; the list variant shows a dash when nothing is known.
 /// <code>&lt;usage mem="@c.MemPercent" cpu="@c.CpuPercent" mem-text="@c.MemUsage" /&gt;</code>
 /// </summary>
@@ -44,13 +45,14 @@ public sealed class UsageTagHelper : TagHelper
             return;
         }
 
+        var memText = Ui.DockerSize(MemText);
         output.TagName = "div";
         output.Attributes.SetAttribute("class", Large ? "md-usage md-usage--lg" : "md-usage");
 
-        var memTitle = MemTitle ?? $"RAM: {(string.IsNullOrEmpty(MemText) ? "n/a" : MemText)}{(Mem is { } mp ? $" ({mp.ToString("0.0", Ci)}%)" : "")}";
-        var cpuTitle = CpuTitle ?? $"CPU: {(Cpu is { } cp ? cp.ToString("0.0", Ci) + "%" : "n/a")}";
+        var memTitle = MemTitle ?? $"RAM: {memText}{(Mem is { } mp ? $" ({mp.ToString("0.0", Ci)}%)" : "")}";
+        var cpuTitle = CpuTitle ?? $"CPU: {(Cpu is { } cp ? cp.ToString("0.0", Ci) + "%" : "–")}";
         var memValue = Large
-            ? (string.IsNullOrEmpty(MemText) ? "–" : MemText)
+            ? memText
             : (Mem is { } m ? Math.Round(m).ToString(Ci) + "%" : "–");
         var cpuValue = Cpu is { } c ? c.ToString("0.0", Ci) + "%" : "–";
 

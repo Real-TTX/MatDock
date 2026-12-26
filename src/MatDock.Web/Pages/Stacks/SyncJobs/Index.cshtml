@@ -17,11 +17,11 @@
 }
 
 <mat-table>
-    <mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
     <mat-table-body>
         @if (Model.Total > 0 && Model.Jobs.Count == 0)
         {
-            <div class="mat-empty"><div class="mat-empty__icon"><icon name="refresh" /></div><p class="mat-empty__title">No sync jobs found.</p></div>
+            <partial name="_NothingMatches" model="Model.Toolbar" />
         }
         else if (Model.Jobs.Count == 0)
         {
@@ -41,7 +41,7 @@
                             <th>Name</th>
                             <th>Repository</th>
                             <th>Triggers</th>
-                            <th class="mat-num">Composes</th>
+                            <th class="mat-num">Stacks</th>
                             <th>Last run</th>
                             <th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th>
                         </tr>
@@ -52,10 +52,7 @@
                             <tr>
                                 <td data-label="Name">
                                     <a href="/Stacks/SyncJobs/Edit?id=@job.Id"><strong>@job.Name</strong></a>
-                                    @if (!job.ScheduleEnabled && !job.WebhookEnabled)
-                                    {
-                                        <span class="mat-tag" title="Only manual 'Sync now'">manual only</span>
-                                    }
+
                                 </td>
                                 <td data-label="Repository">
                                     <div class="mat-table__name">
@@ -75,16 +72,16 @@
                                     }
                                     @if (job.WebhookEnabled)
                                     {
-                                        <span class="mat-tag" title="Webhook trigger">webhook</span>
+                                        <span class="mat-tag">Webhook</span>
                                     }
                                     @if (!job.ScheduleEnabled && !job.WebhookEnabled)
                                     {
-                                        <span class="mat-muted">manual</span>
+                                        <span class="mat-muted">Manual</span>
                                     }
                                 </td>
-                                <td data-label="Composes" class="mat-num">@(Model.Counts.TryGetValue(job.Id, out var c) ? c : 0)</td>
+                                <td data-label="Stacks" class="mat-num">@(Model.Counts.TryGetValue(job.Id, out var c) ? c : 0)</td>
                                 <td data-label="Last run">
-                                    <span class="mat-nowrap">@(job.LastRunAt?.ToString("yyyy-MM-dd HH:mm") ?? "–")</span>
+                                    <span class="mat-nowrap">@Ui.Ago(job.LastRunAt)</span>
                                     @if (!string.IsNullOrEmpty(job.LastStatus))
                                     {
                                         <small class="mat-muted mat-d-block">@job.LastStatus</small>
@@ -92,9 +89,9 @@
                                 </td>
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
-                                        <form method="post" asp-page-handler="Run" data-confirm="Run sync '@job.Name' now?">
-                                            <input type="hidden" name="id" value="@job.Id" />
-                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Sync now" aria-label="Sync now"><icon name="refresh" /></button>
+                                        <form method="post" asp-page-handler="Run" data-confirm-title="Run @job.Name now?" data-confirm="Its stacks are fetched from Git and deployed." data-confirm-ok="Run now">
+                                            <input type="hidden" name="id" value="@job.Id" /><input type="hidden" name="target" value="@job.Name" />
+                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Sync now" aria-label="Sync @job.Name now"><icon name="refresh" /></button>
                                         </form>
                                     </div>
                                 </td>

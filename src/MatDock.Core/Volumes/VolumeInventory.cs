@@ -57,7 +57,8 @@ public sealed class VolumeInventory
     }
 
     /// <summary>Every volume with the containers that mount it; <paramref name="sizes"/> asks Docker for the sizes too (it reads the disk).</summary>
-    public async Task<IReadOnlyList<VolumeInfo>> ListAsync(DockerEnvironment env, bool sizes, CancellationToken ct = default)
+    /// <param name="helpers">False for the pages: without the containers MatDock itself runs for a moment (<see cref="HelperContainers"/>).</param>
+    public async Task<IReadOnlyList<VolumeInfo>> ListAsync(DockerEnvironment env, bool sizes, CancellationToken ct = default, bool helpers = true)
     {
         var (head, client) = await ConnectAsync(env, ct);
         using (client)
@@ -69,7 +70,7 @@ public sealed class VolumeInventory
             }
 
             var mounts = await RunAsync(client, VolumeCommands.ContainerMounts(head), ct, TimeSpan.FromSeconds(30));
-            var users = mounts.ExitStatus == 0 ? VolumeShares.ParseMounts(mounts.StdOut) : new Dictionary<string, List<string>>();
+            var users = mounts.ExitStatus == 0 ? VolumeShares.ParseMounts(helpers ? mounts.StdOut : HelperContainers.Split(mounts.StdOut).Others) : new Dictionary<string, List<string>>();
 
             var sizeOf = new Dictionary<string, long?>(StringComparer.Ordinal);
             if (sizes)

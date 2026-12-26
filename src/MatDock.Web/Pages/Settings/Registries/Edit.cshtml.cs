@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Registries;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -48,7 +49,7 @@ public class EditModel : PageModel
             var r = await _service.GetAsync(id.Value, HttpContext.RequestAborted);
             if (r is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("registry");
             }
 
             Input = new InputModel

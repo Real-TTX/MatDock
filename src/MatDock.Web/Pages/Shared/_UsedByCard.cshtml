@@ -1,0 +1,27 @@
+@model (long EnvId, IReadOnlyList<MatDock.Core.Containers.DockerContainer> Containers, string Noun)
+@* "Used by" of a detail page: the containers with their stack and state. *@
+<section class="mat-card">
+    <div class="mat-card__head"><icon name="box" /><h2 class="mat-card__title">Used by</h2><span class="mat-badge">@Model.Containers.Count</span></div>
+    @if (Model.Containers.Count == 0)
+    {
+        <div class="mat-empty"><p>No container uses this @Model.Noun.</p></div>
+    }
+    else
+    {
+        <div class="mat-table-wrap">
+            <table class="mat-table">
+                <thead><tr><th>Container</th><th>Stack</th><th>Status</th></tr></thead>
+                <tbody>
+                    @foreach (var c in Model.Containers)
+                    {
+                        <tr>
+                            <td class="mat-table__primary" data-label="Container"><a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a></td>
+                            <td data-label="Stack">@(c.Project ?? "–")</td>
+                            <td data-label="Status"><container-status state="@c.State" status="@c.Status" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

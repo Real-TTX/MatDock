@@ -2,18 +2,28 @@
 @model MatDock.Web.Pages.GitCredentials.IndexModel
 @{
     ViewData["Title"] = "Git credentials";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings") };
 }
 
 <partial name="_SystemTabs" />
+<partial name="_GitTabs" />
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar><partial name="_ListToolbar" model="Model.Toolbar" /></mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
     <mat-table-body>
-    @if (Model.Credentials.Count == 0)
+    @if (Model.Total == 0)
     {
-        <div class="mat-empty"><div class="mat-empty__icon"><icon name="key" /></div><p class="mat-empty__title">@(Model.Total == 0 ? "No git credentials yet." : "No git credentials found.")</p></div>
+        <div class="mat-empty mat-empty--first">
+            <div class="mat-empty__icon"><icon name="key" /></div>
+            <p class="mat-empty__title">No credentials yet.</p>
+            <a href="/GitCredentials/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New git credential</span></a>
+        </div>
+    }
+    else if (Model.Credentials.Count == 0)
+    {
+        <partial name="_NothingMatches" model="Model.Toolbar" />
     }
     else
     {

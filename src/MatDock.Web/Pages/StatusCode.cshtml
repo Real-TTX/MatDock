@@ -1,0 +1,8 @@
+@page "/StatusCode/{code:int?}"
+@model MatDock.Web.Pages.StatusCodeModel
+@{
+    ViewData["Title"] = Model.Card.Title;
+    Layout = "_Bare";
+}
+
+<partial name="_ErrorCard" model="Model.Card" />

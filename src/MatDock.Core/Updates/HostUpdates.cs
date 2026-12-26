@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using MatDock.Core.Docker;
 using MatDock.Core.Volumes;
 
 namespace MatDock.Core.Updates;
@@ -214,7 +215,7 @@ public static partial class HostUpdateCommands
     {
         EnsureImage(helperImage);
         return VolumeCommands.PathPrefix + dockerHead
-               + " run --rm --log-driver none --network host"
+               + " " + HelperContainers.Run + " --log-driver none --network host"
                + " -v /:/host:ro -v /var/lib/apt/lists:/host/var/lib/apt/lists -v /var/cache/apt:/host/var/cache/apt --tmpfs /host/tmp"
                + $" -e REFRESH={(refresh ? "1" : "0")} "
                + VolumeFileCommands.ShellQuote(helperImage) + " chroot /host /bin/sh -c " + VolumeFileCommands.ShellQuote(CheckScript);
@@ -267,7 +268,7 @@ public static partial class HostUpdateCommands
             "apt-get " + aptArguments + $"; }} >{log}.log 2>&1; echo $? >{log}.exit";
 
         return VolumeCommands.PathPrefix + dockerHead
-               + " run --rm --log-driver none --privileged --pid=host "
+               + " " + HelperContainers.Run + " --log-driver none --privileged --pid=host "
                + VolumeFileCommands.ShellQuote(helperImage)
                + $" nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit {unit} /bin/sh -c "
                + VolumeFileCommands.ShellQuote(script);
@@ -285,7 +286,7 @@ public static partial class HostUpdateCommands
         EnsureImage(helperImage);
         var unit = $"matdock-host-reboot-{Guid.NewGuid():N}"[..32];
         return VolumeCommands.PathPrefix + dockerHead
-               + " run --rm --log-driver none --privileged --pid=host "
+               + " " + HelperContainers.Run + " --log-driver none --privileged --pid=host "
                + VolumeFileCommands.ShellQuote(helperImage)
                + $" nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit {unit} --on-active={RebootDelaySeconds}s /bin/systemctl reboot";
     }
@@ -298,7 +299,7 @@ public static partial class HostUpdateCommands
         var log = $"/host{LogDirectory}/{unit}";
         var inner = $"[ -f {log}.exit ] && echo \"exit|$(cat {log}.exit)\"; [ -f {log}.log ] && tail -n {Math.Clamp(tailLines, 1, 5000)} {log}.log; exit 0";
         return VolumeCommands.PathPrefix + dockerHead
-               + " run --rm --log-driver none -v /var/log:/host/var/log:ro "
+               + " " + HelperContainers.Run + " --log-driver none -v /var/log:/host/var/log:ro "
                + VolumeFileCommands.ShellQuote(helperImage) + " sh -c " + VolumeFileCommands.ShellQuote(inner);
     }
 

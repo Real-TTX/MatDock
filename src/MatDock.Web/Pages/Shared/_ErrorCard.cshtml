@@ -1,0 +1,21 @@
+@model MatDock.Web.Support.ErrorCard
+@* The card of the sign-in page (SHELL-11) for everything that has no page: not found, no permission, an error. *@
+<div class="mat-auth__card">
+    <div class="mat-auth__brand">
+        @Ui.Logo("lg")
+        <span class="mat-pill mat-pill--plain"><icon name="@Model.Icon" />@Model.Pill</span>
+        <h1>@Model.Title</h1>
+        <p class="mat-muted">@Model.Text</p>
+    </div>
+    <div class="mat-stack mat-stack--sm">
+        @if (Model.RetryUrl is not null)
+        {
+            <a href="@Model.RetryUrl" class="mat-btn mat-btn--primary mat-btn--block"><icon name="refresh" /><span>Try again</span></a>
+        }
+        <a href="/" class="mat-btn @(Model.RetryUrl is null ? "mat-btn--primary" : "mat-btn--secondary") mat-btn--block"><icon name="home" /><span>Back to the dashboard</span></a>
+    </div>
+    @if (Model.RequestId is not null)
+    {
+        <p class="mat-small mat-muted mat-text-center">Request <span class="mat-mono mat-text-break">@Model.RequestId</span></p>
+    }
+</div>

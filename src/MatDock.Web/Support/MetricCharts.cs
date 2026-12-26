@@ -6,7 +6,7 @@ namespace MatDock.Web.Support;
 /// <summary>The charts of the readings of a host or a container over a range (<c>_MetricCharts</c>); <see cref="Link"/> is the page with <c>range=</c>.</summary>
 public sealed record MetricCharts(IReadOnlyList<MetricPoint> Points, string Range, Func<string, string> Link, bool Host)
 {
-    public sealed record Series(string Label, string Css, IReadOnlyList<double> Values, string Now, string Avg, string Max);
+    public sealed record Series(string Label, string Css, IReadOnlyList<double> Values, string Last, string Avg, string Max);
 
     public IReadOnlyList<Series> All()
     {
@@ -21,7 +21,7 @@ public sealed record MetricCharts(IReadOnlyList<MetricPoint> Points, string Rang
 
     private static Series Of(string label, string css, IReadOnlyList<double> values)
     {
-        string P(double v) => v.ToString("0.#", CultureInfo.InvariantCulture) + " %";
+        string P(double v) => v.ToString("0.#", CultureInfo.InvariantCulture) + "%";
         return values.Count == 0
             ? new Series(label, css, values, "–", "–", "–")
             : new Series(label, css, values, P(values[^1]), P(values.Average()), P(values.Max()));

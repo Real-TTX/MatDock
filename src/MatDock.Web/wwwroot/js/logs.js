@@ -1,6 +1,5 @@
-/* MatDock live log viewer — streams `docker logs -f` over a WebSocket with
-   live filter, search (highlight + prev/next), follow (auto-scroll), pause/resume,
-   wrap, clear and download. Vanilla JS, no dependencies. */
+/* MatDock live log viewer: streams `docker logs -f` over a WebSocket, with search, pause, wrap, times and download.
+   Every line comes with its time, so a stream that comes back goes on after the last line it showed. */
 (function () {
     "use strict";
 
@@ -8,34 +7,39 @@
     if (!root) { return; }
 
     var MAX_LINES = 5000;
-    var envId = root.dataset.envid;
-    var container = root.dataset.container || "";
-    var stack = root.dataset.stack || "";
+    var AT_END = 40;                  // px from the end that still count as "at the end"
+    var RETRY = [1, 2, 5, 10];        // seconds until the next try
+    var AT_ONCE = 2000;               // ms: a stream that is over sooner is one of a container that does not run
+    var STEADY = 5000;                // ms: a stream that holds this long after a break is back
+    // "web-1  | 2026-12-25T22:35:01.123456789Z text": the service (stacks only), the time of Docker, the line.
+    var LINE = /^([\w.-]+\s*\| ?)?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) ?/;
 
     var $ = function (sel) { return root.querySelector(sel); };
     var linesEl = $("[data-log-lines]");
     var paneEl = $("[data-log-pane]");
-    var statusEl = $("[data-log-status]");
+    var emptyEl = $("[data-log-empty]");
+    var newestBtn = $("[data-log-newest]");
     var liveBtn = $("[data-log-live]");
     var liveLabel = $("[data-log-live-label]");
-    var followBtn = $("[data-log-follow]");
-    var filterInput = $("[data-log-filter]");
     var searchInput = $("[data-log-search]");
+    var onlyBox = $("[data-log-only]");
+    var foundEl = $("[data-log-found]");
     var matchesEl = $("[data-log-matches]");
+    var tailSelect = $("[data-log-tail]");
+    var timesItem = $("[data-log-timestamps]");
+    var wrapItem = $("[data-log-wrap]");
 
     var state = {
-        ws: null, live: true, follow: true, wrap: false, timestamps: false,
-        tail: parseInt(root.dataset.tail, 10) || 200,
-        filter: "", search: "",
-        lines: [], pending: "", decoder: new TextDecoder("utf-8"),
-        firstConnect: true, matches: [], matchIdx: -1
+        ws: null, timer: 0, tries: 0, follow: true, search: "",
+        lines: [], pending: "", decoder: null,
+        last: "", seen: {},           // the time of the newest line, over all and per service
+        matches: [], matchIdx: -1
     };
 
-    /* ---------- helpers ---------- */
+    /* ---------- lines ---------- */
     function esc(s) { return s.replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
 
     function highlight(raw, term) {
-        if (!term) { return esc(raw); }
         var out = "", low = raw.toLowerCase(), t = term.toLowerCase(), i = 0, j;
         while ((j = low.indexOf(t, i)) >= 0) {
             out += esc(raw.slice(i, j)) + "<mark>" + esc(raw.slice(j, j + t.length)) + "</mark>";
@@ -44,59 +48,63 @@
         return out + esc(raw.slice(i));
     }
 
-    function status(text, cls) {
-        statusEl.textContent = text;
-        statusEl.className = "md-log__status" + (cls ? " " + cls : "");
-    }
+    function on(item) { return item.getAttribute("aria-checked") === "true"; }
+    function textOf(line) { return line.service + (on(timesItem) && line.time ? line.time + " " : "") + line.text; }
 
-    function atBottom() { return paneEl.scrollHeight - paneEl.scrollTop - paneEl.clientHeight < 24; }
-    function scrollToBottom() { paneEl.scrollTop = paneEl.scrollHeight; }
-
-    /* ---------- line rendering ---------- */
-    function renderLine(el) {
-        var raw = el._raw;
-        el.hidden = state.filter && raw.toLowerCase().indexOf(state.filter) === -1;
-        if (!el.hidden && state.search) { el.innerHTML = highlight(raw, state.search); }
-        else { el.textContent = raw; }
+    function renderLine(line) {
+        var raw = textOf(line);
+        var hit = !state.search || raw.toLowerCase().indexOf(state.search.toLowerCase()) >= 0;
+        line.el.hidden = onlyBox.checked && !hit;
+        if (state.search && hit) { line.el.innerHTML = highlight(raw, state.search); }
+        else { line.el.textContent = raw; }
     }
 
     function pushLine(raw) {
-        var el = document.createElement("div");
-        el.className = "md-log__line";
-        el._raw = raw;
-        renderLine(el);
-        linesEl.appendChild(el);
-        state.lines.push(el);
-        if (state.lines.length > MAX_LINES) {
-            var old = state.lines.shift();
-            if (old) { old.remove(); }
+        var m = LINE.exec(raw);
+        var line = { service: (m && m[1]) || "", time: m ? m[2] : "", text: m ? raw.slice(m[0].length) : raw, el: document.createElement("div") };
+        if (line.time) {
+            // A stream that goes on starts with lines that are here already.
+            if (line.time <= (state.resumed[line.service] || "")) { return; }
+            state.seen[line.service] = line.time;
+            if (line.time > state.last) { state.last = line.time; }
+        } else if (state.lines.length && state.lines[state.lines.length - 1].text === line.text) {
+            return; // the same message of MatDock at every try
         }
+        line.el.className = "md-log__line";
+        renderLine(line);
+        linesEl.appendChild(line.el);
+        state.lines.push(line);
+        if (state.lines.length > MAX_LINES) { state.lines.shift().el.remove(); }
     }
 
-    function refreshAll() {
-        for (var i = 0; i < state.lines.length; i++) { renderLine(state.lines[i]); }
+    function refresh() {
+        state.lines.forEach(renderLine);
         rebuildMatches();
+        emptyEl.hidden = state.lines.length > 0;
+        if (state.follow) { toEnd(); }
     }
 
     function clearLines() {
         state.lines = [];
         linesEl.textContent = "";
-        state.matches = [];
         state.matchIdx = -1;
-        matchesEl.textContent = "";
+        follow(true);
+        refresh();
     }
 
-    /* ---------- search navigation ---------- */
+    /* ---------- search ---------- */
     function rebuildMatches() {
         state.matches = Array.prototype.slice.call(linesEl.querySelectorAll("mark"));
-        if (!state.search) { matchesEl.textContent = ""; state.matchIdx = -1; return; }
-        matchesEl.textContent = state.matches.length + (state.matches.length === 1 ? " match" : " matches");
-        if (state.matchIdx >= state.matches.length) { state.matchIdx = state.matches.length - 1; }
+        foundEl.hidden = !state.search;
+        state.matchIdx = Math.min(state.matchIdx, state.matches.length - 1);
+        matchesEl.textContent = state.matchIdx >= 0 ? (state.matchIdx + 1) + "/" + state.matches.length
+            : state.matches.length + (state.matches.length === 1 ? " match" : " matches");
     }
 
     function gotoMatch(delta) {
         if (!state.matches.length) { return; }
-        state.matchIdx = (state.matchIdx + delta + state.matches.length) % state.matches.length;
+        state.matchIdx = state.matchIdx < 0 ? (delta > 0 ? 0 : state.matches.length - 1)
+            : (state.matchIdx + delta + state.matches.length) % state.matches.length;
         state.matches.forEach(function (m) { m.classList.remove("is-current"); });
         var m = state.matches[state.matchIdx];
         m.classList.add("is-current");
@@ -104,145 +112,128 @@
         matchesEl.textContent = (state.matchIdx + 1) + "/" + state.matches.length;
     }
 
-    /* ---------- websocket ---------- */
-    function connect(resume) {
-        closeWs();
-        var proto = location.protocol === "https:" ? "wss:" : "ws:";
-        var t = resume ? 0 : state.tail;
-        var url = proto + "//" + location.host + "/logs/ws?envId=" + encodeURIComponent(envId) +
-            (container ? "&container=" + encodeURIComponent(container) : "&stack=" + encodeURIComponent(stack)) +
-            "&tail=" + t + (state.timestamps ? "&timestamps=1" : "");
-        status("Connecting…");
+    /* ---------- follow: whoever stands at the end stays at the end ---------- */
+    function follow(yes) { state.follow = yes; newestBtn.hidden = yes; }
+    function toEnd() { paneEl.scrollTop = paneEl.scrollHeight; }
+    paneEl.addEventListener("scroll", function () { follow(paneEl.scrollHeight - paneEl.scrollTop - paneEl.clientHeight <= AT_END); });
+    newestBtn.addEventListener("click", function () { follow(true); toEnd(); paneEl.focus({ preventScroll: true }); });
+    window.addEventListener("resize", function () { if (state.follow) { toEnd(); } });
+
+    /* ---------- the stream; its state stands in the one button ---------- */
+    var HINT = { live: "Pause", paused: "Go on", retry: "Connect now", ended: "The container has stopped. Connect again" };
+    function show(name, label) {
+        state.name = name;
+        liveLabel.textContent = label;
+        liveBtn.title = HINT[name] || "";
+        liveBtn.setAttribute("aria-pressed", String(name === "live" || name === "connect"));
+        liveBtn.classList.toggle("is-live", name === "live");
+    }
+
+    function stop() {
+        clearTimeout(state.timer);
+        var ws = state.ws;
+        state.ws = null; // its onclose is not ours any more
+        if (ws) { try { ws.close(); } catch (e) { /* it is closed already */ } }
+    }
+
+    function connect() {
+        stop();
+        var url = (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + "/logs/ws?envId=" + encodeURIComponent(root.dataset.envid) +
+            (root.dataset.container ? "&container=" + encodeURIComponent(root.dataset.container) : "&stack=" + encodeURIComponent(root.dataset.stack)) +
+            "&timestamps=1" + (state.last ? "&tail=" + MAX_LINES + "&since=" + encodeURIComponent(state.last) : "&tail=" + tailSelect.value);
+        state.resumed = Object.assign({}, state.seen);
+        state.pending = "";
+        state.decoder = new TextDecoder("utf-8");
+        var opened = Date.now();
         var ws = new WebSocket(url);
         ws.binaryType = "arraybuffer";
         state.ws = ws;
-        ws.onopen = function () { status("● Live", "is-live"); };
+        ws.onopen = function () { if (ws === state.ws && !state.tries) { show("live", "Live"); } };
         ws.onmessage = function (e) {
-            var bytes = typeof e.data === "string" ? new TextEncoder().encode(e.data) : new Uint8Array(e.data);
-            handleData(bytes);
+            if (ws !== state.ws) { return; }
+            handleData(new Uint8Array(e.data));
         };
-        ws.onclose = function () { if (state.live) { status("Disconnected", "is-error"); } };
-        ws.onerror = function () { status("Connection error", "is-error"); };
+        ws.onclose = function (e) {
+            if (ws !== state.ws) { return; }
+            // A container that has just stopped may be restarting, so it gets its tries first.
+            if (e.reason === "ended" && (state.tries ? state.tries >= RETRY.length : Date.now() - opened < AT_ONCE)) {
+                state.tries = 0;
+                show("ended", "Ended");
+                return;
+            }
+            show("retry", "Reconnecting…");
+            state.timer = setTimeout(connect, RETRY[Math.min(state.tries, RETRY.length - 1)] * 1000);
+            state.tries++;
+        };
+        // After a break the button says "Live" once the stream has held for a moment, or brought something.
+        if (state.tries) { state.timer = setTimeout(alive, STEADY); }
     }
 
-    function closeWs() {
-        if (state.ws) { try { state.ws.close(); } catch (e) { } state.ws = null; }
+    function alive() {
+        if (!state.ws || state.ws.readyState !== WebSocket.OPEN) { return; }
+        clearTimeout(state.timer);
+        state.tries = 0;
+        show("live", "Live");
     }
 
     function handleData(bytes) {
         state.pending += state.decoder.decode(bytes, { stream: true });
-        var idx;
-        var appended = false;
-        while ((idx = state.pending.indexOf("\n")) >= 0) {
-            var line = state.pending.slice(0, idx).replace(/\r$/, "");
-            state.pending = state.pending.slice(idx + 1);
-            pushLine(line);
-            appended = true;
-        }
-        if (appended) {
-            if (state.search) { rebuildMatches(); }
-            if (state.follow) { scrollToBottom(); }
-        }
-    }
-
-    /* ---------- UI wiring ---------- */
-    function setLiveUI(on) {
-        liveBtn.classList.toggle("is-live", on);
-        liveLabel.textContent = on ? "Live" : "Paused";
-        liveBtn.title = on ? "Pause live stream" : "Resume live stream";
+        var parts = state.pending.split("\n");
+        state.pending = parts.pop();
+        if (!parts.length) { return; }
+        var before = state.last;
+        parts.forEach(function (raw) { pushLine(raw.replace(/\r$/, "")); });
+        emptyEl.hidden = state.lines.length > 0;
+        if (state.last !== before && state.name === "retry") { alive(); }
+        if (state.search) { rebuildMatches(); }
+        if (state.follow) { toEnd(); }
     }
 
     liveBtn.addEventListener("click", function () {
-        state.live = !state.live;
-        setLiveUI(state.live);
-        if (state.live) { connect(!state.firstConnect); }
-        else { closeWs(); status("Paused"); }
+        if (state.name === "live" || state.name === "connect") { stop(); show("paused", "Paused"); return; }
+        state.tries = 0;
+        show("connect", "Connecting…");
+        connect();
     });
 
-    followBtn.addEventListener("click", function () {
-        state.follow = !state.follow;
-        followBtn.classList.toggle("is-active", state.follow);
-        if (state.follow) { scrollToBottom(); }
-    });
-
-    // Scrolling up with the wheel pauses follow; scrolling back to the bottom re-arms it.
-    paneEl.addEventListener("wheel", function (e) {
-        if (e.deltaY < 0 && state.follow) { state.follow = false; followBtn.classList.remove("is-active"); }
-    });
-    paneEl.addEventListener("scroll", function () {
-        if (!state.follow && atBottom()) { state.follow = true; followBtn.classList.add("is-active"); }
-    });
-
-    root.querySelectorAll("[data-log-tail]").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-            state.tail = parseInt(btn.dataset.logTail, 10) || 200;
-            root.querySelectorAll("[data-log-tail]").forEach(function (b) { b.classList.remove("is-active"); b.setAttribute("aria-pressed", "false"); });
-            btn.classList.add("is-active"); btn.setAttribute("aria-pressed", "true");
-            clearLines();
-            state.live = true; setLiveUI(true);
-            connect(false);
-        });
-    });
-
-    var timesBtn = $("[data-log-timestamps]");
-    if (timesBtn) {
-        timesBtn.addEventListener("click", function () {
-            state.timestamps = !state.timestamps;
-            timesBtn.classList.toggle("is-active", state.timestamps);
-            clearLines();
-            state.live = true; setLiveUI(true);
-            connect(false);
-        });
-    }
-
-    var filterTimer;
-    filterInput.addEventListener("input", function () {
-        clearTimeout(filterTimer);
-        filterTimer = setTimeout(function () {
-            state.filter = filterInput.value.trim().toLowerCase();
-            refreshAll();
-            if (state.follow) { scrollToBottom(); }
-        }, 150);
+    /* ---------- tools ---------- */
+    tailSelect.addEventListener("change", function () {
+        state.last = ""; state.seen = {}; state.tries = 0;
+        clearLines();
+        show("connect", "Connecting…");
+        connect();
     });
 
     var searchTimer;
     searchInput.addEventListener("input", function () {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(function () {
-            state.search = searchInput.value.trim();
-            state.matchIdx = -1;
-            refreshAll();
-            if (state.matches.length) { gotoMatch(1); }
-        }, 150);
+        searchTimer = setTimeout(function () { state.search = searchInput.value.trim(); state.matchIdx = -1; refresh(); }, 150);
     });
     searchInput.addEventListener("keydown", function (e) {
         if (e.key === "Enter") { e.preventDefault(); gotoMatch(e.shiftKey ? -1 : 1); }
     });
+    onlyBox.addEventListener("change", refresh);
     $("[data-log-next]").addEventListener("click", function () { gotoMatch(1); });
     $("[data-log-prev]").addEventListener("click", function () { gotoMatch(-1); });
 
-    $("[data-log-wrap]").addEventListener("click", function () {
-        state.wrap = !state.wrap;
-        paneEl.classList.toggle("is-wrap", state.wrap);
-        this.classList.toggle("is-active", state.wrap);
-    });
-
+    function wrap(yes) { wrapItem.setAttribute("aria-checked", String(yes)); paneEl.classList.toggle("is-wrap", yes); }
+    wrapItem.addEventListener("click", function () { wrap(!on(wrapItem)); if (state.follow) { toEnd(); } });
+    timesItem.addEventListener("click", function () { timesItem.setAttribute("aria-checked", String(!on(timesItem))); refresh(); });
     $("[data-log-clear]").addEventListener("click", clearLines);
 
     $("[data-log-download]").addEventListener("click", function () {
-        var text = state.lines.map(function (el) { return el._raw; }).join("\n");
-        var blob = new Blob([text], { type: "text/plain" });
         var a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = (container || "container") + ".log";
+        a.href = URL.createObjectURL(new Blob([state.lines.map(textOf).join("\n") + "\n"], { type: "text/plain" }));
+        a.download = root.dataset.name + ".log";
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
 
-    window.addEventListener("beforeunload", closeWs);
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("pageshow", function (e) { if (e.persisted && state.name !== "paused") { connect(); } });
 
     /* ---------- start ---------- */
-    setLiveUI(true);
-    connect(false);
-    state.firstConnect = false;
+    wrap(window.matchMedia("(max-width: 720px)").matches); // sideways scrolling is no way to read on a phone
+    show("connect", "Connecting…");
+    connect();
 })();

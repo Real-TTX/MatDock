@@ -149,6 +149,156 @@ public sealed class BackupReliabilityTests : IDisposable
         Assert.Empty(await Db.BackupSteps.ToListAsync());
     }
 
+    /// <summary>The file of a backup of the stack with these volumes in its compose file.</summary>
+    private async Task<string> BackUpWithAsync(string volumes, string web = "")
+    {
+        Db.Stacks.Add(new Stack { Name = "shop", EnvironmentId = _envId, ComposeYaml = $"services:\n  web:\n    image: shop:1\n{web}volumes:\n{volumes}" });
+        await Db.SaveChangesAsync();
+        var file = (await Bundles.GetBundleAsync(await BackUpAsync()))!.ManifestFileName;
+        Ran.Clear();
+        return file;
+    }
+
+    [Fact]
+    public async Task A_copy_under_another_name_gets_volumes_of_its_own()
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true, volumesOnly: true);
+
+        Assert.True(ok, message);
+        Assert.Contains(Ran, c => c.Contains("shop2_db", StringComparison.Ordinal));
+        Assert.Contains(Ran, c => c.Contains("shop2_files", StringComparison.Ordinal));
+        Assert.DoesNotContain(Ran, c => c.Contains("shop_db", StringComparison.Ordinal) || c.Contains("shop_files", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_copy_never_replaces_a_volume_it_shares_with_the_original()
+    {
+        _more = c => c.Contains(".Mounts", StringComparison.Ordinal) && c.Contains(Web, StringComparison.Ordinal) ? Mount("photos") : null;
+        var file = await BackUpWithAsync("  db:\n  photos: {external: true}\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true);
+
+        Assert.False(ok);
+        Assert.Contains("'photos'", message);
+        Assert.Contains("Nothing was changed.", message);
+        Assert.Empty(Ran);
+    }
+
+    [Theory]
+    [InlineData("  db: {name: shop_db}\n  files:\n", "'db'")]
+    [InlineData("  db:\n  files: {external: true, name: shop_files}\n", "'files'")]
+    [InlineData("  db:\n  files:\n  cache: {name: shared_cache}\n", "'cache'")] // not in the backup, but mounted by the copy too
+    [InlineData("  db: {driver_opts: {type: cifs, device: //nas/shop}}\n  files:\n", "'db'")]
+    [InlineData("  db:\n", "'shop_files'")] // nothing in the file says where the copy would look for it
+    public async Task A_copy_that_would_share_a_volume_with_the_original_is_refused(string volumes, string named)
+    {
+        var file = await BackUpWithAsync(volumes);
+
+        foreach (var overwrite in new[] { true, false })
+        {
+            var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: overwrite);
+
+            Assert.False(ok);
+            Assert.Contains(named, message);
+            Assert.EndsWith("Nothing was changed.", message);
+        }
+
+        Assert.Empty(Ran);
+    }
+
+    [Theory]
+    [InlineData("/srv/app:/data", false)]
+    [InlineData("/srv/app:/data:ro", true)]
+    [InlineData("./app:/data", true)]
+    public async Task A_copy_that_would_write_to_a_folder_of_the_original_is_refused(string mount, bool possible)
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n", $"    volumes: [\"{mount}\"]\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true, volumesOnly: true);
+
+        Assert.True(ok == possible, message);
+        if (!possible)
+        {
+            Assert.Equal("A copy would write to the same place on the host, '/srv/app'. Restore the backup as 'shop'. Nothing was changed.", message);
+            Assert.Empty(Ran);
+        }
+    }
+
+    [Fact]
+    public async Task A_volume_without_a_name_does_not_stop_a_copy_and_is_said()
+    {
+        var nameless = new string('a', 64);
+        _more = c => c.Contains(".Mounts", StringComparison.Ordinal) && c.Contains(Web, StringComparison.Ordinal) ? Mount(nameless) : null;
+        var file = await BackUpWithAsync("  db:\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true);
+
+        Assert.True(ok, message);
+        Assert.StartsWith("Restored 1 volume(s);", message);
+        Assert.EndsWith("Not restored: 1 volume(s) without a name.", message);
+        Assert.DoesNotContain(Ran, c => c.Contains(nameless, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_copy_whose_container_name_is_taken_is_refused_before_anything_changes()
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n", "    container_name: shop-web-1\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: false);
+
+        Assert.False(ok);
+        Assert.Equal("The compose file names a container 'shop-web-1', and box has one already. Restore the backup as 'shop'. Nothing was changed.", message);
+        Assert.DoesNotContain(Ran, c => !c.Contains(" ps ", StringComparison.Ordinal)); // it only looked
+        Assert.Single(await Db.Stacks.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_deploy_that_fails_after_a_restore_says_why()
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n");
+        _more = c => c.Contains(" up -d", StringComparison.Ordinal) ? " Network shop2_default  Creating\nError response from daemon: port is already allocated" : null;
+        _app.Hosts.PartlyFails = c => c.Contains(" up -d", StringComparison.Ordinal) ? "exit status 1" : null;
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true);
+
+        Assert.False(ok);
+        Assert.Equal("Restored 2 volume(s); deploy failed: Error response from daemon: port is already allocated.", message);
+    }
+
+    [Fact]
+    public async Task A_copy_does_not_take_the_name_of_an_app_that_is_there()
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n");
+        _app.Hosts.Containers.Add(JsonSerializer.Serialize(new { ID = "cccccccccccc", Names = "shop2-db-1", Image = "x", State = "exited", Status = "Exited (0) 1 hour ago", Labels = "com.docker.compose.project=shop2" }));
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, "shop2", overwriteVolumes: true);
+
+        Assert.False(ok);
+        Assert.Equal("A stack named 'shop2' already exists on box. Choose another name. Nothing was changed.", message);
+        Assert.DoesNotContain(Ran, c => !c.Contains(" ps ", StringComparison.Ordinal)); // it only looked
+
+        // A host that does not say what is there gets no copy.
+        _app.Hosts.Fails = _ => true;
+        await Assert.ThrowsAnyAsync<Exception>(() => Bundles.RestoreBundleAsync(null, file, _env, "shop3", overwriteVolumes: true));
+        Assert.DoesNotContain(Ran, c => !c.Contains(" ps ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("R2B-Big")]
+    [InlineData("a b")]
+    public async Task A_name_that_no_stack_can_have_is_refused_before_anything_changes(string name)
+    {
+        var file = await BackUpWithAsync("  db:\n  files:\n");
+
+        var (ok, message) = await Bundles.RestoreBundleAsync(null, file, _env, name, overwriteVolumes: false);
+
+        Assert.False(ok);
+        Assert.Contains($"Invalid stack name '{name}'", message);
+        Assert.Empty(Ran);
+    }
+
     [Fact]
     public async Task A_restore_that_fails_at_the_second_volume_puts_both_back_and_starts_the_app()
     {

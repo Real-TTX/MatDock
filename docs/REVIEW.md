@@ -38,8 +38,8 @@ both WebSockets, the constant-time API key, secrets never rendered back, `return
   shortened or removed (implementation talk such as "compose pull + up -d", tar/SSH/busybox boxes, repeated hints);
   status messages name the container instead of its id.
 - Page patterns (MatDesign): "New …" below every list (Stacks had it twice), *Delete* on the edit pages in the order
-  Save, Back, space, Delete, *Back* instead of *Cancel*, no Back duplicated in the header, System tabs on all System
-  pages, empty states where there were none (Apps, Update, filtered Stacks, Schedules, System lists).
+  Save, Back, space, Delete, *Back* instead of *Cancel*, no Back duplicated in the header, one row of tabs on the lists
+  of the settings (not on their edit pages, which have the breadcrumb), empty states where there were none (Apps, Update, filtered Stacks, Schedules, System lists).
 - 105 static inline styles became classes; the inline scripts of the Containers page and the menu went to `matdock.js`.
 - Dead code removed: the old backup and sync schedulers (not registered since the Schedules run everything),
   `BackupScheduleService`, its runner and input, `SyncJobService.RunDueAsync`.
@@ -76,7 +76,7 @@ The dynamic inline styles (gauge widths) and the own stylesheet are gone since t
 | Local users, roles | ✅ | Three roles (Admin, User, Viewer), enforced; a user or viewer can be limited to some environments (section 8) |
 | OIDC | ✅ | Through MatIdentity; any other OIDC provider is not wanted — MatIdentity is the family's identity |
 | 2FA | — | Not in MatDock: MatIdentity does it for every Mat app; the local sign-in is the fallback (throttled) |
-| Activity/audit log across environments | ✅ | System → Activity |
+| Activity/audit log across environments | ✅ | Administration → Activity |
 
 ## 3. Plan for what is still missing
 
@@ -127,7 +127,7 @@ build without warnings. Migrations: `AddActivityLog`, `AddEnvironmentHostKey`, `
 | Step | What | Where |
 |---|---|---|
 | 1 | MatUi 0.2.0 copied from MatDesign (`matui.css`, `matui.js`, `matui.boot.js`, `matui-icons.svg`; CODE-03); `scripts/update-matui.ps1` fetches a newer one. `data-app="matdock"` gives the registry's accent `#1d78be` (also the theme colour and the manifest); Docker blue is gone | `wwwroot/matui`, `Support/Toolkit.cs`, `Support/Ui.cs` |
-| 2 | The shell: `mat-nav` with groups (Dashboard, Environments, Apps · Docker · Operations · Administration), the environment as a switcher menu, the user menu with *Profile* and *Sign out* last, the three-state theme button, breadcrumb and top-bar actions; the layout renders the page heading (`Title`, `Heading`, `Sub`, `Crumbs`). Sign-in, setup and error pages are `mat-auth` cards (`_Bare`) | `_Layout`, `_Head`, `_Bare` |
+| 2 | The shell: `mat-nav` with groups (Dashboard, Environments, Apps · Docker · Operations · Administration), the environment as a switcher menu, the user menu with *Account* and *Sign out* last, the three-state theme button, breadcrumb and top-bar actions; the layout renders the page heading (`Title`, `Heading`, `Sub`, `Crumbs`). Sign-in, setup and error pages are `mat-auth` cards (`_Bare`) | `_Layout`, `_Head`, `_Bare` |
 | 3 | The helpers render MatUi markup: `<mat-table>` → `mat-list` with `mat-toolbar`, `mat-table-wrap`, `mat-pager`, `mat-actions`; `<mat-field>` → field with `mat-error`; `<mat-form-buttons>` → `mat-btn-row`; tabs, pills, the validation summary | `Controls/`, `_ValidationSummary` |
 | 4 | Every page on MatUi components: cards, alerts, pills/tags, stats, empty states, `mat-kv`, meters with `data-value` instead of inline widths, `data-label` on every table cell, toasts for “done”; the inline scripts moved to files (`stack-forms.js`) | all pages |
 | 5 | Dialogs from the toolkit: `data-confirm` and `MatUi.prompt` (file explorer); dependent fields with `data-show-if`; MatDock's own theme, confirm and dependent-field code is gone from `matdock.js` | `matdock.js` |
@@ -136,6 +136,50 @@ build without warnings. Migrations: `AddActivityLog`, `AddEnvironmentHostKey`, `
 
 Behaviour notes: “done” messages are toasts now; hidden dependent fields are not posted (a sync job keeps its cron when its schedule is switched
 off); the offline page uses the toolkit too. `/api/v1` and `/api` are unchanged.
+
+What every page shares (tests: `UiWordsTests`, `PageMarkupTests`, `EnvViewTests`, `ErrorPageTests`, `ListToolbarTests`):
+
+- **One word per state:** `StatusView` names every state and its colour, `<status-pill>` draws it. A stack or container that was stopped is grey, not red.
+- **One spelling:** `Ui.Size` (23 MiB), `Ui.Ago` (4 min ago; after a week the date; the full time as tooltip), `ToUserStamp` (2026-12-25 14:03), `Ui.Count` (2 stacks).
+- **The environment of the menu** changes only there. A link to a list of one environment (`?EnvId=`) shows it once: the list says *Only office* and its search
+  and actions stay with it (`EnvSelection`, `EnvViewFormTagHelper`).
+- **One toolbar:** `ToolbarModel` draws search, Filter and Sort (dialogs), the count and the view of every list; the address holds them, and after an action
+  the list comes back as it was (`ListReturnFilter`). A list that is in the page completely is searched while typing.
+- **Lists on a phone** are cards: the name opens the record; a table with ticks has the class `md-pick-table`.
+- **Dead ends are pages:** an unknown address, a refused form and an error show a card with a way back and keep their status; the APIs answer as before
+  (`PageRequests`). A link to something deleted leads to its list, which says so (`this.Gone(…)`).
+- **Buttons with words** stand below the list or the form; the head of a page has icons at most.
+- **A question before something happens** names it (*Stop gitea?*), says in one sentence what follows and has a button with the verb; red when something goes away.
+  On a selection it counts (*Delete 3 images?*). `UiTests` refuse a `data-confirm` without `data-confirm-title` and `data-confirm-ok`.
+- **Long work is an operation:** restore, migrate, clean up, update and deploy run on their own (`OperationRegistry`), so leaving the page stops nothing; the page
+  shows the run (`?op=`).
+- **Create and edit have a page of their own**, also tags, API keys, e-mail and the webhook.
+
+Where to look first (tests: `AttentionListTests`, `EventViewTests`, `BackupPagesTests`, `ActivityViewTests`):
+
+- **Dashboard:** *Needs attention* collects what needs somebody (offline hosts, failed deploys, backups and schedules, crashed containers), worst first, each with
+  the way to it. Stopped stacks are one grey line at the end, and so are single stopped, paused and never started containers, so whatever makes a stack *Partial*
+  is said. One that ended by a stop signal (143, 130), or with exit code 0 and the restart policy `always` or `unless-stopped`, was stopped
+  (`DockerContainer.WasStopped`); any other with exit code 0 did its work and is not mentioned. A stack of which nothing runs but something is paused is *Paused*,
+  not stopped (`StackHome.IsPaused`), and offers Unpause. Of a host that does not answer no figure is shown: `–`, never 0.
+- **Events** are sentences; the containers MatDock starts for its own work (`HelperContainers`) and routine events are left out until *Show all*. Docker keeps only its
+  last 256 events, so MatDock keeps the important ones of a day (`HostEvents`, in memory) and says from when on it knows them instead of "nothing happened". A day is known only when
+  Docker still has an event from before it; how many it answers with says nothing. Whether it answered at all is its exit code, never a list of words.
+- **A host that does not answer** is one line above every list (`_HostErrors`): *office does not answer: …*, never an empty list.
+- **Environment:** status, load, what runs there, disk usage; the engine's own details are folded. *Clean up* is a page of its own (admins only). A host that does
+  not answer says so and offers the test.
+- **Backups:** the last one, the next run, failures and the stacks without one; the volumes of a stack stand under it. A backup of a host that is gone asks where to
+  restore it, it does not take the first one. The question before a restore names what is replaced; for another name or environment nothing is ticked. A stack
+  backup goes back into its own stack; from a file it can become a second one, with volumes of its own. That is refused before anything changes when the
+  compose file has a volume a copy would share (`name:`, `external`, a device, a volume plugin; `ComposeVolumes`), a service writes to a folder of the host outside the stack, or an app of that name or a container
+  with a fixed `container_name` is there, managed or not. A volume without a name is left out of a copy, and the result says so.
+- **Copying a stack** on its own host follows the same rule: with data the two would share it is not deployed, and the message names the place.
+- **Paused:** a deploy goes on with the paused containers of the stack first, as Docker starts none of them. *Stopped* in the list of the stacks is what the
+  dashboard counts; *Not deployed* and *Unknown* are filters of their own.
+- **Files** are never overwritten by a move, a copy or a new one: the answer is *Already exists.*
+- **Schedules** tick volumes and stacks; a name that is gone stays ticked and is marked. A new backup schedule keeps 14.
+- **Activity** is in words (`ActivityView`), the route is in the tooltip and stays what is stored. Checks and tests that change nothing are not recorded.
+- **Notifications:** what to report, and where to. A page says so when nothing is sent anywhere.
 
 ## 6. Against Portainer
 
@@ -154,13 +198,13 @@ compose-first use (homelab or small business), not at Portainer's orchestration/
 | Container pause/unpause and kill | ✅ | next to start/stop/restart, by state |
 | Container create/run from a form | ✅ | *New container* (image, name, ports, env, volumes, restart policy, network); a one-off, not managed: a stack is the way for anything that should stay |
 | Compose stacks, editor, env, git deploy, webhooks | ✅ | beats Portainer: highlighted YAML + `.env`, `compose config` check, SSH git |
-| App templates / one-click apps | ✅ | the Store, plus *Adopt* for a discovered stack |
+| App templates / one-click apps | ✅ | *Templates*, plus *Adopt* for a discovered stack |
 | Images: list, prune, layers | ✅ | + update tracking, rollback, Trivy CVE scan |
-| Image pull | ✅ | *Pull* onto the selected environment |
+| Image pull | ✅ | *Pull image* onto an environment, in the background |
 | Image import-export, tag, push | ✅ | save as a .tar.gz, load, tag, push to a registry (signed in); build stays open (it belongs in CI) |
 | Volumes: list, create, remove, browse, backup | ✅ | browser + migration + backup — beyond Portainer |
 | Networks: list, detail, remove, prune, map | ✅ | + a network map per environment |
-| Network create, connect/disconnect a container | ✅ | create (bridge/macvlan/ipvlan, internal); connect/disconnect on the detail page |
+| Network create, connect/disconnect a container | ✅ | create (bridge/macvlan/ipvlan, internal); connect (own page) and disconnect from the detail page |
 | Registries: credentials + browse | ✅ | |
 | Users/roles | ◐ | Admin, User, Viewer (read only), enforced; teams and per-object RBAC not wanted (homelab/small team) |
 | Per-environment rights | ✅ | a user is limited to chosen environments, enforced in one place (section 8) |
@@ -313,7 +357,7 @@ external secret stores (1Password, Vault …), dashboard tile layouts, translati
 | Convert local ↔ Git | ✅ (the source of an existing stack can be switched; the compose of the last deploy stays) | editor |
 | Adopt untracked stacks, scan a folder | ✅ scan a host folder, import several; relative paths keep pointing to the original folder | `Stacks/Import`, `ComposeRelocate` |
 | Stack icons (icons, selfh.st logos, upload) | ✅ | `StackIcons`, `AppLogos` |
-| Tags (catalog, labels, filter) | ✅ catalog with colours, `matdock.tags` / `dockhand.tags`, filter in the stack list | `TagService`, System → Tags |
+| Tags (catalog, labels, filter) | ✅ catalog with colours, `matdock.tags` / `dockhand.tags`, filter in the stack list | `TagService`, Settings → Tags |
 | Minimum image age, newer-version detection | ✅ minimum age per update rule (first seen); versions were there | `UpdatePolicy.MinAgeHours` |
 | Block updates with vulnerabilities | ✅ the new image is scanned by its exact reference before the pull | `UpdateAutomation.GateAsync` |
 | Per-container tag filters (incl. WUD labels), release notes | ✅ | `UpdateLabels` |

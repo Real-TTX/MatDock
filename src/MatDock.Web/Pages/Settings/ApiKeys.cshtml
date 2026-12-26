@@ -3,68 +3,62 @@
 @using MatDock.Core.Entities
 @{
     ViewData["Title"] = "API keys";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings") };
 }
 
 <partial name="_SystemTabs" />
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
-<div class="mat-stack md-narrow">
-    @if (Model.NewKey is { } key)
-    {
-        <div class="mat-alert mat-alert--success" role="status">
-            <icon name="key" />
-            <div class="mat-alert__body mat-stack">
-                <strong>Copy the key now: it is not shown again.</strong>
-                <div class="md-image-form">
-                    <input class="mat-input mat-mono md-image-input" value="@key" readonly aria-label="The new key" id="new-key" />
-                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-copy="#new-key" title="Copy" aria-label="Copy the key"><icon name="copy" /></button>
-                </div>
-            </div>
-        </div>
-    }
-
+<div class="md-narrow">
     <mat-table>
         <mat-table-body>
             @if (Model.Keys.Count == 0)
             {
-                <div class="mat-empty"><div class="mat-empty__icon"><icon name="key" /></div><p class="mat-empty__title">No keys</p></div>
+                <div class="mat-empty"><div class="mat-empty__icon"><icon name="key" /></div><p class="mat-empty__title">No API keys yet.</p></div>
             }
             else
             {
                 <div class="mat-table-wrap">
                     <table class="mat-table">
-                        <thead><tr><th>Name</th><th>Key</th><th>May</th><th>Last used</th><th>Expires</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                        <thead><tr><th>Name</th><th>Key</th><th>Rights</th><th>Last used</th><th>Expires</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
                         <tbody>
                             @foreach (var k in Model.Keys)
                             {
                                 var expired = k.ExpiresAt <= DateTime.UtcNow;
+                                var (rights, tone, tip) = k.Scope switch
+                                {
+                                    ApiKeyScope.Full => ("Everything", "mat-pill--warn", null),
+                                    ApiKeyScope.Bridge => ("Bridge", "mat-pill--error", "Another MatDock runs Docker commands on the environments here"),
+                                    ApiKeyScope.Device => ("App", "mat-pill--error", "An app a person signed in (ThixDock) opens the Docker API of the environments as that person"),
+                                    _ => ("Read", "mat-pill--plain", (string?)null),
+                                };
                                 <tr>
-                                    <td data-label="Name">
+                                    <td class="mat-table__primary" data-label="Name">
                                         @k.Name
                                         @if (k.UserId is { } owner)
                                         {
-                                            <br /><small class="mat-muted">connected by @(Model.Owners.TryGetValue(owner, out var ownerName) ? ownerName : "a removed user")</small>
+                                            <small class="mat-muted">connected by @(Model.Owners.TryGetValue(owner, out var ownerName) ? ownerName : "a removed user")</small>
                                         }
                                     </td>
                                     <td data-label="Key" class="mat-mono mat-muted">@k.Prefix…</td>
-                                    <td data-label="May"><span class="mat-pill @(k.Scope switch { ApiKeyScope.Full => "mat-pill--warn", ApiKeyScope.Bridge or ApiKeyScope.Device => "mat-pill--error", _ => "mat-pill--plain" })" title="@(k.Scope switch { ApiKeyScope.Bridge => "Another MatDock runs Docker commands on the environments here", ApiKeyScope.Device => "An app a person signed in (ThixDock) opens the Docker API of the environments as that person", _ => null })">@(k.Scope switch { ApiKeyScope.Full => "Everything", ApiKeyScope.Bridge => "Bridge", ApiKeyScope.Device => "App", _ => "Read" })</span></td>
-                                    <td data-label="Last used" class="mat-nowrap">@(k.LastUsedAt?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</td>
+                                    <td data-label="Rights"><span class="mat-pill @tone" title="@tip">@rights</span></td>
+                                    <td data-label="Last used" class="mat-nowrap">@Ui.Ago(k.LastUsedAt)</td>
                                     <td data-label="Expires" class="mat-nowrap">
                                         @if (k.ExpiresAt is { } e)
                                         {
-                                            <span class="@(expired ? "mat-pill mat-pill--error" : string.Empty)">@e.ToUserTime().ToString("dd.MM.yyyy")</span>
+                                            <span class="@(expired ? "mat-pill mat-pill--error" : string.Empty)">@e.ToUserDate()</span>
                                         }
                                         else
                                         {
-                                            <span class="mat-muted">never</span>
+                                            <span class="mat-muted">Never</span>
                                         }
                                     </td>
                                     <td class="mat-table__cell-actions">
                                         <div class="mat-table__actions">
-                                            <form method="post" asp-page-handler="Revoke" data-confirm="Revoke the key '@k.Name'? What uses it loses access at once.">
-                                                <input type="hidden" name="id" value="@k.Id" />
-                                                <button type="submit" class="mat-btn mat-btn--danger mat-btn--icon mat-btn--sm" title="Revoke" aria-label="Revoke @k.Name"><icon name="trash" /></button>
+                                            <form method="post" asp-page-handler="Revoke" data-confirm="What uses it loses access at once." data-confirm-title="Delete API key @k.Name?" data-confirm-ok="Delete" data-confirm-danger>
+                                                <input type="hidden" name="id" value="@k.Id" /><input type="hidden" name="target" value="@k.Name" />
+                                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Delete" aria-label="Delete @k.Name"><icon name="trash" /></button>
                                             </form>
                                         </div>
                                     </td>
@@ -75,32 +69,9 @@
                 </div>
             }
         </mat-table-body>
+        <mat-table-actions>
+            <a href="/Settings/ApiKeyEdit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New API key</span></a>
+            <a href="/api/v1/openapi.json" class="mat-btn mat-btn--ghost"><icon name="book" /><span>API description</span></a>
+        </mat-table-actions>
     </mat-table>
-
-    <section class="mat-card">
-        <div class="mat-card__head"><icon name="plus" /><h2 class="mat-card__title">New key</h2></div>
-        <div class="mat-card__body">
-            <form method="post" asp-page-handler="Create" class="mat-form">
-                <p class="mat-hint">For /api/v1 (<a href="/api/v1/openapi.json">description</a>), /metrics and the MCP server /mcp (an AI client such as Claude Code; a read key gets only the tools that change nothing): as the header X-Api-Key or as Authorization: Bearer.@(Model.HasEngineKey ? " The engine key of the configuration works as well." : string.Empty)</p>
-                <div class="mat-form__grid">
-                    <mat-field label="Name" for-id="key-name">
-                        <input id="key-name" name="name" class="mat-input" maxlength="100" required placeholder="e.g. Prometheus" autocomplete="off" />
-                    </mat-field>
-                    <mat-field label="May" for-id="key-scope">
-                        <select id="key-scope" name="scope" class="mat-select">
-                            <option value="Read">Read (GET only)</option>
-                            <option value="Full">Everything</option>
-                            <option value="Bridge">Bridge (another MatDock runs Docker commands here)</option>
-                        </select>
-                    </mat-field>
-                    <mat-field label="Expires after days" for-id="key-days" hint="Empty = never.">
-                        <input id="key-days" name="days" type="number" min="1" max="3650" class="mat-input" />
-                    </mat-field>
-                </div>
-                <mat-form-buttons>
-                    <button type="submit" class="mat-btn mat-btn--primary"><icon name="key" /><span>Make key</span></button>
-                </mat-form-buttons>
-            </form>
-        </div>
-    </section>
 </div>

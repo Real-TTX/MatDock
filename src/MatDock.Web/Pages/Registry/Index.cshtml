@@ -9,7 +9,8 @@
 {
     <div class="mat-empty mat-empty--framed">
         <div class="mat-empty__icon"><icon name="registry" /></div>
-        <p>No registry configured. Add one under <a href="/Settings/Registries">System → Registries</a>.</p>
+        <p class="mat-empty__title">No registries yet.</p>
+        <a href="/Settings/Registries/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New registry</span></a>
     </div>
     return;
 }
@@ -34,7 +35,7 @@
         <div class="mat-card__body mat-stack">
             <form method="get" class="mat-form">
                 <input type="hidden" name="ConnId" value="@Model.Selected.Id" />
-                <mat-field label="Open a repository by name" for-id="repo-name" hint="e.g. library/nginx or myorg/app — needed for registries without a catalog (Docker Hub)">
+                <mat-field label="Open a repository by name" for-id="repo-name" hint="For registries that list none, like Docker Hub.">
                     <div class="mat-input-group">
                         <input id="repo-name" name="Repo" value="@Model.Repo" class="mat-input mat-mono" placeholder="library/nginx" />
                         <button type="submit" class="mat-btn mat-btn--secondary"><icon name="search" /><span>Tags</span></button>
@@ -48,13 +49,12 @@
             }
             else if (Model.Catalog is not null)
             {
-                <div class="mat-row">
-                    <div class="mat-input-icon mat-toolbar__search">
-                        <icon name="search" />
-                        <input type="search" class="mat-input" placeholder="Filter repositories…" aria-label="Filter repositories" data-filter-table="#repo-list" />
-                    </div>
-                    <span class="mat-hint">@Model.Catalog.Repositories.Count repositories</span>
-                </div>
+                var toolbar = new ToolbarModel(HttpContext)
+                {
+                    Id = "repos", Noun = "repository", Nouns = "repositories", FilterList = "#repo-list",
+                    Total = Model.Catalog.Repositories.Count, Matching = Model.Catalog.Repositories.Count,
+                };
+                <partial name="_Toolbar" model="toolbar" />
                 @if (Model.Catalog.Repositories.Count == 0)
                 {
                     <div class="mat-empty"><div class="mat-empty__icon"><icon name="box" /></div><p>No repositories reported by this registry.</p></div>
@@ -62,11 +62,12 @@
                 else
                 {
                     <div id="repo-list" class="md-repo-list">
+                        <partial name="_NothingMatches" model="toolbar" />
                         @foreach (var repo in Model.Catalog.Repositories)
                         {
                             var current = string.Equals(Model.Repo, repo, StringComparison.Ordinal);
                             <a class="md-repo-list__item @(current ? "is-active" : "")" aria-current="@(current ? "true" : null)"
-                               data-filter-row href="/Registry?ConnId=@Model.Selected.Id&Repo=@Uri.EscapeDataString(repo)">
+                               data-search="@repo" href="/Registry?ConnId=@Model.Selected.Id&Repo=@Uri.EscapeDataString(repo)">
                                 <icon name="box" /><span class="mat-mono">@repo</span>
                             </a>
                         }
@@ -79,7 +80,7 @@
     @if (Model.Tags is not null)
     {
         <section class="mat-card">
-            <div class="mat-card__head"><icon name="layers" /><h2 class="mat-card__title">Tags — <span class="mat-mono">@Model.Tags.Repository</span></h2></div>
+            <div class="mat-card__head"><icon name="layers" /><h2 class="mat-card__title">Tags of <span class="mat-mono">@Model.Tags.Repository</span></h2></div>
             @if (Model.Tags.Error is not null)
             {
                 <div class="mat-card__body">
@@ -111,6 +112,6 @@
     }
 }
 
-@section Actions {
-    <a href="/Settings/Registries" class="mat-btn mat-btn--secondary"><icon name="settings" /><span>Registries</span></a>
-}
+<div class="mat-actions">
+    <a href="/Settings/Registries" class="mat-btn mat-btn--secondary"><icon name="settings" /><span>Manage registries</span></a>
+</div>

@@ -1,25 +1,36 @@
 @page
 @model MatDock.Web.Pages.Settings.IndexModel
 @{
-    ViewData["Title"] = "System";
-    ViewData["Heading"] = Model.IsBackupTab ? "Backup targets" : "System";
+    ViewData["Title"] = Model.IsBackupTab ? "Backup targets" : "Settings";
+    if (Model.IsBackupTab)
+    {
+        ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backups", "/Backups") };
+    }
 }
 
-<partial name="_SystemTabs" />
+<partial name="@(Model.IsBackupTab ? "_BackupTabs" : "_SystemTabs")" />
 
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 @if (!Model.IsBackupTab)
 {
-    <div class="mat-card">
-        <div class="mat-card__head"><icon name="whale" /><span class="mat-card__title">MatDock</span></div>
-        <div class="mat-card__body">
-            <dl class="mat-kv">
-                <dt>Version</dt><dd class="mat-mono">@AppVersion.Informational</dd>
-                <dt>Local backup path</dt><dd class="mat-mono">@Model.LocalPath</dd>
-            </dl>
-        </div>
-    </div>
+    <ul class="mat-itemlist mat-itemlist--inset md-narrow">
+        @foreach (var area in Model.Areas)
+        {
+            <li class="mat-item">
+                <a class="mat-item__main" href="@area.Href">
+                    <span class="mat-item__lead"><icon name="@area.Icon" /></span>
+                    <span class="mat-item__body"><span class="mat-item__title">@area.Name</span></span>
+                    <span class="mat-item__end">@area.Value @if (area.AtUtc is { } at) { @Ui.Ago(at) } <icon name="chevron-right" /></span>
+                </a>
+            </li>
+        }
+    </ul>
+
+    <dl class="mat-kv md-narrow">
+        <dt>Version</dt><dd><a class="mat-mono" href="/About">@AppVersion.Informational</a></dd>
+        <dt>Backup folder</dt><dd class="mat-mono">@Model.LocalPath</dd>
+    </dl>
 }
 else
 {
@@ -32,13 +43,13 @@ else
                     </thead>
                     <tbody>
                         <tr>
-                            <td data-label="Name"><strong>Local (MatDock)</strong></td>
+                            <td class="mat-table__primary" data-label="Name"><a href="/Backups/Targets">Local (MatDock)</a></td>
                             <td data-label="Type">Local</td>
                             <td class="mat-mono mat-text-break" data-label="Details">@Model.LocalPath</td>
                             <td data-label="Default">
                                 @if (Model.LocalIsDefault)
                                 {
-                                    <span class="mat-pill mat-pill--ok"><icon name="check-circle" /><span>Default</span></span>
+                                    <span class="mat-pill mat-pill--info">Default</span>
                                 }
                                 else
                                 {
@@ -47,7 +58,9 @@ else
                                     </form>
                                 }
                             </td>
-                            <td></td>
+                            <td class="mat-table__cell-actions">
+                                <div class="mat-table__actions"><a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups/Targets" data-tip="Archives" aria-label="The archives on this MatDock"><icon name="archive" /></a></div>
+                            </td>
                         </tr>
                         @foreach (var t in Model.Targets)
                         {
@@ -61,13 +74,13 @@ else
                                 _ => "",
                             };
                             <tr>
-                                <td data-label="Name"><a href="/Settings/BackupTargetEdit?id=@t.Id"><strong>@t.Name</strong></a> <managed-badge value="@t.ManagedBy" /></td>
+                                <td class="mat-table__primary" data-label="Name"><a href="/Settings/BackupTargetEdit?id=@t.Id">@t.Name</a> <managed-badge value="@t.ManagedBy" /></td>
                                 <td data-label="Type">@t.Type</td>
                                 <td class="mat-mono mat-text-break" data-label="Details">@details</td>
                                 <td data-label="Default">
                                     @if (t.IsDefault)
                                     {
-                                        <span class="mat-pill mat-pill--ok"><icon name="check-circle" /><span>Default</span></span>
+                                        <span class="mat-pill mat-pill--info">Default</span>
                                     }
                                     else
                                     {
@@ -79,11 +92,11 @@ else
                                 </td>
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
+                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups/Targets?targetId=@t.Id" data-tip="Archives" aria-label="The archives on @t.Name"><icon name="archive" /></a>
                                         <form method="post" asp-page-handler="Test">
                                             <input type="hidden" name="id" value="@t.Id" />
-                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Test the connection" aria-label="Test the connection"><icon name="plug" /></button>
+                                            <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Test connection" aria-label="Test the connection to @t.Name"><icon name="plug" /></button>
                                         </form>
-                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Settings/BackupTargetEdit?id=@t.Id" title="Edit" aria-label="Edit"><icon name="edit" /></a>
                                     </div>
                                 </td>
                             </tr>

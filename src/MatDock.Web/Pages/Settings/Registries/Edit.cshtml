@@ -1,12 +1,10 @@
 @page
 @model MatDock.Web.Pages.Settings.Registries.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit registry" : "New registry";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Registry") : "New registry";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Registries", "/Settings/Registries") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Registries", "/Settings/Registries") };
 }
-
-<partial name="_SystemTabs" />
 
 @if (Model.TestMessage is not null)
 {
@@ -26,20 +24,20 @@
             </mat-field>
 
             <div class="mat-form__grid">
-                <mat-field label="Host" asp-for="Input.Host" hint="Bare host[:port], e.g. ghcr.io, registry.example.com:5000 or docker.io">
+                <mat-field label="Host" asp-for="Input.Host" hint="Without https://, with the port if it has one.">
                     <input asp-for="Input.Host" class="mat-input" placeholder="ghcr.io" />
                 </mat-field>
                 <mat-field label="Username" asp-for="Input.Username">
                     <input asp-for="Input.Username" class="mat-input" autocomplete="off" placeholder="user or org" />
                 </mat-field>
-                <mat-field label="Token / password" asp-for="Input.Token" hint="@(Model.IsEdit ? "Leave blank to keep the stored token" : "A PAT/token is recommended over a password")">
+                <mat-field label="Token or password" asp-for="Input.Token" hint="@(Model.IsEdit ? "Leave blank to keep the stored one." : "Better an access token than a password.")">
                     <input asp-for="Input.Token" type="password" class="mat-input" autocomplete="new-password" />
                 </mat-field>
             </div>
 
             <label class="mat-check">
                 <input asp-for="Input.Insecure" type="checkbox" />
-                <span>Insecure (HTTP)</span>
+                <span>Without encryption (HTTP)</span>
             </label>
             <label class="mat-check">
                 <input asp-for="Input.Enabled" type="checkbox" />
@@ -49,17 +47,17 @@
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 <button type="submit" asp-page-handler="Test" class="mat-btn mat-btn--secondary" formnovalidate><icon name="plug" /><span>Test connection</span></button>
-                <a href="/Settings/Registries" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Settings/Registries" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete registry '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="MatDock can no longer pull private images from it." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

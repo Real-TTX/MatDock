@@ -25,6 +25,14 @@ public sealed class RoleAccessTests(MatDockFactory site) : IClassFixture<MatDock
     [InlineData("/Backups")]
     [InlineData("/Backups/Targets")]
     [InlineData("/Backups/Restore?id=1")]
+    [InlineData("/Backups/Restore?bundle=1")]
+    [InlineData("/Backups?handler=Download&id=1")]
+    [InlineData("/Backups?handler=DownloadBundle&id=1")]
+    [InlineData("/Environments/Cleanup?id=1")]
+    [InlineData("/Settings/ApiKeyEdit")]
+    [InlineData("/Settings/TagEdit")]
+    [InlineData("/Settings/EmailEdit")]
+    [InlineData("/Settings/WebhookEdit")]
     [InlineData("/Stacks")]
     [InlineData("/Updates")]
     [InlineData("/Updates/Rules?scope=Global")]
@@ -118,6 +126,12 @@ public sealed class LiveRegionTests(MatDockFactory site) : IClassFixture<MatDock
         if (path.Contains("{env}", StringComparison.Ordinal))
         {
             path = path.Replace("{env}", site.AddLocalEnvironment("live" + Guid.NewGuid().ToString("N")[..6]).ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+
+        if (id == "live-containers" && site.Hosts.Containers.Count == 0)
+        {
+            site.Hosts.Containers.Add("{\"ID\":\"livecontainer\",\"Names\":\"live\",\"Image\":\"nginx\",\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Labels\":\"\",\"Ports\":\"\"}");
+            site.AddLocalEnvironment("live-host"); // the list has a region once there is something to list
         }
 
         var page = await (await browser.GetAsync(path)).Content.ReadAsStringAsync();

@@ -1,6 +1,7 @@
 using MatDock.Core.Containers;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -59,24 +60,21 @@ public class ContainerDetailModel : PageModel
             var (container, mounts) = await _containerService.GetDetailAsync(Environment, Id, HttpContext.RequestAborted);
             Container = container;
             Mounts = mounts;
-            if (container is not null)
-            {
-                Inspect = await _containerService.InspectAsync(Environment, container.Id.Length > 0 ? container.Id : Id, HttpContext.RequestAborted);
-                if (container.IsRunning)
-                {
-                    (Processes, ProcessesError) = await _containerService.TopAsync(Environment, container.Id.Length > 0 ? container.Id : Id, HttpContext.RequestAborted);
-                }
-
-                var range = MatDock.Core.Docker.MetricsStore.Ranges.ContainsKey(Range ?? string.Empty) ? Range! : "24h";
-                var points = await _metrics.GetAsync(envId, container.Name, MatDock.Core.Docker.MetricsStore.RangeOf(range), DateTime.UtcNow, HttpContext.RequestAborted);
-                Usage = new MatDock.Web.Support.MetricCharts(points, range,
-                    r => $"/Containers/ContainerDetail?envId={envId}&id={Uri.EscapeDataString(Id)}&range={r}", Host: false);
-            }
-
             if (container is null)
             {
-                Error = "Container not found.";
+                return this.Gone("container");
             }
+
+            Inspect = await _containerService.InspectAsync(Environment, container.Id.Length > 0 ? container.Id : Id, HttpContext.RequestAborted);
+            if (container.IsRunning)
+            {
+                (Processes, ProcessesError) = await _containerService.TopAsync(Environment, container.Id.Length > 0 ? container.Id : Id, HttpContext.RequestAborted);
+            }
+
+            var range = MatDock.Core.Docker.MetricsStore.Ranges.ContainsKey(Range ?? string.Empty) ? Range! : "24h";
+            var points = await _metrics.GetAsync(envId, container.Name, MatDock.Core.Docker.MetricsStore.RangeOf(range), DateTime.UtcNow, HttpContext.RequestAborted);
+            Usage = new MatDock.Web.Support.MetricCharts(points, range,
+                r => $"/Containers/ContainerDetail?envId={envId}&id={Uri.EscapeDataString(Id)}&range={r}", Host: false);
         }
         catch (Exception ex)
         {
@@ -106,27 +104,6 @@ public class ContainerDetailModel : PageModel
         return ok ? RedirectToPage("Index") : RedirectToPage(new { envId, id });
     }
 
-    /// <summary>Changes the memory and CPU limits and the restart policy (admins only); an empty field stays as it is.</summary>
-    public async Task<IActionResult> OnPostLimitsAsync(long envId, string id, string? memory, string? cpus, string? restart)
-    {
-        if (!IsAdmin)
-        {
-            return Forbid();
-        }
-
-        var env = await _environmentService.GetAsync(envId, HttpContext.RequestAborted);
-        if (env is null || !env.IsEnabled)
-        {
-            return NotFound();
-        }
-
-        static string? Value(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim().Replace(',', '.');
-        var (ok, message) = await _containerService.UpdateAsync(env, id, new ContainerUpdateSpec(Value(memory), Value(cpus), Value(restart)), HttpContext.RequestAborted);
-        StatusMessage = ok ? "Limits and restart policy updated." : message;
-        IsError = !ok;
-        return RedirectToPage(new { envId, id });
-    }
-
     /// <summary>Recreates the container with its settings and the newest image of its tag (admins only, not for a container of a stack).</summary>
     public async Task<IActionResult> OnPostRecreateAsync(long envId, string id, bool pull = true)
     {
@@ -145,26 +122,6 @@ public class ContainerDetailModel : PageModel
         StatusMessage = message;
         IsError = !ok;
         return ok ? RedirectToPage("Index") : RedirectToPage(new { envId, id });
-    }
-
-    /// <summary>Gives the container another name (admins only).</summary>
-    public async Task<IActionResult> OnPostRenameAsync(long envId, string id, string? newName)
-    {
-        if (!IsAdmin)
-        {
-            return Forbid();
-        }
-
-        var env = await _environmentService.GetAsync(envId, HttpContext.RequestAborted);
-        if (env is null || !env.IsEnabled)
-        {
-            return NotFound();
-        }
-
-        var (ok, message) = await _containerService.RenameAsync(env, id, newName ?? string.Empty, HttpContext.RequestAborted);
-        StatusMessage = message;
-        IsError = !ok;
-        return RedirectToPage(new { envId, id });
     }
 
     public async Task<IActionResult> OnPostActionAsync(long envId, string id, ContainerAction action, string? name = null)

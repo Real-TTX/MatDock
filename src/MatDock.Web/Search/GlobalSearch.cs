@@ -3,6 +3,7 @@ using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Stacks;
+using MatDock.Web.Support;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace MatDock.Web.Search;
@@ -52,22 +53,27 @@ public sealed class GlobalSearch
         ("Networks", "/Networks", "network", false),
         ("Network map", "/Networks/Map", "network", false),
         ("Events", "/Events", "activity", false),
-        ("Profile", "/Account/Profile", "user", false),
+        ("Account", "/Account/Profile", "user", false),
         ("Stacks", "/Stacks", "layers", true),
-        ("Sync", "/Stacks/SyncJobs", "refresh", true),
+        ("Sync jobs", "/Stacks/SyncJobs", "refresh", true),
         ("Updates", "/Updates", "arrow-up", true),
         ("Update rules", "/Updates/Rules", "sliders", true),
         ("Schedules", "/Schedules", "clock", true),
         ("Backups", "/Backups", "save", true),
-        ("App templates", "/Apps", "template", true),
+        ("Templates", "/Apps", "template", true),
         ("Shell", "/Terminal", "terminal", true),
-        ("System settings", "/Settings", "settings", true),
+        ("Settings", "/Settings", "settings", true),
         ("Users", "/Users", "users", true),
         ("Notifications", "/Settings/Notifications", "bell", true),
+        ("Git credentials", "/GitCredentials", "git", true),
+        ("Git repositories", "/GitRepos", "git", true),
         ("Registries", "/Settings/Registries", "registry", true),
+        ("Proxies", "/Settings/Proxies", "route", true),
+        ("Tags", "/Settings/Tags", "tag", true),
+        ("API keys", "/Settings/ApiKeys", "key", true),
         ("Backup targets", "/Settings?tab=backup", "save", true),
         ("MatDock backup", "/Settings/SelfBackup", "database", true),
-        ("Activity", "/Settings/Activity", "clock", true),
+        ("Activity", "/Settings/Activity", "list", true),
         ("About", "/About", "info", false),
     ];
 
@@ -109,18 +115,18 @@ public sealed class GlobalSearch
             {
                 if (Hit(q, c.Name, c.Image, c.Project, c.Service))
                 {
-                    containers.Add((c.Name, new SearchItem(c.Name, Where(env, $"{c.Image} · {c.State}"), $"/Containers/ContainerDetail?envId={env.Id}&id={Uri.EscapeDataString(c.Id)}", "box", "container")));
+                    containers.Add((c.Name, new SearchItem(c.Name, Where(env, $"{c.Image} · {StatusView.Container(c.State, c.Status).Word}"), $"/Containers/ContainerDetail?envId={env.Id}&id={Uri.EscapeDataString(c.Id)}", "box", "container")));
                 }
 
                 if (c.Project is { Length: > 0 } project && Hit(q, project) && !projects.ContainsKey((env.Id, project)))
                 {
-                    projects[(env.Id, project)] = new SearchItem(project, Where(env, "compose stack"), $"/Containers/Stack?envId={env.Id}&project={Uri.EscapeDataString(project)}", "layers", "stack");
+                    projects[(env.Id, project)] = new SearchItem(project, Where(env, "compose stack"), StackHome.Url(env.Id, project), "layers", "stack");
                 }
             }
 
             foreach (var i in s.Images.Where(i => !i.Dangling && Hit(q, i.Reference)))
             {
-                images.Add((i.Reference, new SearchItem(i.Reference, Where(env, i.Size), $"/Images/Detail?envId={env.Id}&reference={Uri.EscapeDataString(i.Reference)}", "image", "image")));
+                images.Add((i.Reference, new SearchItem(i.Reference, Where(env, Ui.DockerSize(i.Size)), $"/Images/Detail?envId={env.Id}&reference={Uri.EscapeDataString(i.Reference)}", "image", "image")));
             }
 
             foreach (var v in s.Volumes.Where(v => Hit(q, v.Name)))
@@ -140,8 +146,8 @@ public sealed class GlobalSearch
             var names = environments.ToDictionary(e => e.Id, e => e.Name);
             foreach (var stack in (await _stacks.GetAllAsync(ct)).Where(s => Hit(q, s.Name) && names.ContainsKey(s.EnvironmentId)))
             {
-                stacks.RemoveAll(s => s.Item2.Href == $"/Containers/Stack?envId={stack.EnvironmentId}&project={Uri.EscapeDataString(stack.Name)}");
-                stacks.Add((stack.Name, new SearchItem(stack.Name, many ? $"{names[stack.EnvironmentId]} · managed stack" : "managed stack", $"/Stacks/Edit?id={stack.Id}", "layers", "stack")));
+                stacks.RemoveAll(s => s.Item2.Href == StackHome.Url(stack.EnvironmentId, stack.Name));
+                stacks.Add((stack.Name, new SearchItem(stack.Name, many ? $"{names[stack.EnvironmentId]} · managed stack" : "managed stack", StackHome.Url(stack.EnvironmentId, stack.Name), "layers", "stack")));
             }
         }
 
@@ -185,7 +191,7 @@ public sealed class GlobalSearch
         }
 
         var snapshot = new Snapshot(
-            await Safe(() => _containers.ListAsync(env, ct, includeStats: false), (IReadOnlyList<DockerContainer>)[]),
+            (await Safe(() => _containers.ListAsync(env, ct, includeStats: false), (IReadOnlyList<DockerContainer>)[])).Where(c => !c.IsHelper).ToList(),
             await Safe(() => _connection.ListImagesAsync(settings, ct), (IReadOnlyList<DockerImage>)[]),
             await Safe(async () => (await _connection.ListVolumesWithUsageAsync(settings, ct)).Volumes, (IReadOnlyList<DockerVolume>)[]),
             await Safe(async () => (await _connection.ListNetworksWithUsageAsync(settings, ct)).Networks, (IReadOnlyList<DockerNetwork>)[]));

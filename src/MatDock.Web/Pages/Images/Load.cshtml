@@ -1,7 +1,7 @@
 @page
 @model MatDock.Web.Pages.Images.LoadModel
 @{
-    ViewData["Title"] = "Import image";
+    ViewData["Title"] = "Load image";
     ViewData["Width"] = "narrow";
     ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Images", "/Images") };
 }
@@ -26,8 +26,8 @@
                 </div>
             </div>
             <mat-form-buttons>
-                <button type="submit" class="mat-btn mat-btn--primary"><icon name="upload" /><span>Import</span></button>
-                <a href="/Images" class="mat-btn mat-btn--secondary">Cancel</a>
+                <button type="submit" class="mat-btn mat-btn--primary"><icon name="upload" /><span>Load</span></button>
+                <a href="/Images" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
             </mat-form-buttons>
         </form>
     </div>

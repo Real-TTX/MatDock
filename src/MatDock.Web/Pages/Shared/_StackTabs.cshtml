@@ -1,17 +1,23 @@
-@model long
+@model StackTabsModel
+@*
+    The tabs of a stack, the same on each of its four pages (StackHome fills in their heading). A stack MatDock does not manage has no compose file here,
+    so only its containers. Whoever does not manage stacks (a viewer) sees the containers and no tabs.
+*@
 @{
-    var path = Context.Request.Path.Value ?? string.Empty;
-    bool On(string target) => path.Equals(target, StringComparison.OrdinalIgnoreCase);
-    var tabs = new (string Target, string Icon, string Label)[]
+    var tabs = new List<(string Name, string Icon, string Href)> { (StackTabsModel.Containers, "box", StackHome.Url(Model.EnvId, Model.Project)) };
+    if (Model.StackId is { } id)
     {
-        ("/Stacks/Edit", "code", "Compose"),
-        ("/Stacks/Deploys", "rocket", "Deploys"),
-        ("/Stacks/Update", "refresh", "Updates"),
-    };
-}
-<nav class="mat-tabs" aria-label="Stack">
-    @foreach (var (target, icon, label) in tabs)
-    {
-        <a class="mat-tab @(On(target) ? "is-active" : "")" href="@target?id=@Model" aria-current="@(On(target) ? "page" : null)"><icon name="@icon" /><span>@label</span></a>
+        tabs.Add((StackTabsModel.Compose, "code", $"/Stacks/Edit?id={id}"));
+        tabs.Add((StackTabsModel.Updates, "arrow-up", $"/Stacks/Update?id={id}"));
+        tabs.Add((StackTabsModel.Deploys, "rocket", $"/Stacks/Deploys?id={id}"));
     }
-</nav>
+}
+@if (User.IsAdmin())
+{
+    <nav class="mat-tabs" aria-label="Stack">
+        @foreach (var (name, icon, href) in tabs)
+        {
+            <a class="mat-tab @(name == Model.Active ? "is-active" : null)" href="@href" aria-current="@(name == Model.Active ? "page" : null)"><icon name="@icon" /><span>@name</span></a>
+        }
+    </nav>
+}

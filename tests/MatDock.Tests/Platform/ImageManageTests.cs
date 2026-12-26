@@ -201,6 +201,7 @@ public sealed class ImageManageTests : IClassFixture<ImageManageTests.Site>
 
         Assert.StartsWith("/Account/AccessDenied", SignIn.Path(await browser.GetAsync($"{DetailUrl}&handler=Save")));
         Assert.StartsWith("/Account/AccessDenied", SignIn.Path(await browser.GetAsync("/Images/Load")));
+        Assert.StartsWith("/Account/AccessDenied", SignIn.Path(await browser.GetAsync("/Images/Pull")));
     }
 
     private static string PullProgress => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "compose-pull-progress.jsonl"));
@@ -208,20 +209,37 @@ public sealed class ImageManageTests : IClassFixture<ImageManageTests.Site>
     private async Task<(HttpClient Browser, string Target)> PullAsync(string reference)
     {
         var browser = await SignInAsync();
-        var page = await browser.GetStringAsync($"/Images?EnvId={_site.EnvId}");
-        Assert.Contains("handler=Pull", page);
-        var post = await browser.PostAsync($"/Images?EnvId={_site.EnvId}&handler=Pull", new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
-            ["envId"] = _site.EnvId.ToString(),
-            ["reference"] = reference,
-        }));
+        Assert.Contains("href=\"/Images/Pull", await browser.GetStringAsync("/Images"));
+        var post = await PostPullAsync(browser, reference);
         Assert.Equal(HttpStatusCode.Redirect, post.StatusCode);
         var target = SignIn.Path(post);
         var op = System.Web.HttpUtility.ParseQueryString(new Uri("http://x" + target).Query)["op"];
         Assert.False(string.IsNullOrEmpty(op));
         await _site.App.Services.GetRequiredService<MatDock.Core.Operations.OperationRegistry>().WaitAsync(op!);
         return (browser, target);
+    }
+
+    private async Task<HttpResponseMessage> PostPullAsync(HttpClient browser, string reference)
+    {
+        var page = await browser.GetStringAsync("/Images/Pull");
+        return await browser.PostAsync("/Images/Pull", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
+            ["EnvironmentId"] = _site.EnvId.ToString(),
+            ["Reference"] = reference,
+        }));
+    }
+
+    [Fact]
+    public async Task An_image_that_is_none_is_refused_on_the_form()
+    {
+        var pulled = _site.App.Connection.Pulled.Count;
+
+        var post = await PostPullAsync(await SignInAsync(), "-v /:/host");
+
+        Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+        Assert.Contains("Enter an image like nginx:1.27.", await post.Content.ReadAsStringAsync());
+        Assert.Equal(pulled, _site.App.Connection.Pulled.Count);
     }
 
     [Fact]

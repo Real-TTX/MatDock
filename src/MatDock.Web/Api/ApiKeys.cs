@@ -20,7 +20,7 @@ public sealed record ApiCaller(string? KeyName, bool CanWrite, bool IsBridge = f
 
 /// <summary>
 /// The key of a machine caller: the header <c>X-Api-Key</c>, or a bearer token (<c>Authorization: Bearer …</c>, what a Prometheus scrape job or an MCP
-/// client sends). The engine key (<c>MatDock__Api__Key</c>) may do everything; a named key (System → API keys) everything or only read.
+/// client sends). The engine key (<c>MatDock__Api__Key</c>) may do everything; a named key (Settings → API keys) everything or only read.
 /// </summary>
 public static class ApiKeys
 {

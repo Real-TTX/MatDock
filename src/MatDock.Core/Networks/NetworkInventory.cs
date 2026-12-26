@@ -37,6 +37,15 @@ public sealed record NetworkInfo(
     public string? ComposeProject => Labels.TryGetValue(NetworkCommands.ComposeProjectLabel, out var v) && v.Length > 0 ? v : null;
 
     public bool InUse => Containers.Count > 0;
+
+    /// <summary>When Docker made it (its own text of the time).</summary>
+    public string? CreatedAt { get; init; }
+
+    /// <summary>How many of the containers run: Docker removes no network with one of them, but one that only stopped containers need.</summary>
+    public int Running { get; init; }
+
+    /// <summary>Only stopped containers are on it: it can be removed, but they do not start again without it.</summary>
+    public bool OnlyStopped => InUse && Running == 0;
 }
 
 /// <summary>What a new network should be: its name, the mark of the tool that asks, a line of words, the addresses, and whether it is internal.</summary>
@@ -75,19 +84,23 @@ public sealed class NetworkInventory
         _logger = logger;
     }
 
-    /// <summary>Every network with the containers on it (also the stopped ones, which keep their networks).</summary>
-    public async Task<IReadOnlyList<NetworkInfo>> ListAsync(DockerEnvironment env, CancellationToken ct = default)
+    /// <summary>
+    /// Every network with the containers on it (also the stopped ones, which keep their networks). With <paramref name="certain"/> it fails when the stopped
+    /// ones could not be read: who offers a network for removal must know them.
+    /// </summary>
+    /// <param name="helpers">False for the pages: without the containers MatDock itself runs for a moment (<see cref="HelperContainers"/>).</param>
+    public async Task<IReadOnlyList<NetworkInfo>> ListAsync(DockerEnvironment env, CancellationToken ct = default, bool certain = false, bool helpers = true)
     {
         var (head, client) = await OpenAsync(env, ct);
         using (client)
         {
-            return await ListAsync(client, head, ct);
+            return await ListAsync(client, head, ct, certain, helpers);
         }
     }
 
     /// <summary>One network by its exact name (or full id), or null.</summary>
-    public async Task<NetworkInfo?> GetAsync(DockerEnvironment env, string name, CancellationToken ct = default)
-        => NetworkCommands.IsValidNetworkRef(name) ? Find(await ListAsync(env, ct), name) : null;
+    public async Task<NetworkInfo?> GetAsync(DockerEnvironment env, string name, CancellationToken ct = default, bool helpers = true)
+        => NetworkCommands.IsValidNetworkRef(name) ? Find(await ListAsync(env, ct, helpers: helpers), name) : null;
 
     /// <summary>The problem with a request for a new network, or null when it can be made.</summary>
     public static string? Problem(NetworkRequest request)
@@ -328,7 +341,7 @@ public sealed class NetworkInventory
     }
 
     // "Error: No such network: <id>" (older CLIs) or "Error response from daemon: network <id> not found" (newer ones).
-    private static bool IsMissingNetwork(string line)
+    internal static bool IsMissingNetwork(string line)
         => line.Contains("No such network", StringComparison.OrdinalIgnoreCase)
            || (line.Contains("network ", StringComparison.OrdinalIgnoreCase) && line.EndsWith(" not found", StringComparison.OrdinalIgnoreCase));
 
@@ -396,7 +409,11 @@ public sealed class NetworkInventory
                 }
 
                 result.Add(new NetworkInfo(name, Text(n, "Id") ?? string.Empty, Text(n, "Driver") ?? string.Empty, Text(n, "Scope"),
-                    n.TryGetProperty("Internal", out var i) && i.ValueKind == JsonValueKind.True, subnet, gateway, labels, members));
+                    n.TryGetProperty("Internal", out var i) && i.ValueKind == JsonValueKind.True, subnet, gateway, labels, members)
+                {
+                    CreatedAt = Text(n, "Created"),
+                    Running = members.Count,
+                });
             }
         }
         catch (JsonException)
@@ -420,7 +437,7 @@ public sealed class NetworkInventory
             }
 
             var container = line[..tab].Trim();
-            foreach (var network in line[(tab + 1)..].TrimEnd('\r').Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var network in line[(tab + 1)..].TrimEnd('\r').Split('\t')[0].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (!result.TryGetValue(network, out var list))
                 {
@@ -513,7 +530,7 @@ public sealed class NetworkInventory
         => (DockerErrorMessages.FirstLine(result.StdErr) ?? DockerErrorMessages.FirstLine(result.StdOut) ?? "no error output")
             .Replace("Error response from daemon: ", string.Empty, StringComparison.Ordinal);
 
-    private async Task<IReadOnlyList<NetworkInfo>> ListAsync(IHostSession client, string head, CancellationToken ct)
+    private async Task<IReadOnlyList<NetworkInfo>> ListAsync(IHostSession client, string head, CancellationToken ct, bool certain = false, bool helpers = true)
     {
         var inspect = await RunAsync(client, NetworkCommands.InspectAll(head), ct, TimeSpan.FromSeconds(60));
         if (inspect.ExitStatus != 0)
@@ -530,10 +547,23 @@ public sealed class NetworkInventory
         var ps = await RunAsync(client, NetworkCommands.ContainerNetworks(head), ct, TimeSpan.FromSeconds(30));
         if (ps.ExitStatus != 0)
         {
+            if (certain)
+            {
+                throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(ps.StdErr, ps.StdOut));
+            }
+
             _logger.LogDebug("The networks of the stopped containers could not be read: {Error}", ps.StdErr);
         }
 
-        return Merge(ParseInspect(inspect.StdOut), ps.ExitStatus == 0 ? ParseMembers(ps.StdOut) : new Dictionary<string, List<string>>());
+        var (networks, members) = (ParseInspect(inspect.StdOut), ps.ExitStatus == 0 ? ps.StdOut : string.Empty);
+        if (!helpers)
+        {
+            (members, var names) = HelperContainers.Split(members);
+            networks = networks.Select(n => n.Containers.Where(c => !names.Contains(c.Name)).ToList() is var others && others.Count == n.Containers.Count
+                ? n : n with { Containers = others, Running = others.Count }).ToList();
+        }
+
+        return Merge(networks, ParseMembers(members));
     }
 
     private async Task<(string Head, IHostSession Client)> OpenAsync(DockerEnvironment env, CancellationToken ct)

@@ -2,68 +2,26 @@
 @model MatDock.Web.Pages.Environments.IndexModel
 @{
     ViewData["Title"] = "Environments";
-    var isGallery = string.Equals(Model.View, "gallery", StringComparison.OrdinalIgnoreCase);
-    string Fb(long b) => MatDock.Core.Volumes.VolumeMigrationResult.FormatBytes(b);
-    string ViewUrl(string v) => $"/Environments?view={v}"
-        + $"&Q={Uri.EscapeDataString(Model.Q ?? string.Empty)}"
-        + $"&Status={Uri.EscapeDataString(Model.Status ?? string.Empty)}"
-        + $"&SortKey={Uri.EscapeDataString(Model.SortKey)}";
+    var isGallery = Model.IsGallery;
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <mat-table>
-    <mat-table-toolbar>
-        <form method="get" class="mat-row mat-flex-grow js-autosubmit">
-            <input type="hidden" name="view" value="@Model.View" />
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search (name, host, user)…" aria-label="Search environments" />
-            </div>
-            <label class="mat-sr-only" for="filter-status">Status</label>
-            <select id="filter-status" name="Status" class="mat-select mat-w-auto">
-                <option value="">All statuses</option>
-                @foreach (var st in new[] { EnvironmentStatus.Online, EnvironmentStatus.Offline, EnvironmentStatus.Error, EnvironmentStatus.Unknown })
-                {
-                    <option value="@st" selected="@(Model.Status == st.ToString())">@st</option>
-                }
-            </select>
-            <label class="mat-sr-only" for="sort-field">Sort</label>
-            <select id="sort-field" name="SortKey" class="mat-select mat-w-auto">
-                <option value="NameAsc" selected="@(Model.SortKey == "NameAsc")">A–Z: Name</option>
-                <option value="NameDesc" selected="@(Model.SortKey == "NameDesc")">Z–A: Name</option>
-                <option value="HostAsc" selected="@(Model.SortKey == "HostAsc")">A–Z: Host</option>
-                <option value="HostDesc" selected="@(Model.SortKey == "HostDesc")">Z–A: Host</option>
-                <option value="StatusAsc" selected="@(Model.SortKey == "StatusAsc")">A–Z: Status</option>
-                <option value="StatusDesc" selected="@(Model.SortKey == "StatusDesc")">Z–A: Status</option>
-                <option value="CheckedDesc" selected="@(Model.SortKey == "CheckedDesc")">9–0: Last checked</option>
-                <option value="CheckedAsc" selected="@(Model.SortKey == "CheckedAsc")">0–9: Last checked</option>
-            </select>
-        </form>
-        <div class="mat-toolbar__end mat-btn-group" role="group" aria-label="View">
-            <a href="@ViewUrl("list")" class="mat-btn mat-btn--secondary mat-btn--icon mat-btn--sm @(isGallery ? "" : "is-active")" aria-current="@(isGallery ? null : "true")" title="List" aria-label="List"><icon name="list" /></a>
-            <a href="@ViewUrl("gallery")" class="mat-btn mat-btn--secondary mat-btn--icon mat-btn--sm @(isGallery ? "is-active" : "")" aria-current="@(isGallery ? "true" : null)" title="Gallery" aria-label="Gallery"><icon name="grid" /></a>
-        </div>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
         <div id="live-environments" data-live="30">
-        @if (Model.Items.Count == 0)
+        @if (Model.Toolbar.Total == 0)
         {
             <div class="mat-empty mat-empty--framed">
                 <div class="mat-empty__icon"><icon name="server" /></div>
-                <p>No environments found.</p>
+                <p class="mat-empty__title">No environments yet.</p>
             </div>
+        }
+        else if (Model.Items.Count == 0)
+        {
+            <partial name="_NothingMatches" model="Model.Toolbar" />
         }
         else if (isGallery)
         {
@@ -71,7 +29,7 @@
                 @foreach (var env in Model.Items)
                 {
                     var st = Model.Stats.TryGetValue(env.Id, out var s) ? s : new MatDock.Core.Docker.HostStats();
-                    <partial name="_EnvCard" model="new EnvCardModel(env, st, st.RunningContainers, OnDashboard: false)" />
+                    <partial name="_EnvCard" model="new EnvCardModel(env, st, Model.Running.GetValueOrDefault(env.Id), OnDashboard: false)" />
                 }
             </div>
         }
@@ -82,13 +40,13 @@
                 <thead>
                     <tr>
                         <th>Name</th>
-                        <th>Connection</th>
                         <th>Status</th>
-                        <th>Resources</th>
                         <th class="mat-num">Containers</th>
-                        <th>Docker</th>
-                        <th>Last checked</th>
-                        <th><span class="mat-sr-only">Actions</span></th>
+                        <th class="mat-hide-sm">CPU</th>
+                        <th class="mat-hide-sm">RAM</th>
+                        <th class="mat-hide-sm">Disk</th>
+                        <th class="mat-hide-sm">Docker</th>
+                        <th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -97,46 +55,39 @@
                         var st = Model.Stats.TryGetValue(env.Id, out var s) ? s : new MatDock.Core.Docker.HostStats();
                         var usage = new[]
                         {
-                            ("RAM", st.MemPercent, st.MemTotalBytes is not null, $"RAM: {Fb(st.MemUsedBytes ?? 0)} / {Fb(st.MemTotalBytes ?? 0)}"),
-                            ("CPU", st.CpuPercent, st.HasCpu, $"CPU: {st.CpuPercent:0}% busy of {st.Cores?.ToString() ?? "?"} cores (load {st.Load1?.ToString("0.00") ?? "?"})"),
-                            ("Disk", st.DiskPercent, st.DiskTotalBytes is not null, $"Disk: {Fb(st.DiskUsedBytes ?? 0)} / {Fb(st.DiskTotalBytes ?? 0)}"),
+                            ("CPU", st.CpuPercent, st.HasCpu, $"{st.CpuPercent:0}% busy of {st.Cores?.ToString() ?? "?"} cores (load {st.Load1?.ToString("0.00") ?? "?"})"),
+                            ("RAM", st.MemPercent, st.MemTotalBytes is not null, $"{Ui.Size(st.MemUsedBytes ?? 0)} / {Ui.Size(st.MemTotalBytes)}"),
+                            ("Disk", st.DiskPercent, st.DiskTotalBytes is not null, $"{Ui.Size(st.DiskUsedBytes ?? 0)} / {Ui.Size(st.DiskTotalBytes)}"),
                         };
                         <tr>
-                            <td data-label="Name">
-                                <a href="/Environments/Detail?id=@env.Id"><strong>@env.Name</strong></a> <managed-badge value="@env.ManagedBy" />
-                                @if (!env.IsEnabled)
-                                {
-                                    <span class="mat-pill mat-pill--plain">Disabled</span>
-                                }
+                            <td class="mat-table__primary md-env-name" data-label="Name">
+                                <a href="/Environments/Detail?id=@env.Id">@env.Name</a> <managed-badge value="@env.ManagedBy" />
+                                <small class="mat-muted mat-mono md-line">@EnvironmentView.Address(env)</small>
                                 @if (!string.IsNullOrWhiteSpace(env.Description))
                                 {
-                                    <div class="mat-small mat-muted">@env.Description</div>
+                                    <small class="mat-muted md-line">@env.Description</small>
                                 }
                             </td>
-                            <td data-label="Connection" class="mat-mono">@MatDock.Web.Support.EnvironmentView.Address(env)</td>
-                            <td data-label="Status"><partial name="_StatusPill" model="env.Status" /></td>
-                            <td data-label="Resources">
-                                @if (st.Cores is null && st.MemTotalBytes is null && st.DiskTotalBytes is null)
-                                {
-                                    <span class="mat-muted">–</span>
-                                }
-                                else
-                                {
-                                    <div class="md-res">
-                                        @foreach (var (label, pct, known, tip) in usage)
-                                        {
-                                            <div class="md-res__row" title="@tip">
-                                                <span class="mat-muted">@label</span>
-                                                <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-value="@EnvironmentView.Percent(pct)" data-tone="@EnvironmentView.Tone(pct)"></div></div>
-                                                <span class="mat-num">@(known ? EnvironmentView.Percent(pct) + "%" : "–")</span>
-                                            </div>
-                                        }
-                                    </div>
-                                }
-                            </td>
-                            <td data-label="Containers" class="mat-num">@(st.RunningContainers?.ToString() ?? "–")</td>
-                            <td data-label="Docker" class="mat-muted">@(env.DockerVersion ?? "–")</td>
-                            <td data-label="Last checked" class="mat-muted mat-nowrap">@(env.LastCheckedAt?.ToUserTime().ToString("dd.MM.yyyy HH:mm") ?? "–")</td>
+                            <td data-label="Status"><status-pill of="@StatusView.Environment(env)" /> <small class="mat-muted mat-nowrap">@Ui.Ago(env.LastCheckedAt)</small></td>
+                            <td data-label="Containers" class="mat-num">@EnvironmentView.Running(env, Model.Running.GetValueOrDefault(env.Id))<span class="md-phone-word"> containers</span></td>
+                            @foreach (var (label, pct, known, tip) in usage)
+                            {
+                                <td data-label="@label">
+                                    @if (known)
+                                    {
+                                        <span class="md-load" title="@tip">
+                                            <span class="md-phone-word">@label</span>
+                                            <span class="mat-meter mat-meter--sm"><span class="mat-meter__fill" data-value="@EnvironmentView.Percent(pct)" data-tone="@EnvironmentView.Tone(pct)"></span></span>
+                                            <span class="mat-num">@EnvironmentView.Percent(pct)%</span>
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mat-muted">–</span>
+                                    }
+                                </td>
+                            }
+                            <td data-label="Docker" class="mat-muted mat-hide-sm">@(env.DockerVersion ?? "–")</td>
                             <td class="mat-table__cell-actions">
                                 <div class="mat-table__actions">
                                     @if (env.IsEnabled)
@@ -173,6 +124,6 @@
         {
             <a href="/Environments/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New environment</span></a>
         }
-        <a href="@ViewUrl(Model.View)" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
+        <a href="@Model.Toolbar.UrlOfThis" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
     </mat-table-actions>
 </mat-table>

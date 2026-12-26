@@ -1,33 +1,31 @@
 @page
+@using Microsoft.AspNetCore.Html
 @model MatDock.Web.Pages.Volumes.FilesModel
 @{
-    ViewData["Title"] = Model.Target.IsContainer ? $"Files · {Model.DisplayName}" : $"Files · {Model.Volume}";
+    ViewData["Title"] = $"Files · {Model.DisplayName}";
+    ViewData["Heading"] = Model.DisplayName;
+    ViewData["Crumb"] = "Files";
     string Target(string name) => Model.Path.Length == 0 ? name : Model.Path + "/" + name;
     string Url(string rel) => $"{Model.BasePath}?envId={Model.EnvId}&{Model.TargetQuery}&path={Uri.EscapeDataString(rel)}";
     var backUrl = Model.Target.IsContainer
         ? $"/Containers/ContainerDetail?envId={Model.EnvId}&id={Uri.EscapeDataString(Model.Container)}"
         : $"/Volumes/Detail?envId={Model.EnvId}&volume={Uri.EscapeDataString(Model.Volume)}";
-    string Fmt(long b)
-    {
-        string[] u = { "B", "KB", "MB", "GB" };
-        double v = b; int i = 0;
-        while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
-        return $"{v:0.#} {u[i]}";
-    }
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { Model.Target.IsContainer ? ("Containers", $"/Containers?EnvId={Model.EnvId}") : ("Volumes", $"/Volumes?EnvId={Model.EnvId}"), (Model.DisplayName, backUrl) };
+
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { Model.Target.IsContainer ? ("Containers", EnvSelection.List(HttpContext, "/Containers", Model.EnvId)) : ("Volumes", EnvSelection.List(HttpContext, "/Volumes", Model.EnvId)), (Model.DisplayName, backUrl) };
+
+    // What every form of the page sends along: the target and the folder it comes back to.
+    Func<object?, IHtmlContent> where = @<text><input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" /></text>;
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
+
+@* The rows share these forms: the button of a row brings its entry along. *@
+<div hidden>
+    <form method="post" asp-page-handler="Rename" id="fs-rename">@where(null)<input type="hidden" name="newName" data-prompt-target /></form>
+    <form method="post" asp-page-handler="Copy" id="fs-copy">@where(null)<input type="hidden" name="newName" data-prompt-target /></form>
+    <form method="post" asp-page-handler="Move" id="fs-move">@where(null)<input type="hidden" name="folder" data-prompt-target /></form>
+    <form method="post" asp-page-handler="Delete" id="fs-delete">@where(null)</form>
+</div>
 
 <div class="mat-list">
     <div class="mat-toolbar" role="toolbar" aria-label="Files">
@@ -61,21 +59,20 @@
 
         <span class="mat-toolbar__spacer"></span>
 
-        <div class="mat-toolbar__end">
+        <div class="mat-toolbar__end md-fs-tools">
             <form method="post" asp-page-handler="NewFolder">
-                <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
+                @where(null)
                 <input type="hidden" name="name" data-prompt-target />
-                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-prompt="New folder name"><icon name="folder" /><span>New folder</span></button>
+                <button type="button" class="mat-btn mat-btn--secondary" data-prompt="Name" data-prompt-title="New folder" data-prompt-ok="Create"><icon name="folder" /><span>New folder</span></button>
             </form>
             <form method="post" asp-page-handler="NewFile">
-                <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
+                @where(null)
                 <input type="hidden" name="name" data-prompt-target />
-                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-prompt="New file name"><icon name="file" /><span>New file</span></button>
+                <button type="button" class="mat-btn mat-btn--secondary" data-prompt="Name" data-prompt-title="New file" data-prompt-ok="Create"><icon name="file" /><span>New file</span></button>
             </form>
-            <form method="post" asp-page-handler="Upload" enctype="multipart/form-data" class="mat-row mat-row--nowrap md-fs-upload">
-                <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
-                <input type="file" name="file" required aria-label="File to upload" />
-                <button type="submit" class="mat-btn mat-btn--sm mat-btn--primary"><icon name="upload" /><span>Upload</span></button>
+            <form method="post" asp-page-handler="Upload" enctype="multipart/form-data">
+                @where(null)
+                <label class="mat-btn mat-btn--secondary"><icon name="upload" /><span>Upload</span><input type="file" name="file" class="mat-sr-only" multiple data-submit-on-pick /></label>
             </form>
         </div>
     </div>
@@ -86,18 +83,21 @@
     }
     else if (Model.Entries.Count == 0)
     {
-        <div class="mat-empty"><div class="mat-empty__icon"><icon name="folder-open" /></div><p>Empty folder.</p></div>
+        <div class="mat-empty"><div class="mat-empty__icon"><icon name="folder-open" /></div><p>This folder is empty.</p></div>
     }
     else
     {
         <div class="mat-table-wrap">
             <table class="mat-table">
-                <thead><tr><th>Name</th><th>Size</th><th><span class="mat-sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th>Name</th><th class="mat-num">Size</th><th><span class="mat-sr-only">Actions</span></th></tr></thead>
                 <tbody>
-                    @foreach (var e in Model.Entries)
+                    @for (var i = 0; i < Model.Entries.Count; i++)
                     {
+                        var e = Model.Entries[i];
                         var target = Target(e.Name);
+                        var menu = $"fs-menu-{i}";
                         <tr>
+                            @* Not the primary cell: on a phone that gives the menu a line of its own; here it stands at the end of the name. *@
                             <td class="mat-text-wrap" data-label="Name">
                                 @if (e.IsDirectory)
                                 {
@@ -108,30 +108,21 @@
                                     <a class="mat-table__name md-fs-entry" href="@(Model.Target.IsContainer ? "/Containers/FileEdit" : "/Volumes/FileEdit")?envId=@Model.EnvId&@Model.TargetQuery&path=@Uri.EscapeDataString(target)"><icon name="file" /><span>@e.Name</span></a>
                                 }
                             </td>
-                            <td class="mat-muted mat-nowrap" data-label="Size">@(e.IsDirectory ? "—" : Fmt(e.Size))</td>
+                            <td class="mat-muted mat-num mat-nowrap @(e.IsDirectory ? "mat-hide-sm" : null)" data-label="Size">@Ui.Size(e.IsDirectory ? null : e.Size)</td>
                             <td class="mat-table__cell-actions">
                                 <div class="mat-table__actions">
-                                    @if (!e.IsDirectory)
-                                    {
-                                        <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@Model.BasePath?handler=Download&envId=@Model.EnvId&@Model.TargetQuery&target=@Uri.EscapeDataString(target)" title="Download" aria-label="Download @e.Name"><icon name="download" /></a>
-                                    }
-                                    <form method="post" asp-page-handler="Rename">
-                                        <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
-                                        <input type="hidden" name="target" value="@target" />
-                                        <input type="hidden" name="newName" data-prompt-target />
-                                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Rename" aria-label="Rename @e.Name" data-prompt="Rename to:" data-prompt-value="@e.Name"><icon name="edit" /></button>
-                                    </form>
-                                    <form method="post" asp-page-handler="Copy">
-                                        <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
-                                        <input type="hidden" name="target" value="@target" />
-                                        <input type="hidden" name="newName" value="@(e.Name)-copy" />
-                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Duplicate" aria-label="Duplicate @e.Name"><icon name="copy" /></button>
-                                    </form>
-                                    <form method="post" asp-page-handler="Delete" data-confirm="Really delete @e.Name?" data-confirm-danger>
-                                        <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="volume" value="@Model.Volume" /><input type="hidden" name="container" value="@Model.Container" /><input type="hidden" name="containerName" value="@Model.ContainerName" /><input type="hidden" name="path" value="@Model.Path" />
-                                        <input type="hidden" name="target" value="@target" />
-                                        <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Delete" aria-label="Delete @e.Name"><icon name="trash" /></button>
-                                    </form>
+                                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-menu-toggle="@menu" data-menu-place="bottom" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for @e.Name" data-tip="More"><icon name="more-horizontal" /></button>
+                                    <div class="mat-menu" id="@menu" role="menu" aria-label="Actions for @e.Name" hidden>
+                                        @if (!e.IsDirectory)
+                                        {
+                                            <a class="mat-menu__item" role="menuitem" href="@Model.BasePath?handler=Download&envId=@Model.EnvId&@Model.TargetQuery&target=@Uri.EscapeDataString(target)"><icon name="download" /><span>Download</span></a>
+                                        }
+                                        <button type="submit" form="fs-rename" name="target" value="@target" class="mat-menu__item" role="menuitem" data-prompt="New name" data-prompt-title="Rename @e.Name" data-prompt-ok="Rename" data-prompt-value="@e.Name"><icon name="edit" /><span>Rename</span></button>
+                                        <button type="submit" form="fs-copy" name="target" value="@target" class="mat-menu__item" role="menuitem" data-prompt="Name of the copy" data-prompt-title="Copy @e.Name" data-prompt-ok="Copy" data-prompt-value="@FilesModel.CopyName(e.Name)"><icon name="copy" /><span>Copy</span></button>
+                                        <button type="submit" form="fs-move" name="target" value="@target" class="mat-menu__item" role="menuitem" data-prompt="Folder" data-prompt-title="Move @e.Name" data-prompt-ok="Move" data-prompt-value="/@Model.Path"><icon name="folder" /><span>Move</span></button>
+                                        <div class="mat-menu__sep" role="separator"></div>
+                                        <button type="submit" form="fs-delete" name="target" value="@target" class="mat-menu__item mat-menu__item--danger" role="menuitem" data-confirm-title="Delete @e.Name?" data-confirm="@(e.IsDirectory ? "Everything in it goes too. It cannot be undone." : "It cannot be undone.")" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
+                                    </div>
                                 </div>
                             </td>
                         </tr>

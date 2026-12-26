@@ -4,7 +4,9 @@ using MatDock.Core.Containers;
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Core.Operations;
 using MatDock.Core.Volumes;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -14,22 +16,22 @@ public class MigrateModel : PageModel
 {
     private readonly EnvironmentService _environmentService;
     private readonly IEnvironmentConnectionService _connectionService;
-    private readonly VolumeMigrationService _migrationService;
     private readonly BackupTargetService _backupTargetService;
     private readonly ContainerService _containerService;
+    private readonly OperationRegistry _operations;
 
     public MigrateModel(
         EnvironmentService environmentService,
         IEnvironmentConnectionService connectionService,
-        VolumeMigrationService migrationService,
         BackupTargetService backupTargetService,
-        ContainerService containerService)
+        ContainerService containerService,
+        OperationRegistry operations)
     {
         _environmentService = environmentService;
         _connectionService = connectionService;
-        _migrationService = migrationService;
         _backupTargetService = backupTargetService;
         _containerService = containerService;
+        _operations = operations;
     }
 
     [BindProperty]
@@ -50,9 +52,9 @@ public class MigrateModel : PageModel
     public string? LoadError { get; private set; }
 
     public IReadOnlyList<DockerContainer> AffectedContainers { get; private set; } = new List<DockerContainer>();
-    public List<MigrationOutcome> Results { get; private set; } = new();
 
-    public sealed record MigrationOutcome(string Label, bool Success, string Message, List<string> Steps);
+    /// <summary>The migration that was started here (<c>?op=</c>).</summary>
+    public OperationConsoleModel? Console { get; private set; }
 
     public class InputModel
     {
@@ -61,7 +63,7 @@ public class MigrateModel : PageModel
         /// <summary>One or more source volumes to migrate (checkboxes).</summary>
         public List<string> SourceVolumes { get; set; } = new();
 
-        [Range(1, long.MaxValue, ErrorMessage = "Please choose a target environment.")]
+        [Range(1, long.MaxValue, ErrorMessage = "Choose a target environment.")]
         public long TargetEnvId { get; set; }
 
         /// <summary>Optional rename — only applied when exactly one source volume is selected.</summary>
@@ -82,8 +84,13 @@ public class MigrateModel : PageModel
         public bool StopContainers { get; set; }
     }
 
-    public async Task<IActionResult> OnGetAsync(long sourceId, string? volume)
+    public async Task<IActionResult> OnGetAsync(long sourceId, string? volume, string? op)
     {
+        if (!string.IsNullOrEmpty(op) && _operations.Get(op) is { } started)
+        {
+            Console = new OperationConsoleModel(started, started.IsFinished ? $"Migration of {started.Target}" : $"Migrating {started.Target}…", "migration");
+        }
+
         // The source can be chosen on the page; when none is given (e.g. the "Migrate" button on the
         // all-environments volume list) fall back to the first enabled environment.
         var enabled = await _environmentService.GetEnabledAsync(HttpContext.RequestAborted);
@@ -161,59 +168,62 @@ public class MigrateModel : PageModel
             }
         }
 
-        var sourceSettings = _environmentService.BuildSettings(SourceEnvironment);
-        var targetSettings = _environmentService.BuildSettings(target);
-        var results = new List<MigrationOutcome>();
-        // Two selected volumes resolving to the same target name would silently overwrite each other.
-        var targetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var volume in volumes)
+        // In the background: gigabytes over SSH do not hang on the page, and closing it does not cut the move in half.
+        var (sourceId, targetId, storeId, mode) = (SourceEnvironment.Id, target.Id, backupTarget?.Id, Input.Mode);
+        var (overwrite, keep, stop) = (Input.Overwrite, Input.KeepBackup, Input.StopContainers);
+        var label = volumes.Count == 1 ? volumes[0] : $"{volumes.Count} volumes";
+        var operation = _operations.Start("volume-migrate", $"{label} to {target.Name}", $"volume-migrate:{sourceId}:{targetId}", async ctx =>
         {
-            var targetVolume = rename ?? volume;
-            var label = $"{volume} → {target.Name}/{targetVolume}";
-
-            if (!targetNames.Add(targetVolume))
+            var ct = ctx.CancellationToken;
+            var environments = ctx.Services.GetRequiredService<EnvironmentService>();
+            var service = ctx.Services.GetRequiredService<VolumeMigrationService>();
+            if (await environments.GetAsync(sourceId, ct) is not { } from || await environments.GetAsync(targetId, ct) is not { } to)
             {
-                results.Add(new MigrationOutcome(label, false,
-                    $"Target volume name \"{targetVolume}\" appears more than once – skipped to avoid overwriting.",
-                    new List<string>()));
-                continue;
+                return OperationOutcome.Failure("Environment not found.");
             }
 
-            try
+            var store = storeId is { } id ? await ctx.Services.GetRequiredService<BackupTargetService>().GetAsync(id, ct) : null;
+            if (storeId is not null && store is null)
             {
+                return OperationOutcome.Failure("Backup target not found.");
+            }
+
+            var failed = new List<string>();
+            foreach (var volume in volumes)
+            {
+                var into = rename ?? volume;
+                ctx.Log($"==> {volume} → {to.Name}/{into}");
                 VolumeMigrationResult result;
-                if (Input.Mode == MigrationMode.ViaBackup)
+                try
                 {
-                    result = await _migrationService.MigrateViaBackupAsync(
-                        SourceEnvironment, volume, target, targetVolume,
-                        Input.Overwrite, backupTarget, Input.KeepBackup, Input.StopContainers, HttpContext.RequestAborted);
+                    result = mode == MigrationMode.ViaBackup
+                        ? await service.MigrateViaBackupAsync(from, volume, to, into, overwrite, store, keep, stop, ct)
+                        : await service.MigrateAsync(new VolumeMigrationRequest
+                        {
+                            Source = environments.BuildSettings(from), SourceVolume = volume, Target = environments.BuildSettings(to), TargetVolume = into,
+                            Overwrite = overwrite, StopContainers = stop,
+                        }, ct);
                 }
-                else
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    var request = new VolumeMigrationRequest
-                    {
-                        Source = sourceSettings,
-                        SourceVolume = volume,
-                        Target = targetSettings,
-                        TargetVolume = targetVolume,
-                        Overwrite = Input.Overwrite,
-                        StopContainers = Input.StopContainers
-                    };
-                    result = await _migrationService.MigrateAsync(request, HttpContext.RequestAborted);
+                    result = VolumeMigrationResult.Fail($"Error: {ex.Message}", []); // the others still go
                 }
 
-                results.Add(new MigrationOutcome(label, result.Success, result.Message, result.Steps));
-            }
-            catch (Exception ex)
-            {
-                // One volume's failure must not discard the rest of the batch's report.
-                results.Add(new MigrationOutcome(label, false, $"Error: {ex.Message}", new List<string>()));
-            }
-        }
+                foreach (var step in result.Steps)
+                {
+                    ctx.Log("    " + step);
+                }
 
-        Results = results;
-        return Page();
+                ctx.Log(result.Message);
+                if (!result.Success)
+                {
+                    failed.Add($"{volume}: {result.Message}");
+                }
+            }
+
+            return failed.Count == 0 ? OperationOutcome.Success() : OperationOutcome.Failure($"{failed.Count} of {volumes.Count} failed. {string.Join(" ", failed)}");
+        });
+        return RedirectToPage(new { sourceId, op = operation.Id });
     }
 
     private async Task LoadAsync()
@@ -250,7 +260,7 @@ public class MigrateModel : PageModel
                 {
                     foreach (var c in await _containerService.ListByVolumeAsync(SourceEnvironment, volume, HttpContext.RequestAborted))
                     {
-                        if (seen.Add(c.Name))
+                        if (!c.IsHelper && seen.Add(c.Name))
                         {
                             affected.Add(c);
                         }

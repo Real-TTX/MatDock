@@ -24,13 +24,8 @@ public class EditModel : PageModel
 
     public bool IsEdit => Input.Id is > 0;
 
-    /// <summary>Enabled state of the loaded environment (for the Enable/Disable button on the edit page).</summary>
-    public bool IsEnabled { get; private set; } = true;
-
     /// <summary>The saved SSH host key (null = none yet).</summary>
     public string? HostKeyFingerprint { get; private set; }
-
-    public DockerConnectionResult? TestResult { get; private set; }
 
     /// <summary>Set after "Generate key pair"; shown so the user can install it on the host.</summary>
     public string? GeneratedPublicKey { get; private set; }
@@ -102,6 +97,14 @@ public class EditModel : PageModel
 
         [StringLength(200)]
         public string? CertificateFingerprint { get; set; }
+
+        /// <summary>Off: MatDock does not connect to it, and it is not offered for a choice.</summary>
+        public bool Enabled { get; set; } = true;
+
+        // The own alert limits of the host: empty = the limit of the notification settings, 0 = no alert.
+        [Range(0, 100, ErrorMessage = "Enter a percentage from 0 to 100.")] public int? AlertCpuPercent { get; set; }
+        [Range(0, 100, ErrorMessage = "Enter a percentage from 0 to 100.")] public int? AlertMemPercent { get; set; }
+        [Range(0, 100, ErrorMessage = "Enter a percentage from 0 to 100.")] public int? AlertDiskPercent { get; set; }
     }
 
     public async Task<IActionResult> OnGetAsync(long? id)
@@ -115,21 +118,10 @@ public class EditModel : PageModel
             }
 
             MapToInput(entity);
-            IsEnabled = entity.IsEnabled;
             HostKeyFingerprint = entity.HostKeyFingerprint;
         }
 
         return Page();
-    }
-
-    public async Task<IActionResult> OnPostToggleAsync(long id, bool enable)
-    {
-        var ok = await _environmentService.SetEnabledAsync(id, enable, HttpContext.RequestAborted);
-        StatusMessage = ok
-            ? (enable ? "Environment enabled." : "Environment disabled – excluded from automatic runs and selection lists.")
-            : "Environment not found.";
-        IsError = !ok;
-        return RedirectToPage(new { id });
     }
 
     public async Task<IActionResult> OnPostForgetHostKeyAsync(long id)
@@ -175,10 +167,12 @@ public class EditModel : PageModel
             StatusMessage = "Environment created.";
         }
 
+        var saved = Input.Id!.Value;
+        await _environmentService.SetAlertLimitsAsync(saved, Input.AlertCpuPercent, Input.AlertMemPercent, Input.AlertDiskPercent, HttpContext.RequestAborted);
+        await _environmentService.SetEnabledAsync(saved, Input.Enabled, HttpContext.RequestAborted);
         IsError = false;
-        // Test right away: the list shows whether it is reachable and later commands know how Docker is reached there.
-        var test = await _environmentService.TestAndPersistAsync(Input.Id!.Value, HttpContext.RequestAborted);
-        if (!test.Success)
+        // Test right away: the list shows whether it is reachable and later commands know how Docker is reached there. MatDock does not connect to a disabled one.
+        if (Input.Enabled && await _environmentService.TestAndPersistAsync(saved, HttpContext.RequestAborted) is { Success: false } test)
         {
             StatusMessage += " The connection test failed: " + test.Message;
             IsError = true;
@@ -202,50 +196,41 @@ public class EditModel : PageModel
         return Page();
     }
 
+    /// <summary>Tries the fields as they are in the form. The answer is only words: what was typed (a password, a key) stays in the page and never comes back in HTML.</summary>
     public async Task<IActionResult> OnPostTestAsync()
     {
-        // Only the connection fields matter for a test; ignore Name/Description validation.
-        ModelState.Remove("Input.Name");
-
-        if (Input.ConnectionType == ConnectionType.Ssh
-            && (string.IsNullOrWhiteSpace(Input.Host) || string.IsNullOrWhiteSpace(Input.Username)))
+        // Only the connection fields matter for a test.
+        foreach (var field in new[] { nameof(Input.Name), nameof(Input.Description), nameof(Input.BaseUrl), nameof(Input.AlertCpuPercent), nameof(Input.AlertMemPercent), nameof(Input.AlertDiskPercent) })
         {
-            ModelState.AddModelError(string.Empty, "Host and user are required for the test.");
-            return Page();
+            ModelState.Remove($"Input.{field}");
         }
 
-        if (Input.ConnectionType is ConnectionType.Tcp or ConnectionType.Bridge)
+        ValidateConnection();
+        if (!ModelState.IsValid)
         {
-            ValidateConnection();
-            if (!ModelState.IsValid)
-            {
-                return Page();
-            }
+            return Answer(false, string.Join(" ", ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage)));
         }
 
         try
         {
             var settings = await _environmentService.BuildTestSettingsAsync(ToServiceInput(), Input.Id, HttpContext.RequestAborted);
-            TestResult = await _connectionService.TestConnectionAsync(settings, HttpContext.RequestAborted);
-            if (TestResult.Success && Input.Id is > 0 && settings.HostKeyFingerprint is null
+            var result = await _connectionService.TestConnectionAsync(settings, HttpContext.RequestAborted);
+            if (result.Success && Input.Id is > 0 && settings.HostKeyFingerprint is null
                 && await _environmentService.GetAsync(Input.Id.Value, HttpContext.RequestAborted) is { } saved
                 && EnvironmentService.SameEndpoint(saved, ToServiceInput()))
             {
                 // The first successful connection to the saved host: its key is the one to expect from now on.
-                await _environmentService.RememberHostKeyAsync(saved.Id, TestResult.HostKeyFingerprint, HttpContext.RequestAborted);
+                await _environmentService.RememberHostKeyAsync(saved.Id, result.HostKeyFingerprint, HttpContext.RequestAborted);
             }
 
-            if (Input.Id is > 0)
-            {
-                HostKeyFingerprint = (await _environmentService.GetAsync(Input.Id.Value, HttpContext.RequestAborted))?.HostKeyFingerprint;
-            }
+            return Answer(result.Success, result.Message);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            TestResult = DockerConnectionResult.Fail($"Credentials could not be read: {ex.Message}");
+            return Answer(false, $"Credentials could not be read: {ex.Message}");
         }
 
-        return Page();
+        static JsonResult Answer(bool ok, string message) => new(new { ok, message });
     }
 
     private EnvironmentInput ToServiceInput()
@@ -288,6 +273,10 @@ public class EditModel : PageModel
             // Certificates are public; the keys and passwords are never sent back to the browser.
             TlsCa = entity.TlsCa,
             TlsCert = entity.TlsCert,
+            Enabled = entity.IsEnabled,
+            AlertCpuPercent = entity.AlertCpuPercent,
+            AlertMemPercent = entity.AlertMemPercent,
+            AlertDiskPercent = entity.AlertDiskPercent,
         };
         if (entity.ConnectionType == ConnectionType.Bridge)
         {

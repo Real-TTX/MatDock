@@ -1,0 +1,32 @@
+@model NamePicker
+@* Names to tick, with a filter and "Select all" for the ones it shows (matdock.js). *@
+@if (Model.Error is not null)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
+}
+@if (Model.Choices.Count > 0)
+{
+    <div class="md-vol-picker" data-vol-picker>
+        <div class="mat-input-icon">
+            <icon name="search" />
+            <input type="search" class="mat-input" data-vol-filter placeholder="Filter…" autocomplete="off" aria-label="Filter the @(Model.Noun)s" />
+        </div>
+        <div class="mat-row">
+            <button type="button" class="mat-btn mat-btn--ghost mat-btn--sm" data-vol-set="all">Select all</button>
+            <button type="button" class="mat-btn mat-btn--ghost mat-btn--sm" data-vol-set="none">None</button>
+        </div>
+        <div class="md-vol-picker__list">
+            @foreach (var c in Model.Choices)
+            {
+                <label class="mat-check" data-vol-row data-name="@c.Name">
+                    <input type="checkbox" name="@Model.Field" value="@c.Name" checked="@c.Ticked" />
+                    <span class="mat-text-break"><icon name="@Model.Icon" /> @c.Name@(c.Found ? "" : " (not found)")</span>
+                </label>
+            }
+        </div>
+    </div>
+}
+else if (Model.Error is null)
+{
+    <p class="mat-muted">@(Model.Empty ?? $"No {Model.Noun}s here.")</p>
+}

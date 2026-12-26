@@ -54,6 +54,11 @@ public static partial class ContainerCommands
             + "{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.depends_on\"}}' "
             + string.Join(' ', ids.Select(i => "'" + Checked(i) + "'"));
 
+    /// <summary>The restart policies of containers, <c>id|policy</c> per line.</summary>
+    public static string RestartPolicies(string dockerHead, IEnumerable<string> ids)
+        => VolumeCommands.PathPrefix + dockerHead + " inspect --type container --format '{{.Id}}|{{.HostConfig.RestartPolicy.Name}}' "
+            + string.Join(' ', ids.Select(i => "'" + Checked(i) + "'"));
+
     /// <summary>One container by id (as a docker ps JSON line).</summary>
     public static string Get(string dockerHead, string id)
     {
@@ -63,6 +68,17 @@ public static partial class ContainerCommands
         }
 
         return VolumeCommands.PathPrefix + dockerHead + " ps -a --filter id='" + id + "' --format '{{json .}}'";
+    }
+
+    /// <summary>The containers whose name contains <paramref name="name"/> (Docker's filter is no exact match; the caller picks).</summary>
+    public static string GetByName(string dockerHead, string name)
+    {
+        if (!IsValidId(name))
+        {
+            throw new ArgumentException($"Invalid container name: '{name}'.", nameof(name));
+        }
+
+        return VolumeCommands.PathPrefix + dockerHead + " ps -a --filter name='" + name + "' --format '{{json .}}'";
     }
 
     /// <summary>The mounts (volumes/binds) of one container as a JSON array.</summary>
@@ -160,8 +176,20 @@ public static partial class ContainerCommands
         return VolumeCommands.PathPrefix + $"{dockerHead} logs --tail {lines} '{id}' 2>&1";
     }
 
-    /// <summary>Follows a container's logs live (<c>-f</c>). Streams until the channel/process is closed.</summary>
-    public static string LogsFollow(string dockerHead, string id, int tail, bool timestamps = false)
+    // The time of a line as Docker prints it (docker logs -t).
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})\z")]
+    private static partial Regex LogTimeRegex();
+
+    /// <summary>Whether <paramref name="since"/> is the time of a log line, which a stream that goes on starts from.</summary>
+    public static bool IsValidLogTime(string since) => LogTimeRegex().IsMatch(since);
+
+    private static string Since(string? since)
+        => string.IsNullOrEmpty(since) ? string.Empty
+            : IsValidLogTime(since) ? $" --since '{since}'"
+            : throw new ArgumentException($"Invalid time: '{since}'.", nameof(since));
+
+    /// <summary>Follows a container's logs live (<c>-f</c>), with <paramref name="since"/> from that time on. Streams until the channel/process is closed.</summary>
+    public static string LogsFollow(string dockerHead, string id, int tail, bool timestamps = false, string? since = null)
     {
         if (!IsValidId(id))
         {
@@ -170,12 +198,12 @@ public static partial class ContainerCommands
 
         var lines = Math.Clamp(tail, 0, 5000); // 0 = only new lines (used on resume)
         var t = timestamps ? " -t" : string.Empty;
-        return VolumeCommands.PathPrefix + $"{dockerHead} logs -f{t} --tail {lines} '{id}' 2>&1";
+        return VolumeCommands.PathPrefix + $"{dockerHead} logs -f{t} --tail {lines}{Since(since)} '{id}' 2>&1";
     }
 
     /// <summary>Follows the logs of every container of a compose project (stack), each line prefixed with its service.
     /// Compose finds the containers by the project label, so no compose file is needed (discovered stacks work too).</summary>
-    public static string StackLogsFollow(string dockerHead, string project, int tail, bool timestamps = false)
+    public static string StackLogsFollow(string dockerHead, string project, int tail, bool timestamps = false, string? since = null)
     {
         if (!IsValidId(project))
         {
@@ -184,7 +212,7 @@ public static partial class ContainerCommands
 
         var lines = Math.Clamp(tail, 0, 5000);
         var t = timestamps ? " -t" : string.Empty;
-        return VolumeCommands.PathPrefix + $"{dockerHead} compose -p '{project}' logs -f --no-color{t} --tail {lines} 2>&1";
+        return VolumeCommands.PathPrefix + $"{dockerHead} compose -p '{project}' logs -f --no-color{t} --tail {lines}{Since(since)} 2>&1";
     }
 
     /// <summary>
@@ -234,17 +262,5 @@ public static partial class ContainerCommands
         var inner = "stty cols " + Math.Clamp(cols, 1, 500) + " rows " + Math.Clamp(rows, 1, 200) + " 2>/dev/null; exec "
                     + ExecShell(dockerHead, id);
         return VolumeCommands.PathPrefix + "exec script -qfec " + VolumeFileCommands.ShellQuote(inner) + " /dev/null";
-    }
-
-    /// <summary>
-    /// A non-streaming snapshot of container lifecycle events from the last <paramref name="sinceHours"/> hours.
-    /// Both <c>--since</c> and <c>--until</c> are set so <c>docker events</c> returns the window and exits
-    /// (with only <c>--since</c> it would keep streaming live and block the SSH command).
-    /// </summary>
-    public static string Events(string dockerHead, int sinceHours)
-    {
-        var hours = Math.Clamp(sinceHours, 1, 168);
-        return VolumeCommands.PathPrefix + dockerHead +
-               " events --since " + hours + "h --until 0s --filter type=container --format '{{json .}}'";
     }
 }

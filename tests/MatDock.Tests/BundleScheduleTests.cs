@@ -405,7 +405,9 @@ public class BundleScheduleTests
     private sealed class SilentNotifier : INotificationService
     {
         public Task NotifyBackupResultAsync(string title, string summary, bool success, CancellationToken ct = default) => Task.CompletedTask;
-        public Task<(bool Ok, string Message)> SendTestAsync(CancellationToken ct = default) => Task.FromResult((true, "ok"));
+        public Task<(bool Ok, string Message)> SendTestAsync(NotificationTarget target, CancellationToken ct = default) => Task.FromResult((true, "ok"));
+
+        public Task<bool> ReachesAnyoneAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<(bool Ok, string Message)> NotifyAsync(string subject, string body, CancellationToken ct = default) => Task.FromResult((true, "ok"));
     }
 }

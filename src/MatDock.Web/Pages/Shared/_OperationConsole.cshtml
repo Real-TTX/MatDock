@@ -2,7 +2,7 @@
 @{
     var op = Model.Operation;
     var running = !op.IsFinished;
-    var state = running ? "Running…" : op.Error is null ? "Done" : "Failed";
+    var state = running ? "Running" : op.Error is null ? "Success" : "Failed";
 }
 <section class="mat-card md-log md-console" id="console" data-console="@MatDock.Web.Support.OperationConsoleEndpoint.Path/@op.Id"
          data-console-running="@(running ? "true" : "false")" data-console-file="@Model.FileName" aria-label="@Model.Title">
@@ -19,7 +19,7 @@
         <div class="mat-toolbar" role="toolbar" aria-label="Console tools">
             <div class="mat-input-icon md-log__search">
                 <icon name="search" />
-                <input type="search" class="mat-input mat-input--sm" data-console-search placeholder="Search…" aria-label="Search the output" autocomplete="off" />
+                <input type="search" class="mat-input mat-input--sm" data-console-search placeholder="Search" aria-label="Search the output" autocomplete="off" />
             </div>
             <span class="mat-toolbar__info md-log__matches" data-console-matches aria-live="polite"></span>
             <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-console-prev title="Previous match" aria-label="Previous match"><icon name="chevron-up" /></button>

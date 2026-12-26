@@ -109,7 +109,35 @@ public sealed class ContainerService
         }
 
         await AddStatsAsync(environment, settings, head, client, containers, ct, statsFresh);
+        await AddRestartPoliciesAsync(environment, head, client, containers, ct);
         return containers;
+    }
+
+    /// <summary>The restart policy of the containers that ended well, best effort: it tells one that was stopped from one whose work is done.</summary>
+    private async Task AddRestartPoliciesAsync(DockerEnvironment environment, string head, IHostSession client, IReadOnlyList<DockerContainer> containers, CancellationToken ct)
+    {
+        var ended = containers.Where(c => c.EndedWell && ContainerCommands.IsValidId(c.Id)).ToList();
+        if (ended.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            // One that is gone meanwhile makes the command fail; the others are answered all the same.
+            var result = await RunCommandAsync(client, ContainerCommands.RestartPolicies(head, ended.Select(c => c.Id)), ct);
+            foreach (var parts in result.StdOut.Split('\n').Select(l => l.Trim().Split('|')).Where(p => p.Length == 2))
+            {
+                if (ended.FirstOrDefault(c => parts[0].StartsWith(c.Id, StringComparison.Ordinal)) is { } container)
+                {
+                    container.RestartPolicy = parts[1];
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Restart policies unavailable for env {Env}.", environment.Id);
+        }
     }
 
     /// <summary>
@@ -216,6 +244,7 @@ public sealed class ContainerService
             if (includeStats)
             {
                 await AddStatsAsync(environment, settings, head, client, containers, ct);
+                await AddRestartPoliciesAsync(environment, head, client, containers, ct);
             }
 
             return containers;
@@ -224,37 +253,6 @@ public sealed class ContainerService
         {
             _logger.LogDebug(ex, "ListByProject {Project} on env {Env} failed.", project, environment.Id);
             return Array.Empty<DockerContainer>();
-        }
-    }
-
-    /// <summary>
-    /// Recent container lifecycle events (created/started/stopped/…) from the last <paramref name="sinceHours"/>
-    /// hours, newest first. Best-effort: returns an empty list if the host is unreachable or its Docker is too
-    /// old to support the events window.
-    /// </summary>
-    public async Task<IReadOnlyList<ContainerEvent>> ListEventsAsync(DockerEnvironment environment, int sinceHours = 24, CancellationToken ct = default)
-    {
-        var settings = _environmentService.BuildSettings(environment);
-        var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
-
-        try
-        {
-            using var client = _hostSessionFactory.Create(settings);
-            await ConnectAsync(client, settings, ct);
-            var result = await RunCommandAsync(client, ContainerCommands.Events(head, sinceHours), ct);
-            if (result.ExitStatus != 0)
-            {
-                return Array.Empty<ContainerEvent>();
-            }
-
-            return ParseEvents(result.StdOut)
-                .OrderByDescending(e => e.TimeUtc)
-                .ToList();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "docker events unavailable for env {Env}.", environment.Id);
-            return Array.Empty<ContainerEvent>();
         }
     }
 
@@ -317,7 +315,7 @@ public sealed class ContainerService
         }
     }
 
-    /// <summary>One container by id plus its mounts and live stats. Container is null if not found / unreachable.</summary>
+    /// <summary>One container by id plus its mounts and live stats. Container is null when the host has none like it; it throws when the host cannot say.</summary>
     public async Task<(DockerContainer? Container, IReadOnlyList<ContainerMount> Mounts)> GetDetailAsync(DockerEnvironment environment, string id, CancellationToken ct = default)
     {
         if (!ContainerCommands.IsValidId(id))
@@ -333,6 +331,18 @@ public sealed class ContainerService
 
         var psResult = await RunCommandAsync(client, ContainerCommands.Get(head, id), ct);
         var container = psResult.ExitStatus == 0 ? ParseContainers(psResult.StdOut).FirstOrDefault() : null;
+        if (container is null)
+        {
+            // Not an id: a link that only knows the name (what uses a volume or a network).
+            var named = await RunCommandAsync(client, ContainerCommands.GetByName(head, id), ct);
+            if (named.ExitStatus != 0)
+            {
+                throw new InvalidOperationException(DockerErrorMessages.InterpretDockerError(named.StdErr, named.StdOut));
+            }
+
+            container = ParseContainers(named.StdOut).FirstOrDefault(c => c.Name == id);
+        }
+
         if (container is null)
         {
             return (null, Array.Empty<ContainerMount>());
@@ -533,6 +543,19 @@ public sealed class ContainerService
         }
 
         return (ContainerRunSpecs.FromInspect(container, image), container);
+    }
+
+    /// <summary>Why a container could not be read: null when its host answers and has none like it (it was removed), else what went wrong.</summary>
+    public async Task<string?> WhyUnreadAsync(DockerEnvironment environment, string id, CancellationToken ct = default)
+    {
+        try
+        {
+            return (await GetDetailAsync(environment, id, ct)).Container is null ? null : "The container could not be read. Try it again.";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex.Message;
+        }
     }
 
     /// <summary>Changes the limits or the restart policy of a container (<c>docker update</c>).</summary>
@@ -819,91 +842,6 @@ public sealed class ContainerService
         {
             c.HostCores = cores;
         }
-    }
-
-    /// <summary>Parses the JSON-lines output of <c>docker events --format '{{json .}}'</c> into events.</summary>
-    public static IReadOnlyList<ContainerEvent> ParseEvents(string output)
-    {
-        var list = new List<ContainerEvent>();
-        foreach (var line in output.Split('\n'))
-        {
-            var trimmed = line.Trim();
-            if (trimmed.Length == 0)
-            {
-                continue;
-            }
-
-            try
-            {
-                using var doc = JsonDocument.Parse(trimmed);
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    continue;
-                }
-
-                static string? Str(JsonElement e, string name) =>
-                    e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-
-                // Defensive: the command already filters to container, but a mixed daemon could still slip.
-                var type = Str(root, "Type") ?? "container";
-                if (!string.Equals(type, "container", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                // Newer daemons emit "Action"; legacy ones "status". Actions may carry a suffix
-                // ("exec_create: sh") — keep only the head token, lower-cased.
-                var action = Str(root, "Action") ?? Str(root, "status") ?? string.Empty;
-                var colon = action.IndexOf(':');
-                if (colon > 0)
-                {
-                    action = action[..colon];
-                }
-
-                action = action.Trim().ToLowerInvariant();
-                if (action.Length == 0)
-                {
-                    continue;
-                }
-
-                string? name = null, image = null;
-                var id = Str(root, "id");
-                if (root.TryGetProperty("Actor", out var actor) && actor.ValueKind == JsonValueKind.Object)
-                {
-                    id = Str(actor, "ID") ?? id;
-                    if (actor.TryGetProperty("Attributes", out var attrs) && attrs.ValueKind == JsonValueKind.Object)
-                    {
-                        name = Str(attrs, "name");
-                        image = Str(attrs, "image");
-                    }
-                }
-
-                image ??= Str(root, "from"); // legacy: image is reported as "from"
-                var shortId = string.IsNullOrEmpty(id) ? string.Empty : ShortId(id);
-
-                long unix = 0;
-                if (root.TryGetProperty("time", out var t) && t.ValueKind == JsonValueKind.Number)
-                {
-                    unix = t.GetInt64();
-                }
-
-                var timeUtc = unix > 0 ? DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime : default;
-
-                list.Add(new ContainerEvent(
-                    timeUtc,
-                    action,
-                    name ?? (shortId.Length > 0 ? shortId : "?"),
-                    image,
-                    shortId));
-            }
-            catch (JsonException)
-            {
-                // skip malformed line
-            }
-        }
-
-        return list;
     }
 
     /// <summary>Parses the JSON array from <c>docker inspect --format '{{json .Mounts}}'</c>.</summary>

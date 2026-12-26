@@ -32,27 +32,61 @@ public sealed class AlertPagesTests : IClassFixture<MatDockFactory>
     {
         var browser = await AdminAsync();
         var page = await (await browser.GetAsync("/Settings/Notifications")).Content.ReadAsStringAsync();
-        Assert.Contains("handler=Alerts", page);
+        Assert.Contains("What to report", page);
+        Assert.Contains("Nothing is sent yet.", page);
         Assert.Contains("value=\"HostThreshold\"", page);
 
-        await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Alerts",
+        await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Save",
             ("Alerts.Disk", "85"), ("Alerts.Mem", "90"), ("Alerts.Cpu", ""), ("Alerts.RestartCount", "4"), ("Alerts.RestartMinutes", "15"),
-            ("Alerts.Notify", "HostThreshold"), ("Alerts.Notify", "ContainerRestartLoop"));
+            ("Alerts.Notify", "HostThreshold"), ("Alerts.Notify", "ContainerRestartLoop"), ("Input.NotifyOnSuccess", "true"));
 
         var settings = _site.Db(db => db.NotificationSettings.Single());
         Assert.Equal((85, 90, (int?)null, 4, 15), (settings.HostDiskLimit, settings.HostMemLimit, settings.HostCpuLimit, settings.RestartLoopCount, settings.RestartLoopMinutes));
+        Assert.Equal((true, false), (settings.NotifyOnSuccess, settings.NotifyOnFailure));
         var notify = _site.Db(db => db.ScheduledTasks.Where(s => s.Action == ScheduleAction.Notify && s.Enabled).Select(s => s.Event).ToList());
         Assert.Contains(ScheduleEvent.HostThreshold, notify);
         Assert.Contains(ScheduleEvent.ContainerRestartLoop, notify);
 
         // Unticked: the schedule is switched off, not deleted.
-        await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Alerts",
+        await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Save",
             ("Alerts.Disk", "85"), ("Alerts.RestartCount", "4"), ("Alerts.RestartMinutes", "15"), ("Alerts.Notify", "HostThreshold"));
         var loop = _site.Db(db => db.ScheduledTasks.Single(s => s.Event == ScheduleEvent.ContainerRestartLoop && s.Action == ScheduleAction.Notify));
         Assert.False(loop.Enabled);
 
-        await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Alerts", ("Alerts.Disk", "150"), ("Alerts.RestartCount", "4"), ("Alerts.RestartMinutes", "15"));
+        var refused = await PostAsync(browser, "/Settings/Notifications", "/Settings/Notifications?handler=Save", ("Alerts.Disk", "150"), ("Alerts.RestartCount", "4"), ("Alerts.RestartMinutes", "15"));
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode); // said on the page, with what was typed
+        Assert.Contains("value=\"150\"", await refused.Content.ReadAsStringAsync());
         Assert.Equal(85, _site.Db(db => db.NotificationSettings.Single()).HostDiskLimit);
+    }
+
+    [Fact]
+    public async Task E_mail_and_the_webhook_have_pages_of_their_own_and_switched_off_they_keep_what_was_typed()
+    {
+        var browser = await AdminAsync();
+        var refused = await PostAsync(browser, "/Settings/EmailEdit", "/Settings/EmailEdit?handler=Save", ("Input.SmtpEnabled", "true"), ("Input.SmtpTo", "ops@example.org"));
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("Enter the mail server.", await refused.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.Redirect, (await PostAsync(browser, "/Settings/EmailEdit", "/Settings/EmailEdit?handler=Save", ("Input.SmtpEnabled", "true"),
+            ("Input.SmtpTo", "ops@example.org"), ("Input.SmtpHost", "smtp.example.org"), ("Input.SmtpPort", "465"), ("Input.SmtpFrom", "m@example.org"), ("Input.SmtpPassword", "mail-secret-1"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(browser, "/Settings/WebhookEdit", "/Settings/WebhookEdit?handler=Save", ("Input.Enabled", "true"), ("Input.Url", "nowhere"))).StatusCode);
+        await PostAsync(browser, "/Settings/WebhookEdit", "/Settings/WebhookEdit?handler=Save", ("Input.Enabled", "true"), ("Input.Url", "https://hooks.example.org/in/token-77"));
+
+        var saved = _site.Db(db => db.NotificationSettings.Single());
+        Assert.Equal((true, "smtp.example.org", 465, true), (saved.SmtpEnabled, saved.SmtpHost, saved.SmtpPort, saved.WebhookEnabled));
+        var list = await (await browser.GetAsync("/Settings/Notifications")).Content.ReadAsStringAsync();
+        Assert.Contains("ops@example.org", list);
+        Assert.Contains("hooks.example.org", list);
+        Assert.DoesNotContain("token-77", list); // the path of a webhook is often its secret
+        Assert.DoesNotContain("Nothing is sent yet.", list);
+        Assert.DoesNotContain("mail-secret-1", await (await browser.GetAsync("/Settings/EmailEdit")).Content.ReadAsStringAsync());
+
+        // Switched off, the fields are hidden and not posted.
+        await PostAsync(browser, "/Settings/EmailEdit", "/Settings/EmailEdit?handler=Save", ("Input.SmtpEnabled", "false"));
+        await PostAsync(browser, "/Settings/WebhookEdit", "/Settings/WebhookEdit?handler=Save", ("Input.Enabled", "false"));
+        var off = _site.Db(db => db.NotificationSettings.Single());
+        Assert.Equal((false, "smtp.example.org", "ops@example.org", false, "https://hooks.example.org/in/token-77"), (off.SmtpEnabled, off.SmtpHost, off.SmtpTo, off.WebhookEnabled, off.WebhookUrl));
+        Assert.Equal(saved.EncryptedSmtpPassword, off.EncryptedSmtpPassword);
     }
 
     [Fact]
@@ -85,10 +119,11 @@ public sealed class AlertPagesTests : IClassFixture<MatDockFactory>
     {
         var envId = _site.AddLocalEnvironment("limits-host");
         var browser = await AdminAsync();
-        var page = $"/Environments/Detail?id={envId}";
-        await PostAsync(browser, page, $"{page}&handler=Alerts", ("cpu", "0"), ("mem", ""), ("disk", "95"));
+        await PostAsync(browser, $"/Environments/Edit?id={envId}", "/Environments/Edit?handler=Save", ("Input.Id", envId.ToString()), ("Input.Name", "limits-host"),
+            ("Input.ConnectionType", "Local"), ("Input.Enabled", "true"), ("Input.AlertCpuPercent", "0"), ("Input.AlertMemPercent", ""), ("Input.AlertDiskPercent", "95"));
 
         var env = _site.Db(db => db.Environments.Single(e => e.Id == envId));
         Assert.Equal((0, (int?)null, 95), (env.AlertCpuPercent, env.AlertMemPercent, env.AlertDiskPercent));
+        Assert.True(env.IsEnabled);
     }
 }

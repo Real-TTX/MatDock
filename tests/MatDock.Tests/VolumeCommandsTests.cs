@@ -30,7 +30,7 @@ public class VolumeCommandsTests
     public void Export_builds_expected_command()
     {
         var cmd = VolumeCommands.Export("data", "busybox");
-        Assert.Contains("docker run --rm --log-driver none -v 'data':/from:ro 'busybox' tar -C /from -cf - .", cmd);
+        Assert.Contains("docker run --rm --label matdock.helper=1 --log-driver none -v 'data':/from:ro 'busybox' tar -C /from -cf - .", cmd);
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public class VolumeCommandsTests
     public void Export_names_the_helper_when_asked()
     {
         var cmd = VolumeCommands.Export("data", "busybox", containerName: "matdock-backup-0123456789ab");
-        Assert.Contains("docker run --rm --log-driver none --name 'matdock-backup-0123456789ab' -v 'data':/from:ro 'busybox' tar -C /from -cf - .", cmd);
+        Assert.Contains("docker run --rm --label matdock.helper=1 --log-driver none --name 'matdock-backup-0123456789ab' -v 'data':/from:ro 'busybox' tar -C /from -cf - .", cmd);
     }
 
     [Theory]
@@ -78,7 +78,7 @@ public class VolumeCommandsTests
     public void Import_builds_expected_command()
     {
         var cmd = VolumeCommands.Import("data", "busybox");
-        Assert.Contains("docker run --rm -i --log-driver none -v 'data':/to 'busybox' tar -C /to -xf -", cmd);
+        Assert.Contains("docker run --rm --label matdock.helper=1 -i --log-driver none -v 'data':/to 'busybox' tar -C /to -xf -", cmd);
     }
 
     [Fact]

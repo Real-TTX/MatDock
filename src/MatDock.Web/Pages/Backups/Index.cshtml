@@ -1,67 +1,207 @@
 @page
-@using MatDock.Core.Volumes
+@using MatDock.Core.Schedules
 @model MatDock.Web.Pages.Backups.IndexModel
 @{
     ViewData["Title"] = "Backups";
+
+    async Task Actions(string name, string when, string restore, string download, string deleteHandler, long id, bool complete, string goes)
+    {
+        <div class="mat-table__actions">
+            @if (complete)
+            {
+                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@restore" data-tip="Restore" aria-label="Restore @name"><icon name="restore" /></a>
+                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@download" download data-tip="Download" aria-label="Download the backup of @name"><icon name="download" /></a>
+            }
+            <form method="post" asp-page-handler="@deleteHandler" data-confirm-danger data-confirm-ok="Delete" data-confirm-title="Delete the backup of @name?" data-confirm="@goes">
+                <input type="hidden" name="id" value="@id" /><input type="hidden" name="target" value="@name" />
+                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Delete" aria-label="Delete the backup of @name of @when"><icon name="trash" /></button>
+            </form>
+        </div>
+    }
 }
 
 <partial name="_BackupTabs" />
 <partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
+@foreach (var (environment, volume) in Model.OpenRestores)
+{
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">The restore of volume @volume on @environment was interrupted. MatDock keeps trying to put its data back.</div></div>
+}
+@if (!Model.Scheduled)
+{
+    <div class="mat-alert mat-alert--info">
+        <icon name="info" />
+        <div class="mat-alert__body">
+            <strong class="mat-alert__title">No automatic backups yet.</strong>
+            <div class="mat-alert__actions"><a class="mat-btn mat-btn--secondary mat-btn--sm" href="/Schedules/Edit?action=BundleBackup"><icon name="plus" /><span>New schedule</span></a></div>
+        </div>
+    </div>
+}
+
+<div class="mat-stats">
+    <div class="mat-stat @(Model.LastFailed ? "mat-stat--danger" : "")">
+        <span class="mat-stat__label">Last backup</span>
+        <span class="mat-stat__value">@(Model.LastBackupUtc is null ? Html.Raw("None") : Ui.Ago(Model.LastBackupUtc))</span>
+        @if (Model.LastFailed) { <span class="mat-stat__delta">The last run failed</span> }
+    </div>
+    <div class="mat-stat">
+        <span class="mat-stat__label">Next run</span>
+        <span class="mat-stat__value">@(Model.NextRunUtc is null ? Html.Raw("None") : Ui.Next(Model.NextRunUtc))</span>
+    </div>
+    <div class="mat-stat @(Model.FailedLately > 0 ? "mat-stat--danger" : "")">
+        <span class="mat-stat__label">Failed (7 days)</span>
+        <span class="mat-stat__value">@Model.FailedLately</span>
+    </div>
+    <a class="mat-stat @(Model.StacksWithout > 0 ? "mat-stat--warning" : "")" href="/Stacks?EnvId=0&Backup=none">
+        <span class="mat-stat__label"><span class="md-wide-word">Stacks </span>without a backup</span>
+        <span class="mat-stat__value">@Model.StacksWithout</span>
+    </a>
+</div>
+
+<mat-table>
+    <mat-table-toolbar model="Model.Toolbar" />
+    <mat-table-body>
+        @if (Model.Items.Count == 0 && Model.Toolbar.Visible)
+        {
+            <partial name="_NothingMatches" model="Model.Toolbar" />
+        }
+        else if (Model.Items.Count == 0)
+        {
+            <div class="mat-empty">
+                <div class="mat-empty__icon"><icon name="save" /></div>
+                <p class="mat-empty__title">No backups yet.</p>
+            </div>
+        }
+        else
+        {
+            <div class="mat-table-wrap">
+                <table class="mat-table md-pick-table" data-groups="backups">
+                    <thead><tr><th>Name</th><th>When</th><th class="mat-num">Size</th><th>Target</th><th>Status</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                    @foreach (var entry in Model.Items)
+                    {
+                        if (entry.Stack is { } b)
+                        {
+                            var open = Model.IsOpen(entry);
+                            var state = b.Status switch
+                            {
+                                StackBackupStatus.Succeeded => StatusView.Result(true, b.Message),
+                                StackBackupStatus.Failed => StatusView.Result(false, b.Message),
+                                _ => new StatusView("Running", StatusView.Busy, null, b.Message),
+                            };
+                            var kind = b.Kind switch { StackBackupKind.Scheduled => "scheduled", StackBackupKind.PreUpdate => "before an update", _ => "by hand" };
+                            <tbody class="mat-group @(open ? "" : "is-collapsed")" data-group="@b.Id" data-group-fixed>
+                                <tr class="mat-group__head md-group-row">
+                                    <td class="mat-table__primary" data-label="Name">
+                                        @if (entry.Volumes.Count > 0)
+                                        {
+                                            <button type="button" class="mat-group__toggle" data-group-toggle aria-expanded="@(open ? "true" : "false")" aria-label="@b.StackName, @Ui.Count(entry.Volumes.Count, "volume")"><icon name="chevron-down" class="mat-group__chev" /><span class="mat-group__title">@b.StackName</span></button>
+                                        }
+                                        else
+                                        {
+                                            <span class="md-group-row__alone">@b.StackName</span>
+                                        }
+                                        <small class="mat-muted">@b.EnvironmentName, @kind@(string.IsNullOrEmpty(b.Note) ? "" : $", {b.Note}")</small>
+                                        @if (b.Status == StackBackupStatus.Failed && !string.IsNullOrEmpty(b.Message))
+                                        {
+                                            <small class="mat-text-break">@b.Message</small>
+                                        }
+                                    </td>
+                                    <td class="mat-nowrap" data-label="When">@Ui.Ago(b.CreateDate)</td>
+                                    <td class="mat-num mat-nowrap" data-label="Size">@Ui.Size(b.SizeBytes)</td>
+                                    <td data-label="Target">@(b.BackupTargetName ?? "Local")</td>
+                                    <td class="md-pick-table__state" data-label="Status"><status-pill of="@state" /></td>
+                                    <td class="mat-table__cell-actions">
+                                        @{ await Actions(b.StackName, b.CreateDate.ToUserStamp(), $"/Backups/Restore?bundle={b.Id}", $"/Backups?handler=DownloadBundle&id={b.Id}", "DeleteBundle", b.Id, b.Status == StackBackupStatus.Succeeded,
+                                               entry.Volumes.Count == 0 ? $"It is of {b.CreateDate.ToUserStamp()}." : $"It is of {b.CreateDate.ToUserStamp()}. The archives of its {Ui.Count(entry.Volumes.Count, "volume")} go too."); }
+                                    </td>
+                                </tr>
+                                @foreach (var v in entry.Volumes)
+                                {
+                                    <tr class="mat-group__item">
+                                        <td class="mat-table__primary mat-text-break" data-label="Name">@v.VolumeName</td>
+                                        <td data-label="When"></td>
+                                        <td class="mat-num mat-nowrap" data-label="Size">@Ui.Size(v.SizeBytes)</td>
+                                        <td data-label="Target"></td>
+                                        <td data-label="Status"></td>
+                                        <td class="mat-table__cell-actions">
+                                            <div class="mat-table__actions">
+                                                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups/Restore?id=@v.Id" data-tip="Restore only this volume" aria-label="Restore only @v.VolumeName"><icon name="restore" /></a>
+                                                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Backups?handler=Download&id=@v.Id" download data-tip="Download" aria-label="Download the archive of @v.VolumeName"><icon name="download" /></a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        }
+                        else
+                        {
+                            var v = entry.Volumes[0];
+                            <tbody class="mat-group">
+                                <tr class="md-group-row">
+                                    <td class="mat-table__primary mat-text-break" data-label="Name">
+                                        <span class="md-group-row__alone">@v.VolumeName</span>
+                                        <small class="mat-muted">@v.SourceEnvironmentName, volume@(string.IsNullOrEmpty(v.Note) ? "" : $", {v.Note}")</small>
+                                    </td>
+                                    <td class="mat-nowrap" data-label="When">@Ui.Ago(v.CreateDate)</td>
+                                    <td class="mat-num mat-nowrap" data-label="Size">@Ui.Size(v.SizeBytes)</td>
+                                    <td data-label="Target">@(v.BackupTargetName ?? "Local")</td>
+                                    <td class="md-pick-table__state" data-label="Status"><status-pill of="@StatusView.Result(true)" /></td>
+                                    <td class="mat-table__cell-actions">
+                                        @{ await Actions(v.VolumeName, v.CreateDate.ToUserStamp(), $"/Backups/Restore?id={v.Id}", $"/Backups?handler=Download&id={v.Id}", "Delete", v.Id, true, $"It is of {v.CreateDate.ToUserStamp()}."); }
+                                    </td>
+                                </tr>
+                            </tbody>
+                        }
+                    }
+                </table>
+            </div>
+        }
+    </mat-table-body>
+    <mat-table-pagination><pagination model="Model.Pagination" /></mat-table-pagination>
+</mat-table>
+
 @if (Model.Jobs.Count > 0)
 {
     <section class="mat-section" id="live-backup-jobs" data-live="@(Model.Runs.Running.Count > 0 ? "10" : "60")">
-        <h2>Backup jobs</h2>
+        <h2 class="md-section-title">Schedules</h2>
         <mat-table>
             <mat-table-body>
                 <div class="mat-table-wrap">
                     <table class="mat-table">
-                        <thead>
-                            <tr><th>Environment</th><th>Job</th><th>What → where</th><th>When</th><th>Status</th><th>Next run</th><th><span class="mat-sr-only">Actions</span></th></tr>
-                        </thead>
+                        <thead><tr><th>Name</th><th>What</th><th>When</th><th>Next run</th><th>Status</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
                         <tbody>
                             @foreach (var t in Model.Jobs)
                             {
                                 var run = Model.Runs.Of(t.Id);
-                                var (tone, label, title) = MatDock.Web.Support.ScheduleView.State(t, run);
+                                var where = t.EnvironmentId is { } eid && Model.JobEnvNames.TryGetValue(eid, out var en) ? en : "All environments";
                                 <tr>
-                                    <td class="mat-nowrap" data-label="Environment">@(t.EnvironmentId is { } eid && Model.JobEnvNames.TryGetValue(eid, out var en) ? en : "All")</td>
-                                    <td data-label="Job">
-                                        <div class="mat-table__name">
-                                            <a href="/Schedules/Edit?id=@t.Id"><strong>@t.Name</strong></a>
-                                            @if (!t.Enabled)
-                                            {
-                                                <span class="mat-tag" title="Disabled">off</span>
-                                            }
-                                        </div>
+                                    <td class="mat-table__primary" data-label="Name">
+                                        <a href="/Schedules/Edit?id=@t.Id">@t.Name</a>
+                                        @if (!t.Enabled) { <status-pill of="@StatusView.Enabled(false)" /> }
                                     </td>
-                                    <td data-label="What → where">@MatDock.Web.Support.ScheduleView.Scope(t, Model.TargetNames)</td>
-                                    <td data-label="When"><span title="@t.Cron">@MatDock.Core.Schedules.CronText.Describe(t.Cron)</span></td>
+                                    <td data-label="What">@(t.Action == ScheduleAction.SelfBackup ? "MatDock itself" : $"{where}: {ScheduleView.Scope(t, Model.TargetNames)}")</td>
+                                    <td data-label="When"><span title="@t.Cron">@(t.Trigger == ScheduleTrigger.Cron ? CronText.Describe(t.Cron) : t.Trigger == ScheduleTrigger.Manual ? "By hand only" : ScheduleService.EventLabel(t.Event))</span></td>
+                                    <td class="mat-nowrap" data-label="Next run">@Ui.Next(t.Enabled && t.Trigger == ScheduleTrigger.Cron ? t.NextRunAt : null)</td>
                                     <td data-label="Status">
-                                        <span class="mat-pill @tone" title="@title">@label</span>
-                                        @if (run is null && t.LastRunAt is { } last)
-                                        {
-                                            <small class="mat-muted" title="@last.ToUserTime().ToString("dd.MM.yyyy HH:mm")">@MatDock.Web.Support.ScheduleView.Relative(last)</small>
-                                        }
+                                        <status-pill of="@StatusView.Schedule(t, run)" />
+                                        @if (run is null && t.LastRunAt is { } last) { <small class="mat-muted">@Ui.Ago(last)</small> }
                                     </td>
-                                    <td class="mat-muted mat-nowrap" data-label="Next run" title="@t.NextRunAt?.ToUserTime().ToString("dd.MM.yyyy HH:mm")">@(t.Enabled ? MatDock.Web.Support.ScheduleView.Relative(t.NextRunAt) : "–")</td>
                                     <td class="mat-table__cell-actions">
                                         <div class="mat-table__actions md-acts">
                                             @if (run is not null)
                                             {
-                                                <form method="post" asp-page-handler="CancelJob" data-confirm="Cancel the running backup '@t.Name'?">
+                                                <form method="post" asp-page-handler="CancelJob" data-confirm="It stops at its next step." data-confirm-title="Stop the backup @t.Name?" data-confirm-ok="Stop" data-confirm-danger>
                                                     <input type="hidden" name="id" value="@t.Id" />
-                                                    <button type="submit" class="mat-btn mat-btn--danger mat-btn--solid mat-btn--sm" disabled="@(run.Cancelling ? "disabled" : null)"><icon name="x" /><span>Cancel</span></button>
+                                                    <button type="submit" class="mat-btn mat-btn--ghost mat-btn--sm mat-btn--icon md-btn--stop" data-tip="Stop" aria-label="Stop @t.Name" disabled="@(run.Cancelling ? "disabled" : null)"><icon name="x" /></button>
                                                 </form>
                                             }
                                             else
                                             {
                                                 <form method="post" asp-page-handler="RunJob">
                                                     <input type="hidden" name="id" value="@t.Id" />
-                                                    <button type="submit" class="mat-btn md-btn--go mat-btn--sm mat-btn--icon" data-tip="Back up now" aria-label="Run @t.Name now"><icon name="play" /></button>
+                                                    <button type="submit" class="mat-btn md-btn--go mat-btn--sm mat-btn--icon" data-tip="Run now" aria-label="Run @t.Name now"><icon name="play" /></button>
                                                 </form>
                                             }
-                                            <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="/Schedules/Edit?id=@t.Id" data-tip="Edit" aria-label="Edit @t.Name"><icon name="edit" /></a>
                                         </div>
                                     </td>
                                 </tr>
@@ -73,140 +213,3 @@
         </mat-table>
     </section>
 }
-
-@if (Model.Bundles.Count > 0)
-{
-    <section class="mat-section">
-        <h2>Stack bundles</h2>
-        <mat-table>
-            <mat-table-body>
-                <div class="mat-table-wrap">
-                    <table class="mat-table">
-                        <thead>
-                            <tr><th>Environment</th><th>Stack</th><th>Kind</th><th>Status</th><th>Target</th><th class="mat-num">Volumes</th><th class="mat-num">Size</th><th>Created</th><th><span class="mat-sr-only">Actions</span></th></tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var b in Model.Bundles)
-                            {
-                                var (statusTone, statusLabel) = b.Status switch
-                                {
-                                    StackBackupStatus.Succeeded => ("mat-pill--ok", "ok"),
-                                    StackBackupStatus.Failed => ("mat-pill--error", "failed"),
-                                    _ => ("mat-pill--warn", "running"),
-                                };
-                                <tr>
-                                    <td class="mat-nowrap" data-label="Environment">@b.EnvironmentName</td>
-                                    <td data-label="Stack">
-                                        <div class="mat-table__name">
-                                            <span>@b.StackName
-                                                @if (!string.IsNullOrEmpty(b.Note))
-                                                {
-                                                    <small>@b.Note</small>
-                                                }
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td class="mat-muted mat-nowrap" data-label="Kind">@(b.Kind switch { StackBackupKind.Scheduled => "scheduled", StackBackupKind.PreUpdate => "before update", _ => "manual" })@(b.Consistent ? " · stopped" : "")</td>
-                                    <td data-label="Status"><span class="mat-pill @statusTone" title="@b.Message">@statusLabel</span></td>
-                                    <td data-label="Target"><span class="mat-tag">@(b.BackupTargetName ?? "Local")</span></td>
-                                    <td class="mat-num" data-label="Volumes">@b.VolumeCount</td>
-                                    <td class="mat-num" data-label="Size">@VolumeMigrationResult.FormatBytes(b.SizeBytes)</td>
-                                    <td class="mat-muted mat-nowrap" data-label="Created">@b.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                    <td class="mat-table__cell-actions">
-                                        <div class="mat-table__actions">
-                                            @if (b.Status == StackBackupStatus.Succeeded)
-                                            {
-                                                <form method="post" asp-page-handler="RestoreBundle" data-confirm="Restore stack '@b.StackName' from @b.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm")? The current state is backed up first.">
-                                                    <input type="hidden" name="id" value="@b.Id" />
-                                                    <button type="submit" class="mat-btn mat-btn--sm mat-btn--secondary"><icon name="restore" /><span>Restore</span></button>
-                                                </form>
-                                            }
-                                            <form method="post" asp-page-handler="DeleteBundle" data-confirm-danger data-confirm="Delete the stack backup of '@b.StackName' from @b.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm") (manifest and volume archives)?">
-                                                <input type="hidden" name="id" value="@b.Id" />
-                                                <button type="submit" class="mat-btn mat-btn--sm mat-btn--ghost mat-btn--icon" title="Delete" aria-label="Delete"><icon name="trash" /></button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </mat-table-body>
-        </mat-table>
-    </section>
-}
-
-<section class="mat-section">
-    @if (Model.Bundles.Count > 0)
-    {
-        <h2>Volume backups</h2>
-    }
-    <mat-table>
-        <mat-table-toolbar>
-            <form method="get" class="mat-row js-autosubmit md-toolbar-form">
-                @if (!string.IsNullOrEmpty(Model.Volume))
-                {
-                    <input type="hidden" name="Volume" value="@Model.Volume" />
-                }
-                <div class="mat-input-icon mat-toolbar__search">
-                    <icon name="search" />
-                    <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search (volume, environment)…" aria-label="Search backups" />
-                </div>
-                @if (Model.EnvNames.Count > 1)
-                {
-                    <select id="filter-env" name="Env" class="mat-select mat-w-auto" aria-label="Environment">
-                        <option value="">All environments</option>
-                        @foreach (var n in Model.EnvNames)
-                        {
-                            <option value="@n" selected="@(Model.Env == n)">@n</option>
-                        }
-                    </select>
-                }
-                <span class="mat-toolbar__spacer"></span>
-                <span class="mat-toolbar__info">@Model.Items.Count backups</span>
-            </form>
-        </mat-table-toolbar>
-
-        <mat-table-body>
-            @if (Model.Items.Count == 0)
-            {
-                <div class="mat-empty">
-                    <div class="mat-empty__icon"><icon name="save" /></div>
-                    <p class="mat-empty__title">No backups yet</p>
-                </div>
-            }
-            else
-            {
-                <div class="mat-table-wrap">
-                    <table class="mat-table">
-                        <thead>
-                            <tr><th>Environment</th><th>Volume</th><th>Target</th><th class="mat-num">Size</th><th>Created</th><th><span class="mat-sr-only">Actions</span></th></tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var b in Model.Items)
-                            {
-                                <tr>
-                                    <td class="mat-nowrap" data-label="Environment">@b.SourceEnvironmentName</td>
-                                    <td data-label="Volume"><strong>@b.VolumeName</strong></td>
-                                    <td data-label="Target"><span class="mat-tag">@(b.BackupTargetName ?? "Local")</span></td>
-                                    <td class="mat-num" data-label="Size">@VolumeMigrationResult.FormatBytes(b.SizeBytes)</td>
-                                    <td class="mat-muted mat-nowrap" data-label="Created">@b.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm")</td>
-                                    <td class="mat-table__cell-actions">
-                                        <div class="mat-table__actions">
-                                            <a class="mat-btn mat-btn--sm mat-btn--secondary" href="/Backups/Restore?id=@b.Id"><icon name="restore" /><span>Restore</span></a>
-                                            <form method="post" asp-page-handler="Delete" data-confirm-danger data-confirm="Delete backup '@b.VolumeName' from @b.CreateDate.ToUserTime().ToString("dd.MM.yyyy HH:mm")?">
-                                                <input type="hidden" name="id" value="@b.Id" />
-                                                <button type="submit" class="mat-btn mat-btn--sm mat-btn--ghost mat-btn--icon" title="Delete" aria-label="Delete"><icon name="trash" /></button>
-                                            </form>
-                                        </div>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            }
-        </mat-table-body>
-    </mat-table>
-</section>

@@ -104,6 +104,26 @@ public sealed class StackDeployTests : IClassFixture<StackDeployTests.Site>
         Assert.Equal(StackCommands.GitSync("docker", "shop", "c.yml", pull: true), StackCommands.GitSync("docker", "shop", "c.yml", new DeployOptions { Pull = true }));
     }
 
+    /// <summary>Docker starts no paused container: without this step compose fails for each one whose settings did not change.</summary>
+    [Fact]
+    public void Compose_up_comes_after_the_paused_containers_go_on()
+    {
+        const string All = "ps -q --filter status=paused --filter label=com.docker.compose.project=";
+        foreach (var (command, paused) in new[]
+        {
+            (StackCommands.Deploy("sudo -n docker", "shop"), All + "\"$name\")"),
+            (StackCommands.Update("sudo -n docker", "shop"), All + "\"$name\")"),
+            (StackCommands.GitSync("sudo -n docker", "shop", "c.yml"), All + "\"$1\")"),
+            (StackCommands.Service("sudo -n docker", "shop", "c.yml", "web", StackCommands.ServiceAction.Scale, 2), All + "\"$1\")"), // it starts what the service depends on, too
+            (StackCommands.Service("sudo -n docker", "shop", "c.yml", "web", StackCommands.ServiceAction.Start), All + "\"$1\")"),
+        })
+        {
+            Assert.Contains("paused=$(sudo -n docker " + paused, command);
+            var unpause = command.IndexOf("sudo -n docker unpause $paused", StringComparison.Ordinal);
+            Assert.InRange(unpause, 0, command.IndexOf(command.Contains(" up -d", StringComparison.Ordinal) ? " up -d" : " start \"$3\"", StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public void The_options_are_kept_as_json_and_read_back()
     {

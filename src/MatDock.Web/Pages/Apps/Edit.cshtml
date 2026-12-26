@@ -1,14 +1,14 @@
 @page
 @model MatDock.Web.Pages.Apps.EditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit app" : "New app";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Store", "/Apps") };
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Template") : "New template";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Templates", "/Apps") };
     ViewData["Width"] = "narrow";
 }
 
 <div class="mat-card">
     <div class="mat-card__body">
-        <form method="post" class="mat-form">
+        <form method="post" class="mat-form" data-guard="@(HttpMethods.IsPost(HttpContext.Request.Method) ? "dirty" : null)">
             <input type="hidden" asp-for="Input.Id" />
             <partial name="_ValidationSummary" />
 
@@ -21,8 +21,8 @@
                     <input asp-for="Input.Category" class="mat-input" placeholder="e.g. Web, Database" />
                 </mat-field>
 
-                <mat-field label="Description" asp-for="Input.Description" class="mat-field--full">
-                    <input asp-for="Input.Description" class="mat-input" placeholder="Optional" />
+                <mat-field label="Description" asp-for="Input.Description" class="mat-field--full" hint="Optional.">
+                    <input asp-for="Input.Description" class="mat-input" />
                 </mat-field>
 
                 <mat-field label="Icon URL" asp-for="Input.IconUrl" class="mat-field--full" hint="Optional.">
@@ -30,7 +30,7 @@
                 </mat-field>
             </div>
 
-            <mat-field label="docker-compose.yml" asp-for="Input.ComposeYaml" hint="Template for new stacks.">
+            <mat-field label="docker-compose.yml" asp-for="Input.ComposeYaml">
                 <textarea asp-for="Input.ComposeYaml" class="mat-textarea mat-mono" rows="18" spellcheck="false" placeholder="services:&#10;  app:&#10;    image: nginx:alpine"></textarea>
             </mat-field>
 
@@ -40,13 +40,13 @@
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete app '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="Stacks made from it stay." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

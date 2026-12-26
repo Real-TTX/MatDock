@@ -133,14 +133,22 @@ public sealed partial class VolumeFileService
         }
     }
 
-    /// <summary>Sends a tar written by <paramref name="write"/> into the folder of <paramref name="relPath"/> with <c>docker cp</c>.</summary>
+    /// <summary>
+    /// Sends a tar written by <paramref name="write"/> into the folder of <paramref name="relPath"/> with <c>docker cp</c>, which would replace what has that
+    /// name: with <paramref name="isNew"/> it must be free.
+    /// </summary>
     private async Task<(bool Ok, string Message)> CopyInAsync(DockerEnvironment env, FileTarget target, string relPath,
-        Func<Stream, CancellationToken, Task> write, string okMessage, CancellationToken ct)
+        Func<Stream, CancellationToken, Task> write, string okMessage, CancellationToken ct, bool isNew = false)
     {
         var rel = VolumeFileCommands.NormalizeRelPath(relPath);
         if (string.IsNullOrEmpty(rel))
         {
             return (false, "Invalid path.");
+        }
+
+        if (isNew && (await CopyOutAsync(env, target, rel, folder: false, async s => await s.ReadAsync(new byte[1], ct) > 0, ct, stopEarly: () => true)).Ok)
+        {
+            return (false, "Already exists.");
         }
 
         var folder = rel.Contains('/') ? rel[..rel.LastIndexOf('/')] : string.Empty;

@@ -191,7 +191,7 @@ public static partial class NetworkCommands
 
     /// <summary>Every container (running or not) with the names of its networks: <c>name&lt;TAB&gt;net1,net2</c> per line (a stopped container keeps its networks).</summary>
     public static string ContainerNetworks(string dockerHead = "docker")
-        => VolumeCommands.PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Networks}}'";
+        => VolumeCommands.PathPrefix + dockerHead + " ps -a --no-trunc --format '{{.Names}}\\t{{.Networks}}" + Docker.HelperContainers.Column + "'";
 
     /// <summary>One container's name and the names of its networks, <c>/name net1 net2</c>; fails when there is no such container.</summary>
     public static string ContainerNetworksOf(string container, string dockerHead = "docker")

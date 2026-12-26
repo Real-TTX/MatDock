@@ -19,7 +19,7 @@ public static class CronPreviewEndpoint
 
         var zone = CronSchedule.Split(expr!).Zone ?? TimeZoneInfo.Utc;
         var next = CronSchedule.Next(expr!, DateTime.UtcNow, 3)
-            .Select(t => TimeZoneInfo.ConvertTimeFromUtc(t, zone).ToString("ddd dd.MM. HH:mm", CultureInfo.InvariantCulture))
+            .Select(t => TimeZoneInfo.ConvertTimeFromUtc(t, zone).ToString("ddd yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture))
             .ToList();
         return Results.Json(new { valid = true, text = CronText.Describe(expr), next });
     }

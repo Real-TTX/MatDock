@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MatDock.Core.Docker;
 using MatDock.Core.Stacks;
 using MatDock.Core.Volumes;
 
@@ -86,7 +87,7 @@ public static class ProjectUpdateCommands
         var list = string.Concat(services.Select(s => " " + Q(s)));
         var script = (pull ? compose + " pull" + list + " && " : string.Empty) + compose + " up -d --no-deps" + list;
         var mounts = string.Concat(files.Folders().Select(d => " --mount " + Q($"type=bind,src={d},dst={d},readonly")));
-        return VolumeCommands.PathPrefix + dockerHead + " run --rm --log-driver none --name " + Q(name)
+        return VolumeCommands.PathPrefix + dockerHead + " " + HelperContainers.Run + " --log-driver none --name " + Q(name)
             + " -v " + Q(socket + ":/var/run/docker.sock") + mounts + " -w " + Q(files.WorkingDir)
             + " --entrypoint sh " + Q(image) + " -c " + Q(script) + " 2>&1";
     }

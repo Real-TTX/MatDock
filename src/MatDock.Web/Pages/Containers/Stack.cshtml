@@ -1,117 +1,220 @@
 @page
 @using MatDock.Core.Containers
+@using Microsoft.AspNetCore.Html
 @model MatDock.Web.Pages.Containers.StackModel
 @inject MatDock.Core.Execution.SelfContainer Self
+@inject StackHome Home
 @{
-    ViewData["Title"] = Model.Project;
+    var status = Model.Error is not null ? StatusView.Stack(0, 0, known: false) : StackHome.Status(Model.Containers);
+    await Home.HeadAsync(ViewData, HttpContext, Model.EnvId, Model.Project, status);
+    ViewData["HeadingLive"] = "20";
+    var managed = Model.Managed;
+    if (managed is null && Model.Error is null)
+    {
+        ViewData["HeadingTag"] = (ValueTuple<string, string>?)("External", "Running on the host, not managed by MatDock");
+    }
+
     var canControl = User.CanControl();
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", $"/Stacks?EnvId={Model.EnvId}") };
+    var (running, total, _) = StackHome.Count(Model.Containers);
+    var paused = StackHome.IsPaused(Model.Containers);
+    // MatDock runs in this stack: no stop or down from here (StackService refuses them too).
+    var self = Model.Containers.Any(c => Self.IsOn(Model.EnvId, c.Id));
+    const string SelfTitle = "MatDock runs in this stack: stop or remove it on the host";
+}
+@functions {
+    // One action of the whole stack (the handler Stack); the fields say which stack and what to do.
+    private IHtmlContent Fields(StackModel.StackVerb verb)
+        => new HtmlContentBuilder().AppendFormat(
+            "<input type=\"hidden\" name=\"envId\" value=\"{0}\" /><input type=\"hidden\" name=\"project\" value=\"{1}\" /><input type=\"hidden\" name=\"verb\" value=\"{2}\" />",
+            Model.EnvId, Model.Project, verb);
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
+<partial name="_StackTabs" model="new StackTabsModel(managed?.Id, Model.EnvId, Model.Project, StackTabsModel.Containers)" />
+
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
+@if (!string.IsNullOrEmpty(Model.Output))
 {
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
+    <pre class="mat-code md-output">@Model.Output</pre>
+}
+@if (Model.Console is not null)
+{
+    <partial name="_OperationConsole" model="Model.Console" />
 }
 
 <div id="live-stack" data-live="20" class="mat-stack">
 @if (Model.Error is not null)
 {
-    <div class="mat-alert mat-alert--danger"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
+    <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.Error</div></div>
 }
 else
 {
-    var allRunning = Model.RunningCount == Model.TotalCount;
-    var noneRunning = Model.RunningCount == 0;
-    <div class="mat-alert @(allRunning ? "mat-alert--success" : noneRunning ? "mat-alert--warning" : "mat-alert--info")">
-        <icon name="box" />
-        <div class="mat-alert__body"><strong>@Model.RunningCount / @Model.TotalCount running</strong> — @(allRunning ? "Stack fully running" : noneRunning ? "Stack stopped" : "Stack partially running")</div>
+    <div class="mat-actions md-actions">
+        @if (Model.IsAdmin)
+        {
+            if (managed is not null && total == 0)
+            {
+                <form method="post" asp-page-handler="Stack">
+                    @Fields(StackModel.StackVerb.Deploy)
+                    <button type="submit" class="mat-btn mat-btn--primary"><icon name="rocket" /><span>Deploy</span></button>
+                </form>
+            }
+            else if (running == 0)
+            {
+                <form method="post" asp-page-handler="Stack">
+                    @Fields(paused ? StackModel.StackVerb.Unpause : StackModel.StackVerb.Start)
+                    <button type="submit" class="mat-btn md-btn--go"><icon name="play" /><span>@(paused ? "Unpause" : "Start")</span></button>
+                </form>
+            }
+            else if (self)
+            {
+                <button type="button" class="mat-btn mat-btn--secondary" disabled title="@SelfTitle"><icon name="stop" /><span>Stop</span></button>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="Stack" data-confirm-title="Stop @Model.Project?" data-confirm="Its containers stay and can be started again." data-confirm-ok="Stop" data-confirm-danger>
+                    @Fields(StackModel.StackVerb.Stop)
+                    <button type="submit" class="mat-btn mat-btn--secondary md-btn--stop"><icon name="stop" /><span>Stop</span></button>
+                </form>
+            }
+            if (managed is not null && total > 0)
+            {
+                <form method="post" asp-page-handler="Stack" data-confirm-title="Redeploy @Model.Project?" data-confirm="@(self ? "MatDock itself restarts and is away for a few seconds." : managed.IsGitBacked ? "Fetches it from Git and replaces the containers that changed." : "Replaces the containers that changed.")" data-confirm-ok="Redeploy">
+                    @Fields(StackModel.StackVerb.Deploy)
+                    <button type="submit" class="mat-btn mat-btn--secondary"><icon name="rocket" /><span>Redeploy</span></button>
+                </form>
+            }
+        }
+        @if (total > 0)
+        {
+            <a href="/Containers/Logs?EnvId=@Model.EnvId&stack=@Uri.EscapeDataString(Model.Project)" class="mat-btn mat-btn--secondary"><icon name="file-text" /><span>Logs</span></a>
+        }
+        @if (Model.IsAdmin)
+        {
+            <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-menu-toggle="stack-menu" data-menu-place="bottom" aria-haspopup="menu" aria-expanded="false" aria-label="More actions" data-tip="More"><icon name="more-horizontal" /></button>
+            <div class="mat-menu" id="stack-menu" role="menu" aria-label="Actions for @Model.Project" hidden>
+                @if (running > 0)
+                {
+                    <form class="mat-menu__form" method="post" asp-page-handler="Stack" data-confirm-title="Restart @Model.Project?" data-confirm="@(self ? "MatDock itself is away for a few seconds." : "Its containers are away for a moment.")" data-confirm-ok="Restart">
+                        @Fields(StackModel.StackVerb.Restart)
+                        <button type="submit" class="mat-menu__item" role="menuitem"><icon name="refresh" /><span>Restart</span></button>
+                    </form>
+                }
+                @if (managed is not null)
+                {
+                    <a class="mat-menu__item" role="menuitem" href="/Stacks/Copy?id=@managed.Id"><icon name="copy" /><span>Copy</span></a>
+                    <a class="mat-menu__item" role="menuitem" href="/Updates/Rules?scope=Stack&id=@managed.Id"><icon name="sliders" /><span>Update rule</span></a>
+                }
+                else
+                {
+                    <form class="mat-menu__form" method="post" asp-page-handler="Stack">
+                        @Fields(StackModel.StackVerb.Adopt)
+                        <button type="submit" class="mat-menu__item" role="menuitem"><icon name="download" /><span>Adopt into MatDock</span></button>
+                    </form>
+                }
+                <a class="mat-menu__item" role="menuitem" href="/Volumes?EnvId=@Model.EnvId&Q=@Uri.EscapeDataString(Model.Project)"><icon name="volume" /><span>Volumes</span></a>
+                <form class="mat-menu__form" method="post" asp-page-handler="Stack">
+                    @Fields(StackModel.StackVerb.Backup)
+                    <button type="submit" class="mat-menu__item" role="menuitem"><icon name="save" /><span>Back up now</span></button>
+                </form>
+                @if (managed is not null && total > 0 && !self)
+                {
+                    <div class="mat-menu__sep" role="separator"></div>
+                    <form class="mat-menu__form" method="post" asp-page-handler="Stack" data-confirm-title="Take @Model.Project down?" data-confirm="Its containers are removed. Its volumes and its compose file stay." data-confirm-ok="Down" data-confirm-danger>
+                        @Fields(StackModel.StackVerb.Down)
+                        <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem"><icon name="x-circle" /><span>Down</span></button>
+                    </form>
+                }
+            </div>
+        }
     </div>
 
-    <div class="mat-table-wrap">
-        <table class="mat-table">
-            <thead><tr><th>Container</th><th>Status</th><th>Ports</th><th>Resources</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
-            <tbody>
-                @foreach (var c in Model.Containers.OrderBy(x => x.Service ?? x.Name, StringComparer.OrdinalIgnoreCase))
+    @if (total == 0)
+    {
+        <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="box" /></div><p class="mat-empty__title">No containers yet.</p></div>
+    }
+    else
+    {
+        if (running == 0)
+        {
+            <div class="mat-alert mat-alert--info"><icon name="info" /><div class="mat-alert__body">No container is running.</div></div>
+        }
+        else if (running < total)
+        {
+            <div class="mat-alert mat-alert--warning"><icon name="alert" /><div class="mat-alert__body">@running of @total containers @(running == 1 ? "is" : "are") running.</div></div>
+        }
+
+        <div class="mat-table-wrap">
+            <table class="mat-table" data-groups="stack-services">
+                <thead><tr><th>Container</th><th>Status</th><th>Ports</th><th class="mat-num mat-hide-sm">CPU</th><th class="mat-num mat-hide-sm">RAM</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
+                @foreach (var group in Model.Containers.GroupBy(c => string.IsNullOrEmpty(c.Service) ? c.Name : c.Service).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
                 {
-                    var openUrl = MatDock.Web.Support.OpenUrls.Resolve(c.OpenUrlOverride, Model.Environment?.BaseUrl);
-                    <tr>
-                        <td data-label="Container">
-                            <div class="mat-table__name">
-                                <span>
-                                    <a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
-                                    @if (Self.IsOn(Model.EnvId, c.Id)) { <span class="mat-pill mat-pill--accent" title="MatDock runs in this container">This MatDock</span> }
-                                    @if (!string.IsNullOrEmpty(c.Service)) { <small class="mat-mono">@c.Service</small> }
-                                </span>
-                            </div>
-                        </td>
-                        <td data-label="Status"><container-status state="@c.State" status="@c.Status" /></td>
-                        <td data-label="Ports"><container-ports ports="@c.Ports" urls="@MatDock.Core.Containers.ProxyUrls.From(c.Labels)" host="@(Model.Environment is null ? null : MatDock.Web.Support.OpenUrls.PortLinkHost(Model.Environment))" max="4" /></td>
-                        <td data-label="Resources"><usage mem="@c.MemPercent" cpu="@c.CpuOfHost" mem-text="@c.MemUsage" /></td>
-                        <td class="mat-table__cell-actions">
-                            @{ var acts = new MatDock.Web.Support.ContainerActionsModel(Model.EnvId, c, "Action", canControl, User.IsInRole("Admin"), Self.IsOn(Model.EnvId, c.Id)) { Project = Model.Project, OpenUrl = openUrl }; }
-                            <partial name="_ContainerActions" model="acts" />
-                        </td>
-                    </tr>
+                    // A service with several containers is a group with the actions for all of them; one with a single container is just that container.
+                    var several = group.Count() > 1;
+                    var service = managed is not null && Model.IsAdmin && !string.IsNullOrEmpty(group.First().Service)
+                        ? new ServiceActionsModel(Model.EnvId, Model.Project, group.Key, group.Count(c => c.IsRunning),
+                            CanStart: group.Any(c => !c.IsRunning) && !group.Any(c => c.IsPaused), Alone: !several)
+                        : null;
+                    <tbody class="@(several ? "mat-group" : null)" data-group="@group.Key">
+                        @if (several)
+                        {
+                            <tr class="mat-group__head">
+                                <td class="mat-group__cell" colspan="6" data-label="">
+                                    <div class="mat-group__bar">
+                                        <button type="button" class="mat-group__toggle" data-group-toggle aria-expanded="true"><icon name="chevron-down" class="mat-group__chev" /><span class="mat-group__title">@group.Key · @Ui.Count(group.Count(), "container")</span></button>
+                                        @if (service is not null)
+                                        {
+                                            <div class="mat-group__actions">
+                                                <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-menu-toggle="svc-@group.Key" data-menu-place="bottom" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for @group.Key" data-tip="More"><icon name="more-horizontal" /></button>
+                                                <div class="mat-menu" id="svc-@group.Key" role="menu" aria-label="Actions for @group.Key" hidden>
+                                                    <partial name="_ServiceActions" model="service" />
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                        @foreach (var c in group.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+                        {
+                            var itself = Self.IsOn(Model.EnvId, c.Id);
+                            <tr class="@(several ? "mat-group__item" : null)">
+                                <td class="@(several ? null : "mat-table__primary")" data-label="Container">
+                                    <div class="mat-table__name">
+                                        <span>
+                                            <a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
+                                            @if (itself) { <span class="mat-pill mat-pill--accent" title="MatDock runs in this container">This MatDock</span> }
+                                            @if (!several && !string.IsNullOrEmpty(c.Service)) { <small class="mat-mono">@c.Service</small> }
+                                        </span>
+                                    </div>
+                                </td>
+                                <td data-label="Status"><container-status state="@c.State" status="@c.Status" /></td>
+                                <td data-label="Ports"><container-ports ports="@c.Ports" urls="@ProxyUrls.From(c.Labels)" host="@(Model.Environment is null ? null : OpenUrls.PortLinkHost(Model.Environment))" max="4" /></td>
+                                <td class="mat-num mat-hide-sm" data-label="CPU">@Ui.Percent(c.CpuOfHost)</td>
+                                <td class="mat-num mat-hide-sm" data-label="RAM">@Ui.Size((long?)MatDock.Core.Docker.MemoryText.UsedBytes(c.MemUsage))</td>
+                                <td class="mat-table__cell-actions">
+                                    @{
+                                        var acts = new ContainerActionsModel(Model.EnvId, c, "Action", canControl, Model.IsAdmin, itself)
+                                        {
+                                            Project = Model.Project,
+                                            OpenUrl = OpenUrls.Resolve(c.OpenUrlOverride, Model.Environment?.BaseUrl),
+                                            Service = several ? null : service,
+                                        };
+                                    }
+                                    <partial name="_ContainerActions" model="acts" />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
                 }
-            </tbody>
-        </table>
-    </div>
+            </table>
+        </div>
+    }
 }
 </div>
 
-@if (Model.Error is null && Model.Managed is not null && Model.IsAdmin && Model.Services.Count > 0)
-{
-    <section class="mat-card">
-        <div class="mat-card__head"><icon name="layers" /><h2 class="mat-card__title">Services</h2><span class="mat-badge">@Model.Services.Count</span></div>
-        <div class="mat-table-wrap">
-            <table class="mat-table">
-                <thead><tr><th>Service</th><th class="mat-num">Running</th><th>Scale</th><th class="mat-table__cell-actions"><span class="mat-sr-only">Actions</span></th></tr></thead>
-                <tbody>
-                    @foreach (var (service, running, total) in Model.Services)
-                    {
-                        <tr>
-                            <td data-label="Service" class="mat-mono">@service</td>
-                            <td data-label="Running" class="mat-num">@running / @total</td>
-                            <td data-label="Scale">
-                                <form method="post" asp-page-handler="Service" class="md-image-form">
-                                    <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="project" value="@Model.Project" />
-                                    <input type="hidden" name="service" value="@service" /><input type="hidden" name="serviceAction" value="Scale" />
-                                    <input type="number" name="replicas" value="@total" min="0" max="100" class="mat-input md-scale-input" aria-label="Containers of @service" />
-                                    <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Scale" aria-label="Scale @service"><icon name="save" /></button>
-                                </form>
-                            </td>
-                            <td class="mat-table__cell-actions">
-                                <div class="mat-table__actions">
-                                    @foreach (var (action, icon, confirm) in new[] { ("Restart", "refresh", (string?)null), ("Recreate", "rocket", $"Recreate the containers of {service}?"), ("Start", "play", null), ("Stop", "stop", $"Stop {service}?") })
-                                    {
-                                        <form method="post" asp-page-handler="Service" data-confirm="@confirm">
-                                            <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="project" value="@Model.Project" />
-                                            <input type="hidden" name="service" value="@service" /><input type="hidden" name="serviceAction" value="@action" />
-                                            <button type="submit" class="mat-btn @(action == "Stop" ? "mat-btn--danger" : "mat-btn--ghost") mat-btn--icon mat-btn--sm" title="@action" aria-label="@action @service"><icon name="@icon" /></button>
-                                        </form>
-                                    }
-                                </div>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    </section>
-}
-
-@section Actions {
-    @if (Model.Managed is not null && Model.IsAdmin)
+@section Scripts {
+    @if (Model.Console is not null)
     {
-        <a href="/Stacks/Update?id=@Model.Managed.Id" class="mat-btn mat-btn--secondary"><icon name="arrow-up" /><span>Updates</span></a>
-        <a href="/Stacks/Copy?id=@Model.Managed.Id" class="mat-btn mat-btn--secondary"><icon name="copy" /><span>Copy</span></a>
+        <script src="~/js/console.js" asp-append-version="true"></script>
     }
-    <a href="/Containers/Logs?EnvId=@Model.EnvId&stack=@Uri.EscapeDataString(Model.Project)" class="mat-btn mat-btn--secondary"><icon name="eye" /><span>Logs</span></a>
 }

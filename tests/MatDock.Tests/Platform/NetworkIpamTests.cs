@@ -99,20 +99,22 @@ public sealed class NetworkIpamTests : IClassFixture<NetworkIpamTests.Site>
     public async Task The_connect_form_passes_the_fixed_address_and_the_aliases()
     {
         var browser = await AdminAsync();
-        var page = await (await browser.GetAsync($"/Networks/Detail?envId={_site.EnvId}&network=app-net")).Content.ReadAsStringAsync();
+        var address = $"/Networks/Connect?envId={_site.EnvId}&network=app-net";
+        var page = await (await browser.GetAsync(address)).Content.ReadAsStringAsync();
 
-        await browser.PostAsync($"/Networks/Detail?envId={_site.EnvId}&network=app-net&handler=Connect", new FormUrlEncodedContent(new Dictionary<string, string>
+        var post = await browser.PostAsync(address, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = SignIn.AntiforgeryToken(page),
             ["envId"] = _site.EnvId.ToString(),
             ["network"] = "app-net",
-            ["container"] = "web1",
-            ["ip"] = "172.30.0.9",
-            ["aliases"] = "api, web",
+            ["Container"] = "web1",
+            ["Ip"] = "172.30.0.9",
+            ["Aliases"] = "api, web",
         }));
 
         var connect = _site.App.Connection.LastConnect;
         Assert.Equal(("app-net", "web1", "172.30.0.9"), (connect?.Network, connect?.Container, connect?.Ip));
         Assert.Equal(new[] { "api", "web" }, connect?.Aliases);
+        Assert.StartsWith("/Networks/Detail", SignIn.Path(post));
     }
 }

@@ -1,6 +1,8 @@
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Core.Networks;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -10,9 +12,11 @@ public class DetailModel : PageModel
 {
     private readonly EnvironmentService _environmentService;
     private readonly IEnvironmentConnectionService _connectionService;
+    private readonly NetworkInventory _inventory;
 
-    public DetailModel(EnvironmentService environmentService, IEnvironmentConnectionService connectionService)
+    public DetailModel(EnvironmentService environmentService, IEnvironmentConnectionService connectionService, NetworkInventory inventory)
     {
+        _inventory = inventory;
         _environmentService = environmentService;
         _connectionService = connectionService;
     }
@@ -25,6 +29,12 @@ public class DetailModel : PageModel
     public DockerEnvironment? Environment { get; private set; }
     public DockerNetworkDetail? Detail { get; private set; }
     public string? Error { get; private set; }
+
+    /// <summary>Why the network could not be read: the host did not answer, so nobody knows whether it is there.</summary>
+    public HostError? Unread { get; private set; }
+
+    /// <summary>The containers on the network, also the stopped ones (those have no address there).</summary>
+    public IReadOnlyList<NetworkMember> Members { get; private set; } = [];
 
     public bool IsPredefined => NetworkName is "bridge" or "host" or "none";
 
@@ -39,16 +49,7 @@ public class DetailModel : PageModel
             return NotFound();
         }
 
-        try
-        {
-            Detail = await _connectionService.InspectNetworkAsync(
-                _environmentService.BuildSettings(Environment), NetworkName, HttpContext.RequestAborted);
-        }
-        catch (Exception ex)
-        {
-            Error = ex.Message;
-        }
-
+        await LoadAsync(Environment);
         return Page();
     }
 
@@ -64,7 +65,7 @@ public class DetailModel : PageModel
         {
             StatusMessage = "Environment not available (disabled or deleted).";
             IsError = true;
-            return RedirectToPage("/Networks/Index", new { EnvId = envId });
+            return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Networks", envId));
         }
 
         var (ok, message) = await _connectionService.RemoveNetworkAsync(
@@ -74,7 +75,7 @@ public class DetailModel : PageModel
         {
             StatusMessage = message;
             IsError = false;
-            return RedirectToPage("/Networks/Index", new { EnvId = envId, Refresh = true });
+            return Redirect(MatDock.Web.Support.EnvSelection.List(HttpContext, "/Networks", envId, refresh: true));
         }
 
         // Removal failed (e.g. still in use) — stay on the detail page with the error.
@@ -82,27 +83,28 @@ public class DetailModel : PageModel
         NetworkName = network ?? string.Empty;
         Environment = env;
         Error = message;
-        try
-        {
-            Detail = await _connectionService.InspectNetworkAsync(
-                _environmentService.BuildSettings(env), NetworkName, HttpContext.RequestAborted);
-        }
-        catch
-        {
-            // best-effort re-inspect
-        }
-
+        await LoadAsync(env);
         return Page();
     }
 
-    public Task<IActionResult> OnPostConnectAsync(long envId, string network, string container, string? ip = null, string? aliases = null)
-        => AttachAsync(envId, network, container, connect: true, string.IsNullOrWhiteSpace(ip) ? null : ip.Trim(),
-            (aliases ?? string.Empty).Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    private async Task LoadAsync(DockerEnvironment env)
+    {
+        try
+        {
+            var detail = await _connectionService.InspectNetworkAsync(_environmentService.BuildSettings(env), NetworkName, HttpContext.RequestAborted);
+            // The network itself names only the running ones.
+            Members = detail is null ? []
+                : (await _inventory.GetAsync(env, NetworkName, HttpContext.RequestAborted, helpers: false))?.Containers
+                  ?? detail.Containers.Select(c => new NetworkMember(c.Name, null)).ToList();
+            Detail = detail;
+        }
+        catch (Exception ex)
+        {
+            Unread = new HostError(env.Id, env.Name, ex.Message);
+        }
+    }
 
-    public Task<IActionResult> OnPostDisconnectAsync(long envId, string network, string container)
-        => AttachAsync(envId, network, container, connect: false);
-
-    private async Task<IActionResult> AttachAsync(long envId, string network, string container, bool connect, string? ip = null, IReadOnlyList<string>? aliases = null)
+    public async Task<IActionResult> OnPostDisconnectAsync(long envId, string network, string container)
     {
         if (!User.IsInRole(nameof(UserRole.Admin)))
         {
@@ -118,7 +120,7 @@ public class DetailModel : PageModel
         }
 
         var (ok, message) = await _connectionService.ConnectContainerToNetworkAsync(
-            _environmentService.BuildSettings(env), network ?? string.Empty, container ?? string.Empty, connect, HttpContext.RequestAborted, ip, aliases);
+            _environmentService.BuildSettings(env), network ?? string.Empty, container ?? string.Empty, connect: false, HttpContext.RequestAborted);
         StatusMessage = message;
         IsError = !ok;
         return RedirectToPage(new { envId, network });

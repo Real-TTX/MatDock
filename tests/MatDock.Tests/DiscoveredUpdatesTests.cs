@@ -203,7 +203,7 @@ public class DiscoveredUpdatesTests
 
         var rollback = ProjectUpdateCommands.Run(files, "app", ["web", "worker"], pull: false, "sudo docker", null, "h")!;
         Assert.DoesNotContain(" pull ", rollback);
-        Assert.Contains("sudo docker run --rm", rollback);
+        Assert.Contains("sudo docker run --rm --label matdock.helper=1", rollback);
         Assert.Contains("up -d --no-deps", rollback);
 
         Assert.Throws<ArgumentException>(() => ProjectUpdateCommands.Run(files, "app", ["web;rm -rf /"], pull: true, "docker", null, "h"));

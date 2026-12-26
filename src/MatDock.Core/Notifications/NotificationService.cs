@@ -6,14 +6,24 @@ using Microsoft.Extensions.Logging;
 
 namespace MatDock.Core.Notifications;
 
+/// <summary>Where a test goes.</summary>
+public enum NotificationTarget
+{
+    Mail,
+    Webhook,
+}
+
 public interface INotificationService
 {
     /// <summary>Sends a backup result notification via the configured channels (respecting the on-success/on-failure prefs).
     /// <paramref name="title"/> labels the source — a schedule name, "Manual backup: …" or "Bulk backup".</summary>
     Task NotifyBackupResultAsync(string title, string summary, bool success, CancellationToken ct = default);
 
-    /// <summary>Sends a test notification via all enabled channels; returns an aggregated result.</summary>
-    Task<(bool Ok, string Message)> SendTestAsync(CancellationToken ct = default);
+    /// <summary>Sends a test by e-mail or to the webhook, as they are saved (a channel tests itself, <see cref="NotificationChannelService.TestAsync"/>).</summary>
+    Task<(bool Ok, string Message)> SendTestAsync(NotificationTarget target, CancellationToken ct = default);
+
+    /// <summary>Somebody gets the notifications: e-mail, the webhook, a channel or a device is on.</summary>
+    Task<bool> ReachesAnyoneAsync(CancellationToken ct = default);
 
     /// <summary>Sends a generic notification (e.g. a scheduled report or a schedule run result) via all
     /// enabled channels, regardless of the backup success/failure preferences. Best-effort per channel.</summary>
@@ -58,19 +68,23 @@ public sealed class NotificationService : INotificationService
         await DispatchAsync(s, subject, summary, safeName, success, ct);
     }
 
-    public async Task<(bool Ok, string Message)> SendTestAsync(CancellationToken ct = default)
-    {
-        var s = await _settingsService.GetAsync(ct);
-        if (!await AnyChannelAsync(s, ct))
-        {
-            return (false, "No notification enabled (e-mail, webhook and the channels are off).");
-        }
+    public async Task<bool> ReachesAnyoneAsync(CancellationToken ct = default) => await AnyChannelAsync(await _settingsService.GetAsync(ct), ct);
 
-        var errors = await DispatchAsync(s, "MatDock test notification",
-            "This is a test notification from MatDock.", "Test", success: true, ct);
-        return errors.Count == 0
-            ? (true, "Test notification sent.")
-            : (false, string.Join(" · ", errors));
+    public async Task<(bool Ok, string Message)> SendTestAsync(NotificationTarget target, CancellationToken ct = default)
+    {
+        const string Subject = "MatDock test notification";
+        const string Body = "This is a test notification from MatDock.";
+        var s = await _settingsService.GetAsync(ct);
+        try
+        {
+            await (target == NotificationTarget.Mail ? SendEmailAsync(s, Subject, Body, ct) : SendWebhookAsync(s, Subject, Body, "Test", success: true, ct));
+            return (true, "Test sent.");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation(ex, "The test notification ({Target}) failed.", target);
+            return (false, $"The test failed: {ex.Message}");
+        }
     }
 
     public async Task<(bool Ok, string Message)> NotifyAsync(string subject, string body, CancellationToken ct = default)

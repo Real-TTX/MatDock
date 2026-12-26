@@ -1,0 +1,22 @@
+@model (long EnvId, IReadOnlyList<string> Names)
+@* The containers that use an image, a volume or a network, in a list: a link each, from the third on only their number (the names as its tooltip). *@
+@{
+    const int Shown = 2;
+}
+@if (Model.Names.Count == 0)
+{
+    <span class="mat-muted">Unused</span>
+}
+else
+{
+    <span class="md-used-by">
+        @foreach (var name in Model.Names.Take(Shown))
+        {
+            <a href="/Containers/ContainerDetail?envId=@Model.EnvId&id=@Uri.EscapeDataString(name)" title="@name">@name</a>
+        }
+        @if (Model.Names.Count > Shown)
+        {
+            <span class="mat-tag" title="@string.Join(", ", Model.Names.Skip(Shown))">+@(Model.Names.Count - Shown)</span>
+        }
+    </span>
+}

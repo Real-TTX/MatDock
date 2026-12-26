@@ -1,5 +1,6 @@
 using MatDock.Core.Entities;
 using MatDock.Core.Notifications;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -28,7 +29,7 @@ public class ChannelEditModel : PageModel
             var channel = await _channels.GetAsync(Id!.Value, HttpContext.RequestAborted);
             if (channel is null)
             {
-                return RedirectToPage("/Settings/Notifications");
+                return this.Gone("channel", "/Settings/Notifications");
             }
 
             Input = new NotificationChannelInput { Name = channel.Name, Type = channel.Type, Url = channel.Url, Target = channel.Target, Enabled = channel.Enabled };
@@ -40,10 +41,18 @@ public class ChannelEditModel : PageModel
 
     public async Task<IActionResult> OnPostSaveAsync()
     {
-        var (ok, message, id) = await _channels.SaveAsync(Id, Input, HttpContext.RequestAborted);
+        var (ok, message) = (false, string.Empty);
+        if (ModelState.IsValid)
+        {
+            (ok, message, _) = await _channels.SaveAsync(Id, Input, HttpContext.RequestAborted);
+            if (!ok)
+            {
+                ModelState.AddModelError(string.Empty, message);
+            }
+        }
+
         if (!ok)
         {
-            ModelState.AddModelError(string.Empty, message);
             HasSecret = IsEdit && (await _channels.GetAsync(Id!.Value, HttpContext.RequestAborted))?.EncryptedSecret is not null;
             Input.Secret = null;
             return Page();
@@ -53,13 +62,13 @@ public class ChannelEditModel : PageModel
         return RedirectToPage("/Settings/Notifications");
     }
 
-    /// <summary>Sends a test message through the channel (from this page or the list).</summary>
+    /// <summary>Sends a test message through the channel as it is saved.</summary>
     public async Task<IActionResult> OnPostTestAsync(long id)
     {
         var (ok, message) = await _channels.TestAsync(id, HttpContext.RequestAborted);
         StatusMessage = message;
         IsError = !ok;
-        return RedirectToPage("/Settings/Notifications");
+        return RedirectToPage(new { id });
     }
 
     public async Task<IActionResult> OnPostDeleteAsync(long id)

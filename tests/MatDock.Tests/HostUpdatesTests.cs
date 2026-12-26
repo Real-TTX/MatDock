@@ -110,7 +110,7 @@ public class HostUpdatesTests
     {
         var cmd = HostUpdateCommands.Check("busybox", "sudo -n docker");
 
-        Assert.Contains("sudo -n docker run --rm --log-driver none --network host", cmd);
+        Assert.Contains("sudo -n docker run --rm --label matdock.helper=1 --log-driver none --network host", cmd);
         Assert.Contains(" -v /:/host:ro ", cmd);
         Assert.Contains("-v /var/lib/apt/lists:/host/var/lib/apt/lists", cmd);
         Assert.Contains("-v /var/cache/apt:/host/var/cache/apt", cmd);
@@ -131,7 +131,7 @@ public class HostUpdatesTests
         var unit = HostUpdateCommands.NewUnitName();
         var cmd = HostUpdateCommands.StartUpgrade(["docker-ce", "docker-ce-cli", "containerd.io"], unit, "busybox");
 
-        Assert.Contains("docker run --rm --log-driver none --privileged --pid=host 'busybox' nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit " + unit, cmd);
+        Assert.Contains("docker run --rm --label matdock.helper=1 --log-driver none --privileged --pid=host 'busybox' nsenter -t 1 -m -u -i -n -- systemd-run --quiet --collect --unit " + unit, cmd);
         Assert.Contains("apt-get update -q && apt-get install -y -q --only-upgrade", cmd);
         Assert.Contains("--force-confold", cmd);
         Assert.Contains("DEBIAN_FRONTEND=noninteractive", cmd);

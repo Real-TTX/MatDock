@@ -57,6 +57,13 @@ public sealed class UpdateCheckCache
         _blocked.TryRemove((environmentId, project), out _);
     }
 
+    /// <summary>
+    /// How many stacks of these environments their rule would update, from the last looks: the number in the menu. Not those MatDock cannot update by
+    /// itself (<see cref="Blocked"/>).
+    /// </summary>
+    public int PendingStacks(IReadOnlySet<long> environmentIds)
+        => _plans.Count(p => p.Value.Plan.Items.Count > 0 && environmentIds.Contains(p.Key.EnvironmentId) && !_blocked.ContainsKey(p.Key));
+
     /// <summary>The images of the stack with a newer version at the last check; empty when none or never checked.</summary>
     public IReadOnlyList<ImageUpdateStatus> Updates(long environmentId, string project)
         => _reports.TryGetValue((environmentId, project), out var entry)

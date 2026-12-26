@@ -82,7 +82,7 @@ public sealed record SelfHandover(string SelfId, string DockerAccess, bool Files
         var files = FilesInVolume ? string.Empty : " -v \"$dir\":\"$dir\"";
         return Image(dockerHead) + EnvArgs
                + "rm -f \"$dir/" + LogFile + "\" \"$dir/" + ExitFile + "\"; "
-               + dockerHead + " run -d --rm --name " + HelperName + " --no-healthcheck " + DockerAccess + files + " $envargs --entrypoint sh \"$img\" -c "
+               + dockerHead + " run -d --rm " + Docker.HelperContainers.LabelArgument + " --name " + HelperName + " --no-healthcheck " + DockerAccess + files + " $envargs --entrypoint sh \"$img\" -c "
                + "\"sleep " + DelaySeconds + "; cd \\\"\\$0\\\" && docker compose \\\"\\$@\\\" " + verb + " > " + LogFile + " 2>&1; rc=\\$?; "
                + "[ \\$rc -eq 0 ] || docker start " + SelfId + " >> " + LogFile + " 2>&1; echo \\$rc > " + ExitFile + "\" "
                + "\"$dir\" " + composeArgs + " > /dev/null; "
@@ -102,7 +102,7 @@ public sealed record SelfHandover(string SelfId, string DockerAccess, bool Files
 
         var what = project is null ? SelfId : "\\$(docker ps -q --filter label=com.docker.compose.project=" + project + ")";
         var script = Image(dockerHead)
-                     + dockerHead + " run -d --rm --name " + HelperName + " --no-healthcheck " + DockerAccess + " --entrypoint sh \"$img\" -c "
+                     + dockerHead + " run -d --rm " + Docker.HelperContainers.LabelArgument + " --name " + HelperName + " --no-healthcheck " + DockerAccess + " --entrypoint sh \"$img\" -c "
                      + "\"sleep " + DelaySeconds + "; docker restart " + what + "\" > /dev/null; "
                      + "echo \"" + Marker + ": a helper container restarts it in " + DelaySeconds + " s.\"";
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script) + " 2>&1";

@@ -14,13 +14,13 @@ public static class Bulk
     public static string Value(long envId, string key) => envId.ToString(CultureInfo.InvariantCulture) + "|" + key;
 
     /// <summary>The rows of a selection, by environment; values that are not <c>{id}|{key}</c> are dropped.</summary>
-    public static IReadOnlyList<(long EnvId, string Key)> Parse(IEnumerable<string>? values)
+    public static IReadOnlyList<(long EnvId, string Key)> Parse(IEnumerable<string>? values, int max = MaxItems)
         => (values ?? [])
             .Select(v => v.Split('|', 2))
             .Where(p => p.Length == 2 && long.TryParse(p[0], NumberStyles.None, CultureInfo.InvariantCulture, out _) && p[1].Length is > 0 and <= 512)
             .Select(p => (long.Parse(p[0], CultureInfo.InvariantCulture), p[1]))
             .Distinct()
-            .Take(MaxItems)
+            .Take(max)
             .ToList();
 
     /// <summary>"Stop: 3 done." or "Stop: 2 done, 1 failed (web: is not running)." from the result of each row.</summary>
@@ -43,5 +43,8 @@ public static class Bulk
 /// <summary>The bar above a list that shows while rows are ticked: how many, and a button per action (each submits the form <see cref="FormId"/>).</summary>
 public sealed record BulkBar(string FormId, IReadOnlyList<BulkButton> Buttons);
 
-/// <summary>One action of a <see cref="BulkBar"/>; <see cref="Confirm"/> asks first.</summary>
-public sealed record BulkButton(string Action, string Icon, string Label, bool Danger = false, string? Confirm = null);
+/// <summary>
+/// One action of a <see cref="BulkBar"/>. With <see cref="Confirm"/> (what happens then) it asks first, under <see cref="Title"/>, whose {0} is the number of ticked
+/// rows and the <see cref="Noun"/> ("Delete 3 images?").
+/// </summary>
+public sealed record BulkButton(string Action, string Icon, string Label, bool Danger = false, string Title = "", string Noun = "", string? Confirm = null);

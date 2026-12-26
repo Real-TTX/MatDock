@@ -3,9 +3,40 @@ using MatDock.Core.Schedules;
 
 namespace MatDock.Web.Support;
 
-/// <summary>How the pages show a schedule: what it does in words, its state (running, ok, failed), and the start of a run that does not hold the page.</summary>
+/// <summary>How the pages show a schedule: what it does in words, how long it runs, and the start of a run that does not hold the page.</summary>
 public static class ScheduleView
 {
+    /// <summary>What can be scheduled, in the groups of the form.</summary>
+    public static readonly IReadOnlyList<(string Group, ScheduleAction[] Actions)> Actions =
+    [
+        ("Backup", [ScheduleAction.BundleBackup, ScheduleAction.Backup, ScheduleAction.SelfBackup, ScheduleAction.ResticMaintenance]),
+        ("Stacks", [ScheduleAction.UpdateStacks, ScheduleAction.StartStacks, ScheduleAction.StopStacks, ScheduleAction.ScanImages]),
+        ("Clean up", [ScheduleAction.PruneImages, ScheduleAction.PruneVolumes, ScheduleAction.PruneNetworks]),
+        ("Notify", [ScheduleAction.Summary, ScheduleAction.HealthAlert, ScheduleAction.Notify]),
+    ];
+
+    /// <summary>The name of an action: a verb and what it is done to.</summary>
+    public static string Action(ScheduleAction action) => action switch
+    {
+        ScheduleAction.BundleBackup => "Back up stacks",
+        ScheduleAction.Backup => "Back up volumes",
+        ScheduleAction.SelfBackup => "Back up MatDock",
+        ScheduleAction.ResticMaintenance => "Maintain restic repositories",
+        ScheduleAction.UpdateStacks => "Update stacks",
+        ScheduleAction.StartStacks => "Start stacks",
+        ScheduleAction.StopStacks => "Stop stacks",
+        ScheduleAction.ScanImages => "Scan images",
+        ScheduleAction.PruneImages => "Prune images",
+        ScheduleAction.PruneVolumes => "Prune volumes",
+        ScheduleAction.PruneNetworks => "Prune networks",
+        ScheduleAction.Summary => "Send a status summary",
+        ScheduleAction.HealthAlert => "Report problems",
+        ScheduleAction.Notify => "Send a notification",
+        ScheduleAction.Sync => "Sync",
+        ScheduleAction.GitSync => "Git sync",
+        _ => action.ToString(),
+    };
+
     /// <summary>What a schedule works on: the volumes or the stack, and the target of a backup.</summary>
     public static string Scope(ScheduledTask task, IReadOnlyDictionary<long, string> targetNames)
     {
@@ -16,6 +47,7 @@ public static class ScheduleView
             ScheduleAction.Backup => $"{(o.All ? "All volumes" : Short(o.VolumesCsv))} → {Target()}{(o.StopContainers ? " · stopped" : string.Empty)}",
             ScheduleAction.BundleBackup => $"{BundleWhat(o)} → {Target()}{(o.StopContainers ? " · stopped" : string.Empty)}",
             ScheduleAction.SelfBackup => $"MatDock → {Target()}",
+            ScheduleAction.StartStacks or ScheduleAction.StopStacks => Short(o.BundleStack),
             ScheduleAction.UpdateStacks => o.UpdateApply ? "Apply updates" : "Check for updates",
             _ => string.Empty,
         };
@@ -39,7 +71,7 @@ public static class ScheduleView
 
     private static string Short(string? csv)
     {
-        var names = (csv ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var names = (csv ?? string.Empty).Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return names.Length switch
         {
             0 => "no volumes",
@@ -48,46 +80,11 @@ public static class ScheduleView
         };
     }
 
-    /// <summary>The state of a schedule for a pill: running (since when), ok, failed, or never run.</summary>
-    public static (string Tone, string Label, string? Title) State(ScheduledTask task, ScheduleRuns.Run? run)
-    {
-        if (run is not null)
-        {
-            return ("mat-pill--busy", run.Cancelling ? "cancelling…" : $"running {Since(run.StartedUtc)}", $"Started {run.StartedUtc.ToUserTime():dd.MM.yyyy HH:mm:ss}");
-        }
-
-        if (task.LastRunAt is null)
-        {
-            return ("mat-pill--plain", "never run", null);
-        }
-
-        var ok = task.LastRunOk ?? !(task.LastStatus ?? string.Empty).StartsWith("Error", StringComparison.OrdinalIgnoreCase);
-        var cancelled = (task.LastStatus ?? string.Empty).StartsWith("Cancelled", StringComparison.Ordinal);
-        return cancelled ? ("mat-pill--warn", "cancelled", task.LastStatus)
-            : ok ? ("mat-pill--ok", "ok", task.LastStatus)
-            : ("mat-pill--error", "failed", task.LastStatus);
-    }
-
-    /// <summary>"5 s", "3 min", "2 h": how long something runs.</summary>
+    /// <summary>"5 s", "3 min", "2 h 5 min": how long something runs.</summary>
     public static string Since(DateTime startedUtc)
     {
         var d = DateTime.UtcNow - startedUtc;
         return d.TotalSeconds < 60 ? $"{Math.Max(0, (int)d.TotalSeconds)} s" : d.TotalMinutes < 60 ? $"{(int)d.TotalMinutes} min" : $"{(int)d.TotalHours} h {d.Minutes} min";
-    }
-
-    /// <summary>"in 5 min", "3 h ago": a time relative to now.</summary>
-    public static string Relative(DateTime? utc)
-    {
-        if (utc is not { } t)
-        {
-            return "–";
-        }
-
-        var d = t - DateTime.UtcNow;
-        var past = d < TimeSpan.Zero;
-        var a = past ? -d : d;
-        var text = a.TotalMinutes < 1 ? "1 min" : a.TotalMinutes < 60 ? $"{(int)a.TotalMinutes} min" : a.TotalHours < 24 ? $"{(int)a.TotalHours} h" : $"{(int)a.TotalDays} d";
-        return past ? (a.TotalMinutes < 1 ? "just now" : text + " ago") : "in " + text;
     }
 
     /// <summary>

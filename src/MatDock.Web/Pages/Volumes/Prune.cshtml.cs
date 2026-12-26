@@ -1,13 +1,14 @@
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
+using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace MatDock.Web.Pages.Volumes;
 
 /// <summary>Preview + confirm for pruning unused volumes, with separate opt-in for local volumes and
-/// remote network shares (NFS/CIFS) — network shares are excluded by default.</summary>
+/// remote network shares (NFS/CIFS) — network shares are excluded by default. Only what the page showed is deleted, and only while it is still unused.</summary>
 public class PruneModel : PageModel
 {
     private readonly EnvironmentService _environmentService;
@@ -29,11 +30,19 @@ public class PruneModel : PageModel
     /// <summary>Include remote network shares NFS/CIFS (off by default — protects remote mounts).</summary>
     [BindProperty] public bool IncludeShares { get; set; }
 
+    /// <summary>The volumes the page showed, one <see cref="Bulk.Value"/> per line (a field per volume would hit the limit of a form on a busy host).</summary>
+    [BindProperty] public string? Shown { get; set; }
+
     public long EnvId { get; private set; }
     public List<DockerEnvironment> Environments { get; private set; } = new();
     public List<EnvGroup> Groups { get; private set; } = new();
-    public List<(string Environment, string Message)> Errors { get; private set; } = new();
+    public List<HostError> Errors { get; private set; } = new();
     public List<PruneOutcome>? Results { get; private set; }
+
+    /// <summary>Why nothing was deleted.</summary>
+    public string? Problem { get; private set; }
+
+    public string ShownNow => string.Join('\n', Groups.SelectMany(g => g.Volumes.Select(v => Bulk.Value(g.Environment.Id, v.Name))));
 
     public int TotalUnused => Groups.Sum(g => g.Volumes.Count);
     public int LocalCount => Groups.Sum(g => g.Volumes.Count(v => !v.IsNetworkShare));
@@ -48,19 +57,28 @@ public class PruneModel : PageModel
     {
         await LoadAsync();
 
+        // The page was opened for one environment that is gone or switched off since: that never means all the others.
+        if (Env > 0 && EnvId != Env)
+        {
+            Problem = "This environment is not available. Nothing was deleted.";
+            Results = [];
+            return Page();
+        }
+
         if (!IncludeLocal && !IncludeShares)
         {
             Results = new List<PruneOutcome>();
             return Page();
         }
 
+        var shown = Bulk.Parse(Shown?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), int.MaxValue).ToHashSet();
         var results = new List<PruneOutcome>();
         foreach (var group in Groups)
         {
             // Remove exactly the volumes in the selected categories (targeted rm, not `volume prune`,
             // so network shares can be protected — prune cannot filter by driver type).
             var names = group.Volumes
-                .Where(v => v.IsNetworkShare ? IncludeShares : IncludeLocal)
+                .Where(v => (v.IsNetworkShare ? IncludeShares : IncludeLocal) && shown.Contains((group.Environment.Id, v.Name)))
                 .Select(v => v.Name)
                 .ToList();
             if (names.Count == 0)
@@ -82,8 +100,8 @@ public class PruneModel : PageModel
     {
         Environments = await _environmentService.GetEnabledAsync(HttpContext.RequestAborted);
 
-        // Explicit ?env / hidden field wins; otherwise use the global (cookie) selection.
-        var scope = Env ?? MatDock.Web.Support.EnvSelection.Resolve(HttpContext) ?? 0;
+        // Explicit ?env / hidden field wins; otherwise the one a link names or the switcher's.
+        var scope = Env ?? EnvSelection.Current(HttpContext) ?? 0;
         if (scope > 0 && Environments.All(e => e.Id != scope))
         {
             scope = 0;
@@ -124,12 +142,12 @@ public class PruneModel : PageModel
         var results = await Task.WhenAll(tasks);
 
         Groups = new List<EnvGroup>();
-        Errors = new List<(string, string)>();
+        Errors = [];
         foreach (var (env, vols, error) in results)
         {
             if (error is not null)
             {
-                Errors.Add((env.Name, error));
+                Errors.Add(new HostError(env.Id, env.Name, error));
             }
             else if (vols.Count > 0)
             {

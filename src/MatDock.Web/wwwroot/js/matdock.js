@@ -22,45 +22,133 @@
         } catch (e) { /* no Intl or no storage: the server's zone stays */ }
     })();
 
-    /* ---------------- Toolbar auto-submit ----------------
-       Forms marked .js-autosubmit submit on select change and on debounced text input. Their fields may stand
-       elsewhere on the page (form="id", e.g. in a .mat-toolbar), so form.elements is used. */
-    document.querySelectorAll("form.js-autosubmit").forEach(function (form) {
-        var timer;
-        var fields = Array.prototype.slice.call(form.elements);
-        fields.filter(function (el) { return el.tagName === "SELECT"; }).forEach(function (sel) {
-            sel.addEventListener("change", function () { form.submit(); });
-        });
-        fields.filter(function (el) { return el.tagName === "INPUT" && (el.type === "search" || el.type === "text"); }).forEach(function (input) {
-            input.addEventListener("input", function () {
-                clearTimeout(timer);
-                timer = setTimeout(function () { form.submit(); }, 400);
+    /* ---------------- The tabs of the settings ----------------
+       On a phone the strip scrolls sideways: the current tab is brought into view. Only the strip moves, not the page. */
+    document.querySelectorAll("nav.mat-tabs").forEach(function (strip) {
+        var current = strip.querySelector('.mat-tab[aria-current="page"]');
+        if (!current || strip.scrollWidth <= strip.clientWidth) { return; }
+        var left = current.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+        strip.scrollLeft = Math.max(0, left - (strip.clientWidth - current.offsetWidth) / 2);
+    });
+
+    /* ---------------- The toolbar of a list (_Toolbar) ----------------
+       A list the server searches is read again on Enter (its form) and when the field is emptied with its x. The dialogs send with Apply. What is empty
+       or at its default stays out of the address. */
+    document.querySelectorAll("form.md-list-form").forEach(function (form) {
+        form.addEventListener("formdata", function (e) {
+            Array.prototype.forEach.call(form.elements, function (el) {
+                if (el.name && (e.formData.get(el.name) === "" || e.formData.get(el.name) === el.getAttribute("data-default"))) { e.formData.delete(el.name); }
             });
+        });
+        Array.prototype.forEach.call(form.elements, function (el) {
+            if (el.type !== "search" || el.getAttribute("data-filter-input")) { return; }
+            el.addEventListener("search", function () { if (!el.value && el.defaultValue) { form.requestSubmit(); } });
         });
     });
 
-    /* ---------------- Client-side table filter ----------------
-       <input data-filter-table="#vol-table"> hides non-matching rows in that table's tbody. */
-    document.querySelectorAll("[data-filter-table]").forEach(function (input) {
-        var table = document.querySelector(input.getAttribute("data-filter-table"));
-        if (!table) { return; }
-        var counter = input.getAttribute("data-filter-count")
-            ? document.querySelector(input.getAttribute("data-filter-count"))
-            : null;
-        // Works for both tables (tbody tr) and card grids (elements marked [data-filter-row]).
-        var rows = table.querySelectorAll("[data-filter-row]");
-        if (!rows.length) { rows = table.querySelectorAll("tbody tr"); }
+    /* ---------------- Search in the page ----------------
+       <input type="search" data-filter-input="#list"> hides the rows of a list that is in the page completely: every element with data-search (the text
+       that is searched; empty = what the row says). A group without a row left ([data-filter-group]) goes too, [data-filter-count] says how many there
+       are, [data-filter-empty] that nothing matches. Applied again after a live refresh. The address and the links of the list ([data-list-link])
+       carry the text, so a filter, a reload or the way back keeps it. */
+    document.querySelectorAll("[data-filter-input^='#']").forEach(function (input) {
+        var list = document.querySelector(input.getAttribute("data-filter-input"));
+        if (!list) { return; }
+        var scope = list.closest(".mat-list") || document;
+        var words;
+
+        function fits(row) {
+            var text = (row.getAttribute("data-search") || row.textContent).toLowerCase();
+            return words.every(function (w) { return text.indexOf(w) >= 0; });
+        }
+
+        function apply() {
+            words = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+            var rows = Array.prototype.slice.call(list.querySelectorAll("[data-search]"));
+            var shown = rows.filter(function (row) { row.hidden = !fits(row); return !row.hidden; }).length;
+            list.querySelectorAll("[data-filter-group]").forEach(function (group) { group.hidden = !group.querySelector("[data-search]:not([hidden])"); });
+            var empty = list.querySelector("[data-filter-empty]");
+            if (empty) { empty.hidden = shown > 0; }
+            var count = scope.querySelector("[data-filter-count]");
+            if (count) {
+                var total = parseInt(count.getAttribute("data-total"), 10);
+                count.textContent = (shown === total ? "" : shown + " of ") + total + " " + count.getAttribute(total === 1 ? "data-one" : "data-many");
+            }
+            document.dispatchEvent(new CustomEvent("matdock:filtered"));
+        }
+
+        function carry(href) {
+            var url = new URL(href, location.href);
+            if (input.value.trim()) { url.searchParams.set(input.name, input.value.trim()); } else { url.searchParams.delete(input.name); }
+            return url.href;
+        }
+
         input.addEventListener("input", function () {
-            var term = input.value.trim().toLowerCase();
-            var shown = 0;
-            rows.forEach(function (row) {
-                if (row.hasAttribute("data-no-filter")) { return; }
-                var match = row.textContent.toLowerCase().indexOf(term) !== -1;
-                row.hidden = !match;
-                if (match) { shown++; }
-            });
-            if (counter) { counter.textContent = shown; }
+            apply();
+            if (!input.name) { return; }
+            history.replaceState(history.state, "", carry(location.href));
+            scope.querySelectorAll("a[data-list-link]").forEach(function (a) { a.href = carry(a.href); });
         });
+        // Enter: everything is filtered already. On a phone it puts the keyboard away.
+        input.addEventListener("keydown", function (e) {
+            if (e.key !== "Enter") { return; }
+            e.preventDefault();
+            if (window.matchMedia("(pointer: coarse)").matches) { input.blur(); }
+        });
+        list.addEventListener("click", function (e) {
+            if (!e.target.closest("[data-filter-reset=search]")) { return; }
+            e.preventDefault();
+            input.value = "";
+            input.dispatchEvent(new Event("input"));
+            input.focus();
+        });
+        document.addEventListener("matdock:live", apply);
+        if (input.value) { apply(); }
+    });
+
+    /* ---------------- A question that counts: "Delete 3 images?" (data-confirm-title-one / -many) ------- */
+    function countTitle(el, n) {
+        if (el.hasAttribute("data-confirm-title-many")) {
+            el.setAttribute("data-confirm-title", el.getAttribute(n === 1 ? "data-confirm-title-one" : "data-confirm-title-many").replace("{n}", n));
+        }
+    }
+    // The buttons of the bulk bar: set on the way down to the button, before the toolkit asks.
+    window.addEventListener("click", function (e) {
+        var button = e.target.closest && e.target.closest("[data-bulk-bar] [data-confirm-title-many]");
+        if (button) { countTitle(button, Number(button.closest("[data-bulk-bar]").querySelector("[data-bulk-count]").textContent)); }
+    }, true);
+
+    /* ---------------- A form that says what it does with the ticked boxes: "Delete 2 networks", and nothing without one (data-count-ticked) ------- */
+    document.querySelectorAll("form[data-count-ticked]").forEach(function (form) {
+        var label = form.querySelector("[data-ticked]");
+        function count() {
+            var n = form.querySelectorAll("input[type=checkbox]:checked").length;
+            label.textContent = label.getAttribute(n === 1 ? "data-one" : "data-many").replace("{n}", n);
+            label.closest("button").disabled = n === 0;
+            countTitle(form, n);
+        }
+        form.addEventListener("change", count);
+        window.addEventListener("pageshow", count);
+        count();
+    });
+
+    /* ---------------- A restore: the question names what is really replaced, and replacing the data of another place than the backup's own is ticked by hand ------- */
+    document.querySelectorAll("form[data-restore-title]").forEach(function (form) {
+        var name = form.elements["Input.Name"], env = form.elements["Input.EnvironmentId"];
+        var replace = form.querySelector("input[type=checkbox][name='Input.Overwrite']");
+        function own() { return name.value.trim() === form.getAttribute("data-own-name") && env.value === form.getAttribute("data-own-env"); }
+        function ask() {
+            var chosen = env.options[env.selectedIndex];
+            var fill = function (text) { return text.replace("{name}", function () { return name.value.trim(); }).replace("{env}", function () { return chosen ? chosen.text : ""; }); };
+            form.setAttribute("data-confirm-title", fill(form.getAttribute("data-restore-title")));
+            form.setAttribute("data-confirm", fill(form.getAttribute(replace && !replace.checked ? "data-restore-keep" : "data-restore-replace")));
+        }
+        function moved() { if (replace && !own()) { replace.checked = false; } ask(); }
+        name.addEventListener("input", moved);
+        env.addEventListener("change", moved);
+        form.addEventListener("change", ask);
+        window.addEventListener("pageshow", ask);
+        ask();
     });
 
     /* ---------------- Select that navigates to a URL on change (data-nav-select="…{v}…") ------- */
@@ -76,59 +164,102 @@
         el.addEventListener("click", function () { el.select(); });
     });
 
-    /* ---------------- Migrate page: source-volume multi-select + filter ---------------- */
+    /* ---------------- "Test connection" of a form ----------------
+       The fields are tried as they are and the answer stands below the buttons: nothing is submitted, so a typed password stays where it is. */
+    document.addEventListener("click", function (e) {
+        var button = e.target.closest("[data-test-form]");
+        if (!button) { return; }
+        var form = button.closest("form");
+        var answer = form.querySelector("[data-test-answer]");
+        var show = function (ok, message) {
+            var alert = document.createElement("div");
+            alert.className = "mat-alert " + (ok ? "mat-alert--success" : "mat-alert--danger");
+            alert.innerHTML = '<svg class="mat-icon" aria-hidden="true" focusable="false"><use href="#mat-i-' + (ok ? "check-circle" : "x-circle") + '"></use></svg><div class="mat-alert__body mat-text-break"></div>';
+            alert.lastElementChild.textContent = message;
+            answer.replaceChildren(alert);
+        };
+        button.disabled = true;
+        button.setAttribute("aria-busy", "true");
+        answer.replaceChildren();
+        fetch(button.getAttribute("data-test-form"), { method: "POST", body: new FormData(form), credentials: "same-origin" })
+            .then(function (r) { return r.ok ? r.json() : Promise.reject(); })
+            .then(function (r) { show(r.ok, r.message); })
+            .catch(function () { show(false, "No answer from MatDock. Reload the page and try again."); })
+            .finally(function () { button.disabled = false; button.removeAttribute("aria-busy"); });
+    });
+
+    /* ---------------- Names to tick (_NamePicker) ----------------
+       The filter hides rows; "Select all" and "None" act on the rows it shows. Delegated: a schedule reads its list again for another environment. */
+    document.addEventListener("input", function (e) {
+        var filter = e.target.closest("[data-vol-filter]");
+        if (!filter) { return; }
+        var q = filter.value.trim().toLowerCase();
+        filter.closest("[data-vol-picker]").querySelectorAll("[data-vol-row]").forEach(function (r) {
+            r.hidden = q !== "" && r.getAttribute("data-name").toLowerCase().indexOf(q) === -1;
+        });
+    });
+    document.addEventListener("click", function (e) {
+        var set = e.target.closest("[data-vol-set]");
+        if (!set) { return; }
+        var picker = set.closest("[data-vol-picker]");
+        picker.querySelectorAll("[data-vol-row]:not([hidden]) input").forEach(function (c) { c.checked = set.getAttribute("data-vol-set") === "all"; });
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    /* ---------------- Migrate page: what depends on the number of chosen volumes ---------------- */
     (function () {
         var picker = document.querySelector("[data-migrate-volumes]");
         if (!picker) { return; }
-        var checks = Array.prototype.slice.call(picker.querySelectorAll("[data-vol-check]"));
-        var rows = Array.prototype.slice.call(picker.querySelectorAll("[data-vol-row]"));
-        var countEl = document.getElementById("mig-count");
-        var startBtn = document.getElementById("mig-start");
-        var rename = document.getElementById("mig-rename");
-        var multiNote = document.getElementById("mig-multi-note");
-        var selectAll = picker.querySelector("[data-vol-all]");
-        var selectNone = picker.querySelector("[data-vol-none]");
-        var filter = picker.querySelector("[data-vol-filter]");
-        var shownEl = picker.querySelector("[data-vol-shown]");
-
         function update() {
-            var n = checks.filter(function (c) { return c.checked; }).length;
-            if (countEl) { countEl.textContent = n; }
-            if (startBtn) { startBtn.disabled = n === 0; }
-            if (rename) { rename.hidden = n !== 1; }
-            if (multiNote) { multiNote.hidden = n <= 1; }
+            var n = picker.querySelectorAll("[data-vol-row] input:checked").length;
+            document.getElementById("mig-count").textContent = n;
+            document.getElementById("mig-start").disabled = n === 0;
+            document.getElementById("mig-rename").hidden = n !== 1;
+            document.getElementById("mig-multi-note").hidden = n <= 1;
         }
-
-        function applyFilter() {
-            var q = (filter ? filter.value : "").trim().toLowerCase();
-            var shown = 0;
-            rows.forEach(function (r) {
-                var name = (r.getAttribute("data-name") || "").toLowerCase();
-                var vis = q === "" || name.indexOf(q) !== -1;
-                r.hidden = !vis;
-                if (vis) { shown++; }
-            });
-            if (shownEl) { shownEl.textContent = shown; }
-        }
-
-        // "Select all" / "None" act on the currently visible (filtered) rows only.
-        function setVisible(value) {
-            return function (e) {
-                e.preventDefault();
-                rows.forEach(function (r) {
-                    if (r.hidden) { return; }
-                    var c = r.querySelector("[data-vol-check]");
-                    if (c) { c.checked = value; }
-                });
-                update();
-            };
-        }
-        if (selectAll) { selectAll.addEventListener("click", setVisible(true)); }
-        if (selectNone) { selectNone.addEventListener("click", setVisible(false)); }
-        if (filter) { filter.addEventListener("input", applyFilter); }
-        checks.forEach(function (c) { c.addEventListener("change", update); });
-        applyFilter();
+        picker.addEventListener("change", update);
         update();
+    })();
+
+    /* ---------------- A schedule: its volumes and stacks are those of its environment ---------------- */
+    (function () {
+        var action = document.getElementById("Input_Action");
+        var env = document.getElementById("Input_EnvironmentId");
+        var lists = Array.prototype.slice.call(document.querySelectorAll("[data-names]"));
+        if (!action || !env || !lists.length) { return; }
+
+        function chosen(list) {
+            return Array.prototype.slice.call(list.querySelectorAll("input[name]:checked, select")).map(function (i) { return i.value; }).filter(Boolean);
+        }
+
+        // Only the list of the chosen action, and only when it is not that of the environment: volumes are asked over SSH.
+        function load() {
+            lists.forEach(function (list) {
+                if (list.closest("[hidden]") || list.getAttribute("data-env") === env.value) { return; }
+                var asked = env.value;
+                list.setAttribute("data-env", asked);
+                list.setAttribute("aria-busy", "true");
+                var query = new URLSearchParams({ handler: "Names", kind: list.getAttribute("data-names"), environmentId: asked });
+                chosen(list).forEach(function (n) { query.append("names", n); });
+                fetch("/Schedules/Edit?" + query, { credentials: "same-origin" })
+                    .then(function (r) { return r.ok ? r.text() : Promise.reject(); })
+                    .then(function (html) { if (list.getAttribute("data-env") === asked) { list.innerHTML = html; } })
+                    .catch(function () { list.removeAttribute("data-env"); })
+                    .finally(function () { list.removeAttribute("aria-busy"); });
+            });
+        }
+
+        // A volume lives on one environment: "All environments" is no answer there.
+        function sync() {
+            var one = action.value === "Backup";
+            env.required = one;
+            env.options[0].textContent = one ? "Choose an environment" : "All environments";
+            load();
+        }
+
+        action.addEventListener("change", function () { window.setTimeout(sync); }); // after the fields of the action are shown
+        env.addEventListener("change", load);
+        sync();
     })();
 
     /* ---------------- Lightweight code editor (YAML / .env) ----------------
@@ -206,34 +337,6 @@
         });
     })();
 
-    /* ---------------- Container list filter ----------------
-       #container-filter (text) and #container-status narrow the [data-item] rows/tiles; #container-count shows how many
-       are left. Applied again after a live refresh replaced the rows. */
-    (function () {
-        var input = document.getElementById("container-filter");
-        var status = document.getElementById("container-status");
-        var count = document.getElementById("container-count");
-        var total = document.getElementById("container-total");
-        if (!input) { return; }
-        function apply() {
-            var q = input.value.trim().toLowerCase();
-            var st = status ? status.value : "";
-            var shown = 0, all = 0;
-            document.querySelectorAll("[data-item]").forEach(function (el) {
-                var show = (!q || (el.dataset.search || "").indexOf(q) !== -1) && (!st || el.dataset.state === st);
-                el.hidden = !show;
-                all++;
-                if (show) { shown++; }
-            });
-            if (count) { count.textContent = shown; }
-            if (total) { total.textContent = all; }
-            document.dispatchEvent(new CustomEvent("matdock:filtered"));
-        }
-        input.addEventListener("input", apply);
-        if (status) { status.addEventListener("change", apply); }
-        document.addEventListener("matdock:live", apply);
-    })();
-
     /* ---------------- Selection of a filtered list ----------------
        "Select all" leaves the rows the filter hid alone (MatUi 0.9.3); a row that was ticked before the filter hid it loses
        its tick here, so a bulk action never reaches what the user does not see. */
@@ -242,7 +345,7 @@
             document.querySelectorAll("[data-selectable]").forEach(function (box) {
                 var first = box.querySelector("input[data-select-row]");
                 box.querySelectorAll("input[data-select-row]:checked").forEach(function (check) {
-                    var row = check.closest("[data-item], tr, .mat-tile");
+                    var row = check.closest("[data-search], tr, .mat-tile");
                     if (row && row.hidden) { check.checked = false; }
                 });
                 // MatUi counts again on a change of a row: the bar, and the select-all box for the rows that are shown now.
@@ -268,6 +371,9 @@
             if (focused && focused !== document.body && regions.some(function (r) { return r.contains(focused); })) { return true; }
             return regions.some(function (r) { return r.querySelector("input[data-select-row]:checked"); });
         }
+        function ids(region, selector, attribute) {
+            return Array.prototype.map.call(region.querySelectorAll(selector), function (el) { return el.getAttribute(attribute); });
+        }
         function refresh() {
             if (regions.length === 0 || busy || document.hidden || document.querySelector(".is-loading") || held()) { return; }
             busy = true;
@@ -280,8 +386,14 @@
                     regions.forEach(function (region) {
                         var fresh = doc.getElementById(region.id);
                         if (fresh) {
+                            // What the user opened stays open: the containers of a stack, as a row of the list or as a card.
+                            var rows = ids(region, '[data-toggle-row][aria-expanded="true"]', "aria-controls");
+                            var cards = {};
+                            region.querySelectorAll("details[data-keep-open]").forEach(function (d) { cards[d.id] = d.open; });
                             region.innerHTML = fresh.innerHTML;
                             if (window.MatUi) { window.MatUi.refresh(region); }
+                            region.querySelectorAll("[data-toggle-row]").forEach(function (b) { if (rows.indexOf(b.getAttribute("aria-controls")) >= 0) { matdockToggleRow(b); } });
+                            region.querySelectorAll("details[data-keep-open]").forEach(function (d) { if (d.id in cards) { d.open = cards[d.id]; } });
                             // Done (a run that ended): the region is no longer read; data-live-done="reload" reads the whole page once instead.
                             if (!fresh.getAttribute("data-live")) {
                                 region.removeAttribute("data-live");
@@ -398,6 +510,28 @@
         });
     });
 
+    /* ---------------- Unsaved changes ----------------
+       <form data-guard>: leaving the page asks first while the form is not as it was; sending the form does not. data-guard="dirty": the page came back
+       with what was typed and not saved, so it asks from the start. The start is taken once the toolkit has filled its own fields in (load). */
+    document.querySelectorAll("form[data-guard]").forEach(function (form) {
+        var start = null, sent = false;
+        function state() {
+            var fields = [];
+            new FormData(form).forEach(function (value, name) {
+                if (name !== "__RequestVerificationToken") { fields.push([name, typeof value === "string" ? value : value.name]); }
+            });
+            return JSON.stringify(fields);
+        }
+        window.addEventListener("load", function () { start = state(); });
+        document.addEventListener("submit", function (e) { if (e.target === form && !e.defaultPrevented) { sent = true; } });
+        window.addEventListener("pageshow", function (e) { if (e.persisted) { sent = false; } });
+        window.addEventListener("beforeunload", function (e) {
+            if (sent || start === null || (form.getAttribute("data-guard") !== "dirty" && state() === start)) { return; }
+            e.preventDefault();
+            e.returnValue = ""; // older browsers ask only with this
+        });
+    });
+
     /* ---------------- A POST that takes a while (prune, migrate, backup, deploy) ----------------
        The button that sent the form turns into a spinner (MatUi .is-loading). Registered after the toolkit's confirm, so a
        declined question (defaultPrevented) shows nothing. Visual only: no disabled, which would drop the button's name/value. */
@@ -406,7 +540,15 @@
         var form = e.target;
         if (!(form instanceof HTMLFormElement)) { return; }
         if ((form.method || "get").toLowerCase() !== "post") { return; }
-        if (form.classList.contains("js-autosubmit")) { return; }
+        // An action of a list comes back to the list as it is now: its search, filters, sort and page (ListReturnFilter). A field of the form may be
+        // called "action", so the address is read from the attribute.
+        if (location.search && document.querySelector("form.md-list-form")) {
+            var action = new URL(form.getAttribute("action") || location.href, location.href);
+            if (action.pathname === location.pathname) {
+                action.searchParams.set("list", location.search);
+                form.setAttribute("action", action.href);
+            }
+        }
         var btn = e.submitter || form.querySelector('button[type="submit"], button:not([type])');
         if (btn) { btn.classList.add("is-loading"); }
     });
@@ -417,14 +559,12 @@
     });
 })();
 
-/* File explorer: prompt for a name, write it into the button's form (input marked
-   data-prompt-target) and submit. Used for New folder / New file / Rename so the
-   toolbar and rows stay uncluttered. */
-/* A button with data-prompt asks for a value (data-prompt-value is the default) and sends its form with it in the
-   field [data-prompt-target]. The texts come from attributes, never from script source, so a file name is only text. */
+/* A button with data-prompt asks for a value (data-prompt-title and data-prompt-ok name the dialog, data-prompt-value is the default) and sends its
+   form with it in the field [data-prompt-target]; a submit button takes its own name and value along, so the rows of a list share one form. The texts
+   come from attributes, never from script source, so a file name is only text. */
 document.addEventListener("click", function (e) {
     var btn = e.target.closest ? e.target.closest("button[data-prompt]") : null;
-    if (btn) { matdockPromptSubmit(btn, btn.getAttribute("data-prompt"), btn.getAttribute("data-prompt-value")); return; }
+    if (btn) { e.preventDefault(); matdockPromptSubmit(btn); return; }
     var toggle = e.target.closest ? e.target.closest("[data-toggle-row]") : null;
     if (toggle) { matdockToggleRow(toggle); }
 });
@@ -435,17 +575,27 @@ document.addEventListener("click", function (e) {
     if (item) { matdockSetEnv(item.getAttribute("data-env-set")); }
 });
 
-function matdockPromptSubmit(btn, message, current) {
-    var form = btn.closest("form");
+/* A file field with data-submit-on-pick sends its form as soon as files are chosen; its label is the button and shows that it runs. */
+document.addEventListener("change", function (e) {
+    var input = e.target;
+    if (!input.matches || !input.matches("input[type=file][data-submit-on-pick]") || !input.files.length) { return; }
+    input.closest("label").classList.add("is-loading");
+    input.form.requestSubmit();
+});
+
+function matdockPromptSubmit(btn) {
+    var form = btn.form;
     if (!form) { return; }
     // The toolkit's dialog (MatUi.prompt) resolves with the text, or null when cancelled.
-    window.MatUi.prompt(message, { value: current || "" }).then(function (value) {
+    window.MatUi.prompt(btn.getAttribute("data-prompt"), {
+        title: btn.getAttribute("data-prompt-title") || undefined, ok: btn.getAttribute("data-prompt-ok") || undefined, value: btn.getAttribute("data-prompt-value") || ""
+    }).then(function (value) {
         if (value === null || value === undefined) { return; }
         value = String(value).trim();
         if (value.length === 0) { return; }
         var input = form.querySelector("[data-prompt-target]");
         if (input) { input.value = value; }
-        if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); }
+        form.requestSubmit(btn.type === "submit" ? btn : undefined);
     });
 }
 
@@ -461,12 +611,11 @@ function matdockToggleRow(btn) {
     btn.setAttribute("aria-expanded", wasHidden ? "true" : "false");
 }
 
-/* Global environment selector (sidebar): persist the choice in a cookie and navigate to the current
-   top-level section's list. Avoids mangling detail-page URLs (which would drop required id params). */
+/* Global environment selector (sidebar): persist the choice in a cookie and open the list of the area the user is in
+   (the active item of the menu). A detail page belongs to one environment, so its own address is not kept. */
 function matdockSetEnv(value) {
     var v = value === "0" ? "all" : encodeURIComponent(value);
     document.cookie = "matdock.env=" + v + ";path=/;max-age=31536000;samesite=lax";
-    var seg = "/" + (location.pathname.split("/")[1] || "");
-    var lists = ["/Containers", "/Volumes", "/Stacks", "/Environments"];
-    location.href = lists.indexOf(seg) >= 0 ? seg : "/";
+    var area = document.querySelector(".mat-nav__item.is-active");
+    location.href = area ? area.getAttribute("href") : "/";
 }

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Entities;
 using MatDock.Core.Proxies;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -49,7 +50,7 @@ public class EditModel : PageModel
             var c = await _service.GetAsync(id.Value, HttpContext.RequestAborted);
             if (c is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("proxy");
             }
 
             Input = new InputModel

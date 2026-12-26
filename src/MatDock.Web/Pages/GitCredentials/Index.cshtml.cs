@@ -1,5 +1,6 @@
 using MatDock.Core.Entities;
 using MatDock.Core.Git;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -19,11 +20,10 @@ public class IndexModel : PageModel
     }
 
     [BindProperty(SupportsGet = true)] public string? Q { get; set; }
-    [BindProperty(SupportsGet = true)] public string? SortKey { get; set; }
 
     public List<GitCredential> Credentials { get; private set; } = new();
     public int Total { get; private set; }
-    public ListToolbarModel Toolbar { get; private set; } = null!;
+    public ToolbarModel Toolbar { get; private set; } = null!;
 
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
@@ -32,7 +32,7 @@ public class IndexModel : PageModel
     {
         var all = await _service.GetAllAsync(HttpContext.RequestAborted);
         Total = all.Count;
-        Credentials = ListView.Apply(all, Q, SortChoices, SortKey, c => c.Name, c => c.Username, c => c.AuthType.ToString());
-        Toolbar = ListView.Toolbar(Q, SortKey, "Search git credentials", SortChoices);
+        Credentials = ListView.Apply(all, Q, SortChoices, ListView.Read(Request, SortChoices), c => c.Name, c => c.Username, c => c.AuthType.ToString());
+        Toolbar = ListView.Toolbar(HttpContext, "credential", Q, SortChoices, Total, Credentials.Count);
     }
 }

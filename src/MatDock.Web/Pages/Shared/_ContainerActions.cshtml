@@ -1,27 +1,27 @@
 @model MatDock.Web.Support.ContainerActionsModel
 @using MatDock.Core.Containers
 @*
-    The actions of a container in a list: the power button in its colour, the logs, the rest in a menu (LIST-09). MatDock itself (Model.Itself) is
+    The actions of a container in a list: the power button (green Start, a quiet Stop), the logs, the rest in a menu (LIST-09). MatDock itself (Model.Itself) is
     not stopped, paused, killed or removed from here; its restart goes through a helper container.
 *@
 @{
     var c = Model.Container;
     var running = c.IsRunning;
     const string SelfTitle = "This container is MatDock itself: stop it on the host";
-    var restartConfirm = Model.Itself ? "Restart MatDock itself? It is away for a few seconds." : null;
+    var restartConfirm = Model.Itself ? "It is away for a few seconds." : null;
 }
 <div class="mat-table__actions md-acts">
     @if (Model.CanControl)
     {
         if (running && Model.Itself)
         {
-            <button type="button" class="mat-btn mat-btn--danger mat-btn--solid mat-btn--icon mat-btn--sm" disabled title="@SelfTitle" aria-label="Stop"><icon name="stop" /></button>
+            <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm md-btn--stop" disabled title="@SelfTitle" aria-label="Stop"><icon name="stop" /></button>
         }
         else if (running)
         {
-            <form method="post" asp-page-handler="@Model.Handler" data-confirm="Stop container '@c.Name'?">
+            <form method="post" asp-page-handler="@Model.Handler" data-confirm-title="Stop @c.Name?" data-confirm="It stays and can be started again." data-confirm-ok="Stop" data-confirm-danger>
                 <partial name="_ContainerActionFields" model="(Model, ContainerAction.Stop)" />
-                <button type="submit" class="mat-btn mat-btn--danger mat-btn--solid mat-btn--icon mat-btn--sm" data-tip="Stop" aria-label="Stop @c.Name"><icon name="stop" /></button>
+                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm md-btn--stop" data-tip="Stop" aria-label="Stop @c.Name"><icon name="stop" /></button>
             </form>
         }
         else if (Model.Paused)
@@ -59,7 +59,7 @@
         @if (Model.CanControl && running)
         {
             <div class="mat-menu__sep" role="separator"></div>
-            <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm="@restartConfirm">
+            <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm="@restartConfirm" data-confirm-title="Restart MatDock itself?" data-confirm-ok="Restart">
                 <partial name="_ContainerActionFields" model="(Model, ContainerAction.Restart)" />
                 <button type="submit" class="mat-menu__item" role="menuitem"><icon name="refresh" /><span>Restart</span></button>
             </form>
@@ -69,24 +69,33 @@
                     <partial name="_ContainerActionFields" model="(Model, ContainerAction.Pause)" />
                     <button type="submit" class="mat-menu__item" role="menuitem"><icon name="pause" /><span>Pause</span></button>
                 </form>
-                <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm="Kill container '@c.Name'? (SIGKILL, no graceful shutdown)">
+                <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm-title="Kill @c.Name?" data-confirm="It ends at once, without time to finish its work." data-confirm-ok="Kill" data-confirm-danger>
                     <partial name="_ContainerActionFields" model="(Model, ContainerAction.Kill)" />
                     <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem"><icon name="x-circle" /><span>Kill</span></button>
                 </form>
+            }
+            @if (Model.Service is not null && !Model.Itself)
+            {
+                <partial name="_ServiceActions" model="Model.Service" />
             }
         }
         else if (Model.CanControl && Model.Paused)
         {
             <div class="mat-menu__sep" role="separator"></div>
-            <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm="Stop container '@c.Name'?">
+            <form class="mat-menu__form" method="post" asp-page-handler="@Model.Handler" data-confirm-title="Stop @c.Name?" data-confirm="It stays and can be started again." data-confirm-ok="Stop" data-confirm-danger>
                 <partial name="_ContainerActionFields" model="(Model, ContainerAction.Stop)" />
                 <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem"><icon name="stop" /><span>Stop</span></button>
             </form>
         }
+        else if (Model.Service is not null && !Model.Itself)
+        {
+            <div class="mat-menu__sep" role="separator"></div>
+            <partial name="_ServiceActions" model="Model.Service" />
+        }
         else if (Model.CanControl && Model.IsAdmin && Model.RemoveHandler is not null && !Model.Itself)
         {
             <div class="mat-menu__sep" role="separator"></div>
-            <form class="mat-menu__form" method="post" asp-page-handler="@Model.RemoveHandler" data-confirm="Remove container '@c.Name'? Its anonymous volumes go too; named volumes stay.">
+            <form class="mat-menu__form" method="post" asp-page-handler="@Model.RemoveHandler" data-confirm-title="Remove @c.Name?" data-confirm="Its anonymous volumes go too; named volumes stay." data-confirm-ok="Remove" data-confirm-danger>
                 <input type="hidden" name="envId" value="@Model.EnvId" /><input type="hidden" name="id" value="@c.Id" /><input type="hidden" name="name" value="@c.Name" />
                 <button type="submit" class="mat-menu__item mat-menu__item--danger" role="menuitem" aria-label="Remove @c.Name"><icon name="trash" /><span>Remove</span></button>
             </form>

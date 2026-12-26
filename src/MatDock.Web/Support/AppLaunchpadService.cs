@@ -6,13 +6,16 @@ using MatDock.Core.Stacks;
 
 namespace MatDock.Web.Support;
 
-/// <summary>A deployed app tile: a managed stack that carries MatDock app metadata, with its live status.</summary>
+/// <summary>A deployed app tile: a managed stack (<paramref name="Stack"/>) that carries MatDock app metadata, with its live status.</summary>
+/// <param name="State">As on every other page; "Unknown" while its environment does not answer.</param>
+/// <param name="Running">How many of its containers run: an app that does stands before the others.</param>
 public sealed record AppTile(
-    string Name, AppMetadata Meta, string EnvName, long EnvId,
-    string? Host, int? Port, string? OpenUrl, int Running, int Total)
-{
-    public string StatusKind => Total == 0 ? "idle" : Running == Total ? "running" : Running > 0 ? "partial" : "stopped";
-}
+    string Stack, string Name, AppMetadata Meta, string EnvName, long EnvId,
+    string? Host, int? Port, string? OpenUrl, StatusView State, int Running);
+
+/// <summary>The tile of an app: on the dashboard one line that opens it, on the page of the apps with what it is and its own links.</summary>
+/// <param name="NameEnvironment">Say where it runs: only worth it with more than one environment.</param>
+public sealed record AppTileModel(AppTile App, bool OnDashboard, bool NameEnvironment);
 
 /// <summary>
 /// Builds the app launchpad tiles (managed stacks with app metadata + their live container status),
@@ -47,12 +50,12 @@ public sealed class AppLaunchpadService
             return new List<AppTile>();
         }
 
-        var containersByEnv = new Dictionary<long, IReadOnlyList<DockerContainer>>();
+        var containersByEnv = new Dictionary<long, IReadOnlyList<DockerContainer>?>();
         var envIds = managed.Select(s => s.EnvironmentId).Distinct()
             .Where(id => envById.TryGetValue(id, out var e) && e.IsEnabled);
 
         // The list the dashboard reads too: the last one while a new one is taken, so the tiles do not wait for every host.
-        var scans = envIds.Select(async id => (id, await _readings.ContainersAsync(envById[id], ct)));
+        var scans = envIds.Select(async id => (id, await _readings.KnownContainersAsync(envById[id], ct)));
 
         foreach (var (id, list) in await Task.WhenAll(scans))
         {
@@ -71,19 +74,19 @@ public sealed class AppLaunchpadService
 
             var env = envById.TryGetValue(stack.EnvironmentId, out var e) ? e : null;
             var host = env is not null ? OpenUrls.PortLinkHost(env) : null;
-            var containers = containersByEnv.TryGetValue(stack.EnvironmentId, out var cs)
-                ? cs.Where(c => string.Equals(c.Project, stack.Name, StringComparison.OrdinalIgnoreCase)).ToList()
-                : new List<DockerContainer>();
+            var known = containersByEnv.GetValueOrDefault(stack.EnvironmentId);
+            var containers = (known ?? []).Where(c => string.Equals(c.Project, stack.Name, StringComparison.OrdinalIgnoreCase)).ToList();
 
             var port = AppView.PrimaryPort(containers);
             var over = containers.Select(c => c.OpenUrlOverride).FirstOrDefault(o => !string.IsNullOrWhiteSpace(o));
             var open = AppView.OpenHref(meta, over, env?.BaseUrl, host, port);
 
             tiles.Add(new AppTile(
+                stack.Name,
                 string.IsNullOrWhiteSpace(meta.Name) ? stack.Name : meta.Name!,
                 meta, env?.Name ?? $"#{stack.EnvironmentId}", stack.EnvironmentId,
                 host, port, open,
-                containers.Count(c => c.IsRunning), containers.Count));
+                known is null ? StatusView.Stack(0, 0, known: false) : StackHome.Status(containers), containers.Count(c => c.IsRunning)));
         }
 
         return tiles

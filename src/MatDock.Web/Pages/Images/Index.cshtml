@@ -5,21 +5,14 @@
     ViewData["Title"] = "Images";
     var isAdmin = User.IsInRole("Admin");
     var scans = await Scans.GetLatestAsync(Model.EnvId > 0 ? Model.EnvId : null);
+    var anyScan = Model.Rows.Any(r => scans.ContainsKey((r.Environment.Id, r.Reference)));
+    var isAll = Model.EnvId <= 0;
+    var where = isAll ? "all environments" : "this environment";
     const string BulkForm = "bulk-images";
-    var bulkBar = new BulkBar(BulkForm, [new BulkButton("Remove", "trash", "Delete", Danger: true, Confirm: "Delete the selected images?")]);
+    var bulkBar = new BulkBar(BulkForm, [new BulkButton("Remove", "trash", "Delete", Danger: true, Title: "Delete {0}?", Noun: "image", Confirm: "One from a registry can be pulled again; one that was built or loaded here is gone.")]);
 }
 
-@if (!string.IsNullOrEmpty(Model.StatusMessage))
-{
-    if (Model.IsError)
-    {
-        <div class="mat-alert mat-alert--danger" role="alert"><icon name="x-circle" /><div class="mat-alert__body">@Model.StatusMessage</div></div>
-    }
-    else
-    {
-        <div data-toast="@Model.StatusMessage" data-tone="success" hidden></div>
-    }
-}
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 @* A pull started here: its download as it goes, read again every 2 s; when it ends the page reads itself once more for the list with the new image. *@
 @if (Model.Running is { } pull)
@@ -35,32 +28,25 @@
     </section>
 }
 
-@if (Model.Errors.Count > 0)
-{
-    <div class="mat-alert mat-alert--warning">
-        <icon name="alert" />
-        <div class="mat-alert__body">Unreachable: @string.Join(" · ", Model.Errors.Select(e => $"{e.Environment} ({e.Message})"))</div>
-    </div>
-}
+<partial name="_HostErrors" model="Model.Errors" />
 
 <mat-table data-selectable>
-    <mat-table-toolbar>
-        <form method="get" class="js-autosubmit md-contents">
-            <div class="mat-input-icon mat-toolbar__search">
-                <icon name="search" />
-                <input type="search" name="Q" value="@Model.Q" class="mat-input" placeholder="Search (repository, tag, id, environment)…" aria-label="Search images" />
-            </div>
-            <span class="mat-toolbar__spacer"></span>
-            <span class="mat-toolbar__info">@Model.Rows.Count images</span>
-        </form>
-    </mat-table-toolbar>
+    <mat-table-toolbar model="Model.Toolbar" />
 
     <mat-table-body>
-        @if (Model.Rows.Count == 0)
+        @if (Model.Toolbar.Total == 0 && Model.Errors.Count > 0)
         {
-            <div class="mat-empty">
+            @* What is there is not known, as the alert above says. *@
+        }
+        else if (Model.Toolbar.Total == 0)
+        {
+            <div class="mat-empty mat-empty--first">
                 <div class="mat-empty__icon"><icon name="image" /></div>
-                <p>No images found.@(Model.Environments.Count == 0 ? " Create an environment first." : "")</p>
+                <p class="mat-empty__title">@(Model.Environments.Count == 0 ? "No environment is enabled." : "No images yet.")</p>
+                @if (isAdmin && Model.Environments.Count > 0)
+                {
+                    <a href="/Images/Pull?EnvId=@Model.EnvId" class="mat-btn mat-btn--primary"><icon name="download" /><span>Pull image</span></a>
+                }
             </div>
         }
         else
@@ -69,20 +55,31 @@
             {
                 <partial name="_BulkBar" model="bulkBar" />
             }
+            <div id="image-list">
+            <partial name="_NothingMatches" model="Model.Toolbar" />
+            @if (Model.Rows.Count > 0)
+            {
             <div class="mat-table-wrap">
-                <table class="mat-table">
+                <table class="mat-table md-pick-table">
                     <thead>
                         <tr>
                             @if (isAdmin)
                             {
                                 <th class="mat-table__select"><input type="checkbox" data-select-all aria-label="Select all images" /></th>
                             }
-                            <th>Environment</th>
-                            <th>Image</th>
-                            <th>Size</th>
-                            <th>Created</th>
-                            <th>Status</th>
-                            <th>Vulnerabilities</th>
+                            <th>Name</th>
+                            <th>Tag</th>
+                            <th>Used by</th>
+                            @if (isAll)
+                            {
+                                <th class="mat-hide-sm">Environment</th>
+                            }
+                            <th class="mat-num mat-hide-sm">Size</th>
+                            <th class="mat-hide-sm">Created</th>
+                            @if (anyScan)
+                            {
+                                <th class="mat-hide-sm">Vulnerabilities</th>
+                            }
                             <th><span class="mat-sr-only">Actions</span></th>
                         </tr>
                     </thead>
@@ -90,53 +87,53 @@
                         @foreach (var row in Model.Rows)
                         {
                             var img = row.Image;
-                            var reference = img.Dangling ? img.Id : img.Reference;
-                            <tr>
+                            var reference = row.Reference;
+                            <tr data-search="@img.Reference @img.Id @row.Environment.Name @string.Join(' ', row.UsedBy)">
                                 @if (isAdmin)
                                 {
                                     <td class="mat-table__select"><input type="checkbox" data-select-row name="ids" value="@Bulk.Value(row.Environment.Id, reference)" form="@BulkForm" disabled="@row.InUse" title="@(row.InUse ? "In use" : null)" aria-label="Select @img.Reference" /></td>
                                 }
-                                <td class="mat-nowrap" data-label="Environment">@row.Environment.Name</td>
-                                <td class="mat-text-wrap" data-label="Image">
-                                    <a href="/Images/Detail?envId=@row.Environment.Id&reference=@Uri.EscapeDataString(reference)"><strong>@img.Reference</strong></a>
+                                <td class="mat-table__primary mat-text-wrap" data-label="Name"><a href="/Images/Detail?envId=@row.Environment.Id&reference=@Uri.EscapeDataString(reference)"><strong>@row.Name</strong></a></td>
+                                <td data-label="Tag">
                                     @if (img.Dangling)
                                     {
-                                        <span class="mat-pill mat-pill--warn" title="Dangling image (untagged)">dangling</span>
-                                    }
-                                </td>
-                                <td class="mat-nowrap" data-label="Size">@(img.Size ?? "–")</td>
-                                <td class="mat-nowrap mat-muted" data-label="Created">@(img.CreatedSince ?? "–")</td>
-                                <td data-label="Status">
-                                    @if (row.InUse)
-                                    {
-                                        <span class="mat-pill mat-pill--ok" title="Used by @string.Join(", ", row.UsedBy)"><icon name="check-circle" /> Used</span>
+                                        <span class="mat-muted" title="An image without a tag">Dangling</span>
                                     }
                                     else
                                     {
-                                        <span class="mat-pill mat-pill--plain" title="No container uses this image"><icon name="alert" /> Unused</span>
+                                        <span class="mat-mono">@img.Tag</span>
                                     }
                                 </td>
+                                <td data-label="Used by"><partial name="_UsedBy" model="(row.Environment.Id, row.UsedBy)" /></td>
+                                @if (isAll)
+                                {
+                                    <td class="mat-nowrap" data-label="Environment">@row.Environment.Name</td>
+                                }
+                                <td class="mat-num mat-nowrap" data-label="Size">@Ui.DockerSize(img.Size)</td>
+                                <td class="mat-nowrap mat-muted mat-hide-sm" data-label="Created">@Ui.DockerAge(img.CreatedSince)</td>
+                                @if (anyScan)
+                                {
                                 <td data-label="Vulnerabilities">
                                     @if (scans.TryGetValue((row.Environment.Id, reference), out var scan))
                                     {
                                         <a class="mat-pill @(scan.Critical > 0 ? "mat-pill--error" : scan.High > 0 ? "mat-pill--warn" : "mat-pill--ok")"
                                            href="/Images/Detail?envId=@row.Environment.Id&reference=@Uri.EscapeDataString(reference)"
-                                           title="Scanned @scan.ScannedAt.ToUserTime().ToString("dd.MM.yyyy HH:mm")">@(scan.Critical + scan.High == 0 ? "none critical/high" : $"{scan.Critical} critical · {scan.High} high")</a>
+                                           title="Scanned @scan.ScannedAt.ToUserStamp()">@(scan.Critical + scan.High == 0 ? "None serious" : $"{scan.Critical} critical · {scan.High} high")</a>
                                     }
                                     else
                                     {
                                         <span class="mat-muted">–</span>
                                     }
                                 </td>
+                                }
                                 <td class="mat-table__cell-actions">
                                     <div class="mat-table__actions">
-                                        @if (isAdmin)
+                                        @if (isAdmin && !row.InUse)
                                         {
-                                            <form method="post" asp-page-handler="Remove"
-                                                  data-confirm="Delete image &quot;@img.Reference&quot;? (fails if a container still uses it)">
+                                            <form method="post" asp-page-handler="Remove" data-confirm-title="Delete @img.Reference?" data-confirm="@(img.Dangling ? "It cannot be pulled again." : "From a registry it can be pulled again; built or loaded here, it is gone.")" data-confirm-ok="Delete" data-confirm-danger>
                                                 <input type="hidden" name="envId" value="@row.Environment.Id" />
                                                 <input type="hidden" name="reference" value="@reference" />
-                                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" title="Delete" aria-label="Delete @img.Reference"><icon name="trash" /></button>
+                                                <button type="submit" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-tip="Delete" aria-label="Delete @img.Reference"><icon name="trash" /></button>
                                             </form>
                                         }
                                     </div>
@@ -146,41 +143,36 @@
                     </tbody>
                 </table>
             </div>
+            }
+            </div>
         }
     </mat-table-body>
 
     <mat-table-actions>
-        @if (isAdmin && Model.EnvId > 0)
+        @if (isAdmin && Model.Environments.Count > 0)
         {
-            <form method="post" asp-page-handler="Pull" class="md-inline-form">
-                <input type="hidden" name="envId" value="@Model.EnvId" />
-                <div class="mat-input-icon">
-                    <icon name="download" />
-                    <input type="text" name="reference" class="mat-input" placeholder="repo:tag to pull…" aria-label="Image reference to pull" required />
-                </div>
-                <button type="submit" class="mat-btn mat-btn--primary"><icon name="download" /><span>Pull</span></button>
-            </form>
+            <a href="/Images/Pull?EnvId=@Model.EnvId" class="mat-btn mat-btn--primary"><icon name="download" /><span>Pull image</span></a>
+            <a href="/Images/Load?EnvId=@Model.EnvId" class="mat-btn mat-btn--secondary"><icon name="upload" /><span>Load</span></a>
         }
-        @if (isAdmin)
+        <a href="@Model.Toolbar.UrlWith("Refresh", "true")" class="mat-btn mat-btn--secondary" data-list-link><icon name="refresh" /><span>Refresh</span></a>
+        @if (isAdmin && Model.Toolbar.Total > 0)
         {
-            <a href="/Images/Load" class="mat-btn mat-btn--secondary"><icon name="upload" /><span>Import</span></a>
-        }
-        <a href="/Images?EnvId=@Model.EnvId&Q=@Uri.EscapeDataString(Model.Q ?? string.Empty)&Refresh=true" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
-        @if (isAdmin)
-        {
-            <form method="post" asp-page-handler="Prune" data-confirm="Delete all dangling (untagged) images in @(Model.EnvId > 0 ? "this environment" : "all environments")?">
-                <input type="hidden" name="envId" value="@Model.EnvId" />
-                <button type="submit" class="mat-btn mat-btn--secondary"><icon name="broom" /><span>Prune dangling</span></button>
-            </form>
-            <form method="post" asp-page-handler="Prune" data-confirm="Remove every image no container uses in @(Model.EnvId > 0 ? "this environment" : "all environments")? They are pulled again when needed.">
-                <input type="hidden" name="envId" value="@Model.EnvId" />
-                <input type="hidden" name="all" value="true" />
-                <button type="submit" class="mat-btn mat-btn--secondary"><icon name="broom" /><span>Prune unused</span></button>
-            </form>
+            <button type="button" class="mat-btn mat-btn--secondary mat-btn--end" data-menu-toggle="prune-images" aria-haspopup="menu" aria-expanded="false"><icon name="broom" /><span>Prune</span><icon name="chevron-down" /></button>
+            <div class="mat-menu" id="prune-images" role="menu" aria-label="Prune images" hidden>
+                <form class="mat-menu__form" method="post" asp-page-handler="Prune" data-confirm-title="Delete every image without a tag?" data-confirm="In @where. They cannot be pulled again." data-confirm-ok="Delete" data-confirm-danger>
+                    <input type="hidden" name="envId" value="@Model.EnvId" />
+                    <button type="submit" class="mat-menu__item" role="menuitem"><icon name="tag" /><span>Images without a tag</span></button>
+                </form>
+                <form class="mat-menu__form" method="post" asp-page-handler="Prune" data-confirm-title="Delete every unused image?" data-confirm="In @where. One from a registry can be pulled again; one that was built or loaded here is gone." data-confirm-ok="Delete" data-confirm-danger>
+                    <input type="hidden" name="envId" value="@Model.EnvId" />
+                    <input type="hidden" name="all" value="true" />
+                    <button type="submit" class="mat-menu__item" role="menuitem"><icon name="image" /><span>All unused images</span></button>
+                </form>
+            </div>
         }
     </mat-table-actions>
 </mat-table>
 @if (isAdmin)
 {
-    <form method="post" asp-page-handler="Bulk" id="@BulkForm"><input type="hidden" name="EnvId" value="@Model.EnvId" /><input type="hidden" name="Q" value="@Model.Q" /></form>
+    <form method="post" asp-page-handler="Bulk" id="@BulkForm"></form>
 }

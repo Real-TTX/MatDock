@@ -333,6 +333,20 @@ public sealed class BundleBackupService
         return (true, summary);
     }
 
+    /// <summary>What a bundle at a target says about itself, or why it cannot be read.</summary>
+    public async Task<(BundleManifest? Manifest, string? Error)> ReadManifestAsync(BackupTarget? target, string manifestFileName, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var src = await _storageFactory.Create(target).OpenReadAsync(Path.GetFileName(manifestFileName), ct);
+            return await JsonSerializer.DeserializeAsync<BundleManifest>(src, Json, ct) is { } manifest ? (manifest, null) : (null, "Invalid bundle manifest.");
+        }
+        catch (Exception ex)
+        {
+            return (null, $"Bundle manifest could not be read: {ex.Message}");
+        }
+    }
+
     /// <summary>
     /// Restores a bundle: its volumes, all of them or none (<see cref="VolumeRestorer"/>: checked first, the app stopped only while old and new change places,
     /// put back when one does not work), then recreates the stack from the compose and deploys it. With <paramref name="volumesOnly"/> only the
@@ -341,46 +355,50 @@ public sealed class BundleBackupService
     public async Task<(bool Ok, string Message)> RestoreBundleAsync(BackupTarget? target, string manifestFileName, DockerEnvironment targetEnv, string? overrideName, bool overwriteVolumes,
         CancellationToken ct = default, bool volumesOnly = false, Action<string>? log = null)
     {
-        BundleManifest? manifest;
-        try
-        {
-            var storage = _storageFactory.Create(target);
-            await using var src = await storage.OpenReadAsync(Path.GetFileName(manifestFileName), ct);
-            manifest = await JsonSerializer.DeserializeAsync<BundleManifest>(src, Json, ct);
-        }
-        catch (Exception ex)
-        {
-            return (false, $"Bundle manifest could not be read: {ex.Message}");
-        }
-
+        var (manifest, unreadable) = await ReadManifestAsync(target, manifestFileName, ct);
         if (manifest is null)
         {
-            return (false, "Invalid bundle manifest.");
+            return (false, unreadable!);
         }
 
-        // A new name is for a copy next to the original: it must not replace another stack (its compose, .env and volumes).
-        if (!string.IsNullOrWhiteSpace(overrideName)
-            && !string.Equals(overrideName.Trim(), manifest.Name, StringComparison.OrdinalIgnoreCase)
-            && (await _stackService.GetAllAsync(ct)).Any(s => s.EnvironmentId == targetEnv.Id
-                && string.Equals(s.Name, overrideName.Trim(), StringComparison.OrdinalIgnoreCase)))
+        // A new name is for a copy next to the original: it must not replace another stack (its compose, .env and volumes), nor the original itself.
+        var name = string.IsNullOrWhiteSpace(overrideName) ? manifest.Name : overrideName.Trim();
+        var copy = !string.Equals(name, manifest.Name, StringComparison.OrdinalIgnoreCase);
+        var project = name.ToLowerInvariant();
+        IReadOnlyDictionary<string, string>? renamed = null;
+        var volumes = manifest.Volumes;
+        if (copy)
         {
-            return (false, $"A stack named '{overrideName.Trim()}' already exists on {targetEnv.Name}. Choose another name.");
+            var (compose, refused) = CopyOf(manifest, name);
+            if (refused is null)
+            {
+                var taken = await _stackService.TakenAsync(targetEnv, name, compose!.ContainerNames, ct);
+                refused = taken.Stack ?? (taken.Container is null ? null : $"{taken.Container} Restore the backup as '{manifest.Name}'.");
+            }
+
+            if (refused is not null)
+            {
+                return (false, $"{refused} Nothing was changed.");
+            }
+
+            renamed = NamesInCopy(compose!, manifest.Name, name);
+            volumes = volumes.Where(v => !IsNameless(v.Name)).ToList();
         }
 
-        if (manifest.Volumes.FirstOrDefault(v => string.IsNullOrEmpty(v.File)) is { } without)
+        if (volumes.FirstOrDefault(v => string.IsNullOrEmpty(v.File)) is { } without)
         {
             return (false, $"The backup has no archive for '{without.Name}'. Nothing was changed.");
         }
 
-        var ok = manifest.Volumes.Count;
+        var ok = volumes.Count;
         var restored = await _volumeBackupService.RestoreSetAsync(target,
-            new RestorePlan(manifest.Volumes.Select(v => new RestoreItem(Path.GetFileName(v.File), v.Name, v.SizeBytes, v.Sha256)).ToList())
+            new RestorePlan(volumes.Select(v => new RestoreItem(Path.GetFileName(v.File), renamed?[v.Name] ?? v.Name, v.SizeBytes, v.Sha256)).ToList())
             {
                 Overwrite = overwriteVolumes,
                 StopApp = true,
-                Project = (string.IsNullOrWhiteSpace(overrideName) ? manifest.Name : overrideName.Trim()).ToLowerInvariant(),
+                Project = project,
                 // A volume that is not there yet comes back as compose made it (the labels of its stack), so the stack's "down --volumes" removes it later.
-                VolumesOf = manifest.Name,
+                VolumesOf = copy ? project : manifest.Name,
                 Log = log,
             }, targetEnv, ct);
         if (!restored.Ok)
@@ -389,6 +407,11 @@ public sealed class BundleBackupService
         }
 
         var gaps = manifest.Missing is { Count: > 0 } ? $" Not in this backup: {string.Join(", ", manifest.Missing)}." : string.Empty;
+        if (manifest.Volumes.Count > ok)
+        {
+            gaps += $" Not restored: {manifest.Volumes.Count - ok} volume(s) without a name.";
+        }
+
         try
         {
             if (volumesOnly)
@@ -406,6 +429,44 @@ public sealed class BundleBackupService
             }
         }
     }
+
+    /// <summary>
+    /// What a copy of the stack under another <paramref name="name"/> is made of, or why there can be none: with a volume or a folder of the host that it would
+    /// share with the original, two apps would write to the same data.
+    /// </summary>
+    private static (ComposeVolumes? Compose, string? Refused) CopyOf(BundleManifest manifest, string name)
+    {
+        if (!StackCommands.IsValidName(name))
+        {
+            return (null, $"Invalid stack name '{name}'. {StackCommands.NameRule}");
+        }
+
+        var instead = $"Restore the backup as '{manifest.Name}'.";
+        if (ComposeVolumes.Read(manifest.Compose) is not { } compose)
+        {
+            return (null, $"The compose file does not tell which volumes a copy would share. {instead}");
+        }
+
+        var own = NamesInCopy(compose, manifest.Name, name);
+        if ((compose.Shared.FirstOrDefault() ?? manifest.Volumes.FirstOrDefault(v => !own.ContainsKey(v.Name) && !IsNameless(v.Name))?.Name) is { } shared)
+        {
+            return (null, $"A copy cannot have {(IsNameless(shared) ? "the volume without a name" : $"a volume '{shared}'")} of its own. {instead}");
+        }
+
+        return compose.Folders.FirstOrDefault() is { } folder
+            ? (null, $"A copy would write to the same place on the host, '{folder}'. {instead}")
+            : (compose, null);
+    }
+
+    /// <summary>The volumes compose makes for a stack alone, and what they are called in its copy: it puts the name of the stack before them.</summary>
+    private static Dictionary<string, string> NamesInCopy(ComposeVolumes compose, string original, string name)
+        => compose.Own.ToDictionary(v => $"{original.ToLowerInvariant()}_{v}", v => $"{name}_{v}", StringComparer.Ordinal);
+
+    /// <summary>
+    /// A volume Docker named itself (64 hex digits), for a path no volume was given for. A copy shares none with the original: it gets a new one, whose name
+    /// nobody knows before.
+    /// </summary>
+    private static bool IsNameless(string volume) => volume.Length == 64 && volume.All(char.IsAsciiHexDigitLower);
 
     private async Task<(bool Ok, string Message)> RestoreStackAsync(BundleManifest manifest, DockerEnvironment targetEnv, string? overrideName, int ok, string gaps, CancellationToken ct)
     {
@@ -458,7 +519,7 @@ public sealed class BundleBackupService
 
             var (dok, dout) = await _stackService.DeployAsync(stackId, new DeployRequest(Trigger: DeployTrigger.Restore), ct);
             deployOk = dok;
-            deployMsg = dok ? "stack deployed (images pulled)" : $"deploy failed: {FirstLine(dout)}";
+            deployMsg = dok ? "stack deployed (images pulled)" : $"deploy failed: {DeploymentHistory.Summarize(false, dout).TrimEnd('.')}";
         }
         else
         {
@@ -533,18 +594,13 @@ public sealed class BundleBackupService
             return (false, "The backup target of this backup has been deleted - restore is not possible.", null);
         }
 
-        var containers = await _containerService.ListByProjectAsync(env, record.StackName, ct);
         long? safetyId = null;
-        if (backupCurrentFirst && containers.Count > 0)
+        if (backupCurrentFirst)
         {
-            log?.Invoke("==> Backing up the current state first");
-            var safety = await CreateBundleAsync(env, record.StackName, target, stopContainers: true,
-                StackBackupKind.Manual, $"Before restoring backup #{record.Id}", ct: ct);
-            safetyId = safety.BackupId;
-            log?.Invoke(safety.Message);
-            if (!safety.Ok)
+            (var saved, safetyId) = await BackUpCurrentAsync(env, record.StackName, target, $"Before restoring backup #{record.Id}", log, ct);
+            if (saved is not null)
             {
-                return (false, $"The backup of the current state failed, restore aborted: {safety.Message}", safetyId);
+                return (false, saved, safetyId);
             }
         }
 
@@ -554,6 +610,23 @@ public sealed class BundleBackupService
         var (ok, message) = await RestoreBundleAsync(target, record.ManifestFileName, env, overrideName: record.StackName,
             overwriteVolumes: true, ct, volumesOnly, log);
         return (ok, message, safetyId);
+    }
+
+    /// <summary>
+    /// A bundle of a stack as it is, before a restore replaces it; nothing to do when it has no containers. The problem that must stop the restore, or null.
+    /// </summary>
+    public async Task<(string? Problem, long? BackupId)> BackUpCurrentAsync(DockerEnvironment env, string stackName, BackupTarget? target, string note,
+        Action<string>? log = null, CancellationToken ct = default)
+    {
+        if ((await _containerService.ListByProjectAsync(env, stackName, ct)).Count == 0)
+        {
+            return (null, null);
+        }
+
+        log?.Invoke("==> Backing up the current state first");
+        var safety = await CreateBundleAsync(env, stackName, target, stopContainers: true, StackBackupKind.Manual, note, ct: ct);
+        log?.Invoke(safety.Message);
+        return (safety.Ok ? null : $"The backup of the current state failed, restore aborted: {safety.Message}", safety.BackupId);
     }
 
     /// <summary>Deletes a recorded bundle: its volume archives, its manifest and the record. A bundle that is still
@@ -784,24 +857,5 @@ public sealed class BundleBackupService
         }
 
         return result;
-    }
-
-    private static string FirstLine(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return "unknown error";
-        }
-
-        foreach (var line in text.Split('\n'))
-        {
-            var t = line.Trim();
-            if (t.Length > 0)
-            {
-                return t;
-            }
-        }
-
-        return "unknown error";
     }
 }

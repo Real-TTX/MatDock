@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using MatDock.Core.Docker;
 using MatDock.Core.Volumes;
 
 namespace MatDock.Core.Stacks;
@@ -23,6 +24,9 @@ public static partial class StackCommands
     private static partial Regex NameRegex();
 
     public static bool IsValidName(string? name) => !string.IsNullOrEmpty(name) && NameRegex().IsMatch(name);
+
+    /// <summary>What <see cref="IsValidName"/> asks for, in words.</summary>
+    public const string NameRule = "Lowercase letters, digits, - and _ only, a letter or a digit first.";
 
     /// <summary>
     /// Derives a valid compose project name from a free-form title (e.g. a template name): lowercased,
@@ -109,7 +113,7 @@ public static partial class StackCommands
                    + WriteFiles + "cd \"$dir\"; " + InlineFiles
                    + (options.Pull ? PullStep(dockerHead, args, pinned) : string.Empty)
                    + BuildStep(dockerHead, args, options)
-                   + UpStep(dockerHead, args, options, self);
+                   + UnpauseStep(dockerHead, "\"$name\"") + UpStep(dockerHead, args, options, self);
         return VolumeCommands.PathPrefix + "sh -c '" + script + "' 2>&1";
     }
 
@@ -118,6 +122,14 @@ public static partial class StackCommands
         => options.Builds
             ? dockerHead + " compose " + composeArgs + " build" + (options.PullBase ? " --pull" : string.Empty) + (options.NoCache ? " --no-cache" : string.Empty) + "; "
             : string.Empty;
+
+    /// <summary>
+    /// Goes on with the paused containers of a project before <c>compose up</c> or <c>start</c>, which fail for each one they do not replace: Docker
+    /// starts no paused container. <paramref name="project"/> is a shell word of the script; no single quote.
+    /// </summary>
+    private static string UnpauseStep(string dockerHead, string project)
+        => "paused=$(" + dockerHead + " ps -q --filter status=paused --filter label=com.docker.compose.project=" + project + "); "
+           + "if [ -n \"$paused\" ]; then " + dockerHead + " unpause $paused > /dev/null; fi; ";
 
     /// <summary><c>compose up -d</c> with the flags of the options, or for MatDock's own stack its handover to the helper.</summary>
     private static string UpStep(string dockerHead, string composeArgs, DeployOptions options, SelfHandover? self)
@@ -206,6 +218,9 @@ public static partial class StackCommands
     private const string InlineFiles =
         "cf=\"\"; if [ -f \"" + ImageOverrides.FileName + "\" ]; then cf=\"-f docker-compose.yml -f " + ImageOverrides.FileName + "\"; fi; ";
 
+    /// <summary>What the check prints when compose had nothing to say.</summary>
+    public const string CheckPassed = "The compose file is valid.";
+
     /// <summary>
     /// <c>docker compose config</c> of the files on stdin (<see cref="FilesOnStdin"/>) in a temporary directory on the host, which is
     /// removed afterwards: the check of the compose file with its variables by compose itself, without deploying anything.
@@ -213,7 +228,7 @@ public static partial class StackCommands
     public static string CheckConfig(string dockerHead)
     {
         var script = "set -e; dir=$(mktemp -d); trap 'rm -rf \"$dir\"' EXIT; " + WriteFiles
-                     + "cd \"$dir\"; " + dockerHead + " compose -p matdock-check config --quiet; echo 'The compose file is valid.'";
+                     + "cd \"$dir\"; " + dockerHead + " compose -p matdock-check config --quiet; echo '" + CheckPassed + "'";
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script) + " 2>&1";
     }
 
@@ -290,12 +305,15 @@ public static partial class StackCommands
             ServiceAction.Recreate => "up -d --force-recreate --no-deps \"$3\"",
             _ => "up -d --no-recreate --scale \"$3=$4\" \"$3\"",
         };
+        // Both start what the service depends on, too, and Docker starts no paused container.
+        var command = (action is ServiceAction.Start or ServiceAction.Scale ? UnpauseStep(dockerHead, "\"$1\"") : string.Empty) + dockerHead + " compose -p \"$1\" ";
         var needsFiles = action is ServiceAction.Recreate or ServiceAction.Scale;
         var script = "set -e; " + ReadExports("$5") + "dir=\"" + StacksDir + "/$1\"; "
-                   + "if [ -f \"$dir/$2\" ]; then cd \"$dir\"; " + OverrideFile + EnvFiles + dockerHead + " compose -p \"$1\" -f \"$2\" $ov $ef " + verb + "; "
+                   + "if [ -f \"$dir/$2\" ]; then cd \"$dir\"; " + OverrideFile + EnvFiles
+                   + command + "-f \"$2\" $ov $ef " + verb + "; "
                    + (needsFiles
                        ? "else echo \"The compose file of this stack is not on the host: deploy it from MatDock once.\" >&2; exit 3; fi"
-                       : "else " + dockerHead + " compose -p \"$1\" " + verb + "; fi");
+                       : "else " + command + verb + "; fi");
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script)
              + " sh " + VolumeFileCommands.ShellQuote(name) + " " + VolumeFileCommands.ShellQuote(composePath)
              + " " + VolumeFileCommands.ShellQuote(service) + " " + replicas.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + ExportsFlag(exportsOnStdin) + " 2>&1";
@@ -304,13 +322,16 @@ public static partial class StackCommands
     // ---- Discovered (external) stacks: operate by compose project label, no compose file needed ----
 
     /// <summary>Starts all containers of a discovered compose project (by label).</summary>
-    public static string ProjectStart(string dockerHead, string project) => ProjectDocker(dockerHead, project, allContainers: true, "start");
+    public static string ProjectStart(string dockerHead, string project) => ProjectDocker(dockerHead, project, "-aq", "start");
+
+    /// <summary>Goes on with the paused containers of a compose project (by label): Docker refuses to unpause any other.</summary>
+    public static string ProjectUnpause(string dockerHead, string project) => ProjectDocker(dockerHead, project, "-q --filter status=paused", "unpause");
 
     /// <summary>Stops the running containers of a discovered compose project (by label).</summary>
-    public static string ProjectStop(string dockerHead, string project) => ProjectDocker(dockerHead, project, allContainers: false, "stop");
+    public static string ProjectStop(string dockerHead, string project) => ProjectDocker(dockerHead, project, "-q", "stop");
 
     /// <summary>Restarts the containers of a discovered compose project (by label).</summary>
-    public static string ProjectRestart(string dockerHead, string project) => ProjectDocker(dockerHead, project, allContainers: true, "restart");
+    public static string ProjectRestart(string dockerHead, string project) => ProjectDocker(dockerHead, project, "-aq", "restart");
 
     /// <summary>
     /// Emits the compose labels (JSON) of the first container of a discovered project, so MatDock can read
@@ -334,7 +355,7 @@ public static partial class StackCommands
     /// </summary>
     public static string ReadProjectFile(string dockerHead, string dir, string fileName, string helperImage)
     {
-        var script = dockerHead + " run --rm -v \"$1\":/src:ro \"$3\" cat \"/src/$2\" 2>/dev/null";
+        var script = dockerHead + " " + HelperContainers.Run + " -v \"$1\":/src:ro \"$3\" cat \"/src/$2\" 2>/dev/null";
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script)
              + " sh " + VolumeFileCommands.ShellQuote(dir) + " " + VolumeFileCommands.ShellQuote(fileName)
              + " " + VolumeFileCommands.ShellQuote(helperImage);
@@ -346,7 +367,7 @@ public static partial class StackCommands
     /// </summary>
     public static string ScanFolder(string dockerHead, string folder, string helperImage)
     {
-        var script = dockerHead + " run --rm -v \"$1\":/scan:ro \"$2\" find /scan -maxdepth 4 -type f -name \"*.y*ml\" 2>/dev/null";
+        var script = dockerHead + " " + HelperContainers.Run + " -v \"$1\":/scan:ro \"$2\" find /scan -maxdepth 4 -type f -name \"*.y*ml\" 2>/dev/null";
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script)
              + " sh " + VolumeFileCommands.ShellQuote(folder) + " " + VolumeFileCommands.ShellQuote(helperImage);
     }
@@ -355,12 +376,11 @@ public static partial class StackCommands
     public static string ComposeProjects(string dockerHead)
         => VolumeCommands.PathPrefix + dockerHead + " ps -a --format \"{{.Label \\\"com.docker.compose.project\\\"}}\" 2>/dev/null";
 
-    private static string ProjectDocker(string dockerHead, string project, bool allContainers, string verb)
+    private static string ProjectDocker(string dockerHead, string project, string which, string verb)
     {
         Require(project); // a compose project name follows the same rules as a stack name
-        var psFlag = allContainers ? "-aq" : "-q";
         // $1 = project (validated + shell-quoted arg). No inner single quotes so the whole body quotes cleanly.
-        var script = "ids=$(" + dockerHead + " ps " + psFlag + " --filter label=com.docker.compose.project=\"$1\"); "
+        var script = "ids=$(" + dockerHead + " ps " + which + " --filter label=com.docker.compose.project=\"$1\"); "
                    + "if [ -z \"$ids\" ]; then echo \"No matching containers.\"; else " + dockerHead + " " + verb + " $ids; fi";
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script)
              + " sh " + VolumeFileCommands.ShellQuote(project) + " 2>&1";
@@ -419,7 +439,7 @@ public static partial class StackCommands
                    + "ef=\"\"; if [ -n \"$4\" ]; then if [ -f \"$5\" ]; then ef=\"--env-file $5\"; fi; ef=\"$ef --env-file $4\"; fi; "
                    + "if [ -n \"$ef\" ]; then printf %s \"$ef\" > \"" + EnvFilesName + "\"; else rm -f \"" + EnvFilesName + "\"; fi; "
                    + OverrideFile + steps
-                   + UpStep(dockerHead, args, options, self);
+                   + UnpauseStep(dockerHead, "\"$1\"") + UpStep(dockerHead, args, options, self);
         return VolumeCommands.PathPrefix + "sh -c " + VolumeFileCommands.ShellQuote(script)
              + " sh " + VolumeFileCommands.ShellQuote(name) + " " + VolumeFileCommands.ShellQuote(composePath)
              + " " + VolumeFileCommands.ShellQuote(ImageOverrides.Base64Of(overrideYaml))

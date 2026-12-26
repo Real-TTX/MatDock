@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MatDock.Core.Entities;
 using MatDock.Core.Git;
+using MatDock.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -54,7 +55,7 @@ public class EditModel : PageModel
             var repo = await _service.GetAsync(id.Value, HttpContext.RequestAborted);
             if (repo is null)
             {
-                return RedirectToPage("Index");
+                return this.Gone("repository");
             }
 
             Input = new InputModel

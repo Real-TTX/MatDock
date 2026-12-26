@@ -160,12 +160,12 @@ public sealed partial class VolumeFileService
 
     public async Task<(bool Ok, string Message)> MakeDirAsync(DockerEnvironment env, FileTarget target, string relPath, CancellationToken ct = default)
         => await NoShellAsync(env, target, ct)
-            ? await CopyInAsync(env, target, relPath, (s, c) => ContainerCopyFiles.WriteTarAsync(s, Name(relPath), (Stream?)null, c), "Folder created.", ct)
+            ? await CopyInAsync(env, target, relPath, (s, c) => ContainerCopyFiles.WriteTarAsync(s, Name(relPath), (Stream?)null, c), "Folder created.", ct, isNew: true)
             : await MutateAsync(env, target, relPath, VolumeFileCommands.MakeDir, "Folder created.", ct);
 
     public async Task<(bool Ok, string Message)> CreateFileAsync(DockerEnvironment env, FileTarget target, string relPath, CancellationToken ct = default)
         => await NoShellAsync(env, target, ct)
-            ? await CopyInAsync(env, target, relPath, (s, c) => ContainerCopyFiles.WriteTarAsync(s, Name(relPath), string.Empty, c), "File created.", ct)
+            ? await CopyInAsync(env, target, relPath, (s, c) => ContainerCopyFiles.WriteTarAsync(s, Name(relPath), string.Empty, c), "File created.", ct, isNew: true)
             : await MutateAsync(env, target, relPath, VolumeFileCommands.CreateFile, "File created.", ct);
 
     public async Task<(bool Ok, string Message)> DeleteAsync(DockerEnvironment env, FileTarget target, string relPath, CancellationToken ct = default)

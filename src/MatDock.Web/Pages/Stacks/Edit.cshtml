@@ -1,13 +1,25 @@
 @page
 @model MatDock.Web.Pages.Stacks.EditModel
+@inject StackHome Home
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit stack" : "New stack";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", "/Stacks") };
+    var envId = Model.Input.EnvironmentId ?? 0;
+    if (Model.IsEdit)
+    {
+        await Home.HeadAsync(ViewData, HttpContext, envId, Model.Input.Name);
+    }
+    else
+    {
+        ViewData["Title"] = "New stack";
+        ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Stacks", "/Stacks") };
+    }
+
+    // A page that came back with an error or a message still holds what was typed: nothing of it is saved yet.
+    var unsaved = HttpMethods.IsPost(HttpContext.Request.Method) ? "dirty" : null;
 }
 
 @if (Model.IsEdit)
 {
-    <partial name="_StackTabs" model="Model.Input.Id!.Value" />
+    <partial name="_StackTabs" model="new StackTabsModel(Model.Input.Id, envId, Model.Input.Name, StackTabsModel.Compose)" />
 }
 
 @if (Model.Console is not null)
@@ -18,13 +30,13 @@
 @if (!string.IsNullOrEmpty(Model.FromTemplateName))
 {
     <div class="mat-alert mat-alert--info">
-        <icon name="template" /><div class="mat-alert__body">Prefilled from app '@Model.FromTemplateName'.</div>
+        <icon name="template" /><div class="mat-alert__body">Prefilled from the template @Model.FromTemplateName.</div>
     </div>
 }
 @if (ManagedBadgeTagHelper.DisplayName(Model.ManagedBy) is { } owner)
 {
     <div class="mat-alert mat-alert--info">
-        <icon name="plug" /><div class="mat-alert__body"><managed-badge value="@Model.ManagedBy" /> This stack was created by @owner. Manual changes may be overwritten the next time @owner updates it.</div>
+        <icon name="plug" /><div class="mat-alert__body"><managed-badge value="@Model.ManagedBy" /> @owner manages this stack and may overwrite your changes.</div>
     </div>
 }
 @if (Model.IsEdit && Model.Overrides.Count > 0)
@@ -59,90 +71,52 @@
 
 <div class="mat-card">
     <div class="mat-card__body">
-        <form method="post" class="mat-form">
+        <form method="post" class="mat-form" data-guard="@unsaved">
             <input type="hidden" asp-for="Input.Id" />
             <partial name="_ValidationSummary" />
 
-            <div class="mat-form__grid">
-                <mat-field label="Name" asp-for="Input.Name" hint="Compose project name.">
-                    @if (Model.IsEdit)
-                    {
-                        <input asp-for="Input.Name" class="mat-input" readonly />
-                    }
-                    else
-                    {
-                        <input asp-for="Input.Name" class="mat-input" placeholder="e.g. media-stack" />
-                    }
-                </mat-field>
-
-                <mat-field label="Environment" asp-for="Input.EnvironmentId">
-                    <select asp-for="Input.EnvironmentId" class="mat-select">
-                        <option value="">– select –</option>
-                        @foreach (var env in Model.Environments)
-                        {
-                            <option value="@env.Id">@env.Name</option>
-                        }
-                    </select>
-                </mat-field>
-
-                <mat-field label="Source" asp-for="Input.Source">
-                    <select asp-for="Input.Source" id="Source" class="mat-select">
-                        <option value="inline">Compose editor</option>
-                        <option value="store">From App Store</option>
-                        <option value="git">Git repository</option>
-                    </select>
-                </mat-field>
-            </div>
-
-            <div class="mat-form__grid">
-                <mat-field label="Tags" for-id="stack-tags" hint="New names join the catalog (System → Tags).">
-                    <div class="mat-picker" data-picker="tags">
-                        <input class="mat-picker__input" id="stack-tags" name="Input.Tags" value="@Model.Input.Tags" />
-                        <div class="mat-picker__options">
-                            @foreach (var t in Model.TagCatalog)
+            @if (Model.IsEdit)
+            {
+                @* The heading says the name and the environment; a copy is the way to another one. *@
+                <input type="hidden" asp-for="Input.Name" /><input type="hidden" asp-for="Input.EnvironmentId" />
+            }
+            else
+            {
+                <div class="mat-form__grid">
+                    <mat-field label="Name" asp-for="Input.Name" hint="Lowercase, e.g. media-stack.">
+                        <input asp-for="Input.Name" class="mat-input" />
+                    </mat-field>
+                    <mat-field label="Environment" asp-for="Input.EnvironmentId">
+                        <select asp-for="Input.EnvironmentId" class="mat-select">
+                            <option value="">Choose an environment</option>
+                            @foreach (var env in Model.Environments)
                             {
-                                <div class="mat-picker__option" data-value="@t.Name">@t.Name</div>
-                            }
-                        </div>
-                    </div>
-                </mat-field>
-
-                <mat-field label="Icon" for-id="stack-icon-choice" hint="An icon, the logo of a known app, or an image of your own (256 KB at most).">
-                    <div class="md-icon-pick" data-icon-pick>
-                        <span class="md-icon-pick__preview" data-icon-preview data-compose-icon="@Model.ComposeIcon">
-                            @if (!string.IsNullOrEmpty(Model.Input.Icon ?? Model.ComposeIcon))
-                            {
-                                <partial name="_AppIcon" model="new MatDock.Core.Apps.AppMetadata { Icon = Model.Input.Icon ?? Model.ComposeIcon }" />
-                            }
-                        </span>
-                        <select id="stack-icon-choice" class="mat-select mat-w-auto" data-icon-choice aria-label="Toolkit icon">
-                            <option value="">@(string.IsNullOrEmpty(Model.ComposeIcon) ? "No icon" : "From the compose file")</option>
-                            @foreach (var name in MatDock.Web.Support.Toolkit.Names.Where(n => !n.StartsWith("mat-")).Order())
-                            {
-                                <option value="@name" selected="@(Model.Input.Icon == name ? "selected" : null)">@name</option>
+                                <option value="@env.Id">@env.Name</option>
                             }
                         </select>
-                        <input class="mat-input mat-input--sm md-icon-pick__logo" data-icon-logo placeholder="App logo, e.g. nextcloud" aria-label="Name of an app whose logo to fetch" autocomplete="off" />
-                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-icon-fetch title="Fetch the logo from the selfh.st collection"><icon name="download" /><span>Logo</span></button>
-                        <label class="mat-btn mat-btn--secondary mat-btn--sm" title="Upload an image"><icon name="upload" /><span>Upload</span><input type="file" class="mat-sr-only" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" data-icon-upload /></label>
-                        <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-icon-clear title="No icon of its own" aria-label="Remove the icon"><icon name="x" /></button>
-                        <input type="hidden" name="Input.Icon" value="@Model.Input.Icon" data-icon-value />
-                    </div>
-                    <span class="mat-hint" data-icon-message role="status"></span>
-                </mat-field>
-            </div>
+                    </mat-field>
+                    <mat-field label="Source" asp-for="Input.Source">
+                        <select asp-for="Input.Source" id="Source" class="mat-select">
+                            <option value="inline">Compose editor</option>
+                            <option value="store">From a template</option>
+                            <option value="git">Git repository</option>
+                        </select>
+                    </mat-field>
+                </div>
+            }
 
             <div class="mat-stack" data-show-if="#Source" data-show-value="store">
                 @if (Model.Apps.Count == 0)
                 {
-                    <p class="mat-hint">No apps yet. Create one in the <a href="/Apps">Store</a>, then install it here.</p>
+                    <p class="mat-hint">No templates yet. Create one under <a href="/Apps">Templates</a>.</p>
                 }
                 else
                 {
                     <div class="mat-input-icon">
                         <icon name="search" />
-                        <input type="search" id="app-search" class="mat-input" placeholder="Search apps…" aria-label="Search the apps" autocomplete="off" />
+                        <input type="search" id="store-search" class="mat-input" placeholder="Search" aria-label="Search the templates" autocomplete="off" />
                     </div>
+                    <p class="mat-hint" id="store-none" hidden>No template matches.</p>
                     <div id="app-list" class="md-app-picker">
                         @foreach (var a in Model.Apps)
                         {
@@ -171,6 +145,7 @@
                 </mat-field>
                 <section class="md-lint" data-lint aria-live="polite" aria-label="Checks of the compose file">
                     <div class="md-lint__head"><icon name="list-checks" /><strong>Checks</strong><span class="mat-muted" data-lint-summary></span></div>
+                    <div class="mat-stack" data-check-result hidden></div>
                     <ul class="md-lint__list" data-lint-list></ul>
                 </section>
             </div>
@@ -179,9 +154,9 @@
                 <div class="mat-form__grid">
                     @if (Model.SavedRepos.Count > 0)
                     {
-                        <mat-field label="Use a saved repository (optional)" for-id="stack-repo-picker" full="true" hint="Prefills the URL, branch and credentials below.">
+                        <mat-field label="Saved repository" for-id="stack-repo-picker" full="true" hint="Fills in the fields below.">
                             <select id="stack-repo-picker" class="mat-select" data-repo-picker>
-                                <option value="">— manual entry —</option>
+                                <option value="">None</option>
                                 @foreach (var r in Model.SavedRepos)
                                 {
                                     <option value="@r.Id" data-url="@r.Url" data-ref="@r.Reference" data-cred="@r.GitCredentialId">@r.Name</option>
@@ -193,17 +168,17 @@
                         <input asp-for="Input.GitRepoUrl" class="mat-input" placeholder="https://github.com/user/repo.git" />
                     </mat-field>
 
-                    <mat-field label="Branch / Tag" asp-for="Input.GitReference" hint="Optional, default = default branch.">
+                    <mat-field label="Branch or tag" asp-for="Input.GitReference" hint="Optional.">
                         <input asp-for="Input.GitReference" class="mat-input" placeholder="main" />
                     </mat-field>
 
-                    <mat-field label="Compose path in repo" asp-for="Input.GitComposePath" hint="Optional, default = docker-compose.yml">
+                    <mat-field label="Compose path in repo" asp-for="Input.GitComposePath" hint="Optional.">
                         <input asp-for="Input.GitComposePath" class="mat-input" placeholder="docker-compose.yml" />
                     </mat-field>
 
                     <mat-field label="Git credentials" asp-for="Input.GitCredentialId" full="true" hint="Only for private repositories.">
                         <select asp-for="Input.GitCredentialId" class="mat-select">
-                            <option value="">– public / no access –</option>
+                            <option value="">None (public repository)</option>
                             @foreach (var cred in Model.GitCredentials)
                             {
                                 <option value="@cred.Id">@cred.Name</option>
@@ -244,7 +219,7 @@
             </div>
 
             <section class="md-secrets" aria-labelledby="secrets-title">
-                <div class="md-secrets__head"><icon name="key" /><strong id="secrets-title">Secrets</strong><span class="mat-muted">Encrypted, never written to the host, available as ${NAME}.</span></div>
+                <div class="md-secrets__head"><icon name="key" /><strong id="secrets-title">Secrets</strong><span class="mat-muted">Encrypted, used as ${NAME}.</span></div>
                 <div class="md-secrets__rows" data-secret-rows>
                     @for (var i = 0; i < Model.Input.Secrets.Count; i++)
                     {
@@ -274,38 +249,123 @@
                         <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-secret-drop title="Remove" aria-label="Remove this row"><icon name="x" /></button>
                     </div>
                 </template>
-                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-secret-add data-secret-next="@Model.Input.Secrets.Count"><icon name="plus" /><span>Add secret</span></button>
+                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm mat-self-start" data-secret-add data-secret-next="@Model.Input.Secrets.Count"><icon name="plus" /><span>Add secret</span></button>
             </section>
 
-            <details class="md-deploy-options" open="@(Model.Input.Options.IsNone ? null : "open")">
-                <summary><icon name="sliders" /><span>Deploy options</span>@if (!Model.Input.Options.IsNone) { <span class="mat-muted">@Model.Input.Options.Describe()</span> }</summary>
-                <div class="mat-checks">
-                    <label class="mat-check"><input asp-for="Input.OptPull" type="checkbox" /><span>Pull images first</span></label>
-                    <label class="mat-check"><input asp-for="Input.OptBuild" type="checkbox" /><span>Build images (services with <code>build:</code>)</span></label>
-                    <label class="mat-check"><input asp-for="Input.OptPullBase" type="checkbox" /><span>Pull newer base images when building</span></label>
-                    <label class="mat-check"><input asp-for="Input.OptNoCache" type="checkbox" /><span>Build without the cache</span></label>
-                    <label class="mat-check"><input asp-for="Input.OptForceRecreate" type="checkbox" /><span>Re-create all containers</span></label>
-                    <label class="mat-check"><input asp-for="Input.OptRemoveOrphans" type="checkbox" /><span>Remove containers of services no longer in the file</span></label>
-                </div>
-                <p class="mat-hint">Saved with the stack: the list, webhook, Git sync and schedules deploy with them too.</p>
-            </details>
+            <div class="mat-accordion">
+                <details class="mat-accordion__item">
+                    <summary><span>Details</span>@if (!string.IsNullOrEmpty(Model.Input.Tags)) { <span class="mat-muted">@Model.Input.Tags</span> }<icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                    <div class="mat-accordion__body mat-form__grid">
+                        @if (Model.IsEdit)
+                        {
+                            <mat-field label="Source" asp-for="Input.Source">
+                                <select asp-for="Input.Source" id="Source" class="mat-select">
+                                    <option value="inline">Compose editor</option>
+                                    <option value="git">Git repository</option>
+                                </select>
+                            </mat-field>
+                        }
+                        <mat-field label="Tags" for-id="stack-tags">
+                            <div class="mat-picker" data-picker="tags">
+                                <input class="mat-picker__input" id="stack-tags" name="Input.Tags" value="@Model.Input.Tags" />
+                                <div class="mat-picker__options">
+                                    @foreach (var t in Model.TagCatalog)
+                                    {
+                                        <div class="mat-picker__option" data-value="@t.Name">@t.Name</div>
+                                    }
+                                </div>
+                            </div>
+                        </mat-field>
+                        <mat-field label="Icon" for-id="stack-icon-choice">
+                            <div class="md-icon-pick" data-icon-pick>
+                                <span class="md-icon-pick__preview" data-icon-preview data-compose-icon="@Model.ComposeIcon">
+                                    @if (!string.IsNullOrEmpty(Model.Input.Icon ?? Model.ComposeIcon))
+                                    {
+                                        <partial name="_AppIcon" model="new MatDock.Core.Apps.AppMetadata { Icon = Model.Input.Icon ?? Model.ComposeIcon }" />
+                                    }
+                                </span>
+                                <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-icon-change aria-expanded="false" aria-controls="stack-icon-picker"><icon name="edit" /><span>Change</span></button>
+                                <div class="md-icon-pick" id="stack-icon-picker" hidden>
+                                    <select id="stack-icon-choice" class="mat-select mat-w-auto" data-icon-choice aria-label="Toolkit icon">
+                                        <option value="">@(string.IsNullOrEmpty(Model.ComposeIcon) ? "No icon" : "From the compose file")</option>
+                                        @foreach (var name in MatDock.Web.Support.Toolkit.Names.Where(n => !n.StartsWith("mat-")).Order())
+                                        {
+                                            <option value="@name" selected="@(Model.Input.Icon == name ? "selected" : null)">@name</option>
+                                        }
+                                    </select>
+                                    <input class="mat-input mat-input--sm md-icon-pick__logo" data-icon-logo placeholder="App logo, e.g. nextcloud" aria-label="Name of an app whose logo to fetch" autocomplete="off" />
+                                    <button type="button" class="mat-btn mat-btn--secondary mat-btn--sm" data-icon-fetch title="Fetch the logo from the selfh.st collection"><icon name="download" /><span>Logo</span></button>
+                                    <label class="mat-btn mat-btn--secondary mat-btn--sm" title="Upload an image"><icon name="upload" /><span>Upload</span><input type="file" class="mat-sr-only" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" data-icon-upload /></label>
+                                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" data-icon-clear title="No icon of its own" aria-label="Remove the icon"><icon name="x" /></button>
+                                </div>
+                                <input type="hidden" name="Input.Icon" value="@Model.Input.Icon" data-icon-value />
+                            </div>
+                            <span class="mat-hint" data-icon-message role="status"></span>
+                        </mat-field>
+                        @if (Model.IsEdit)
+                        {
+                            <p><a href="/Stacks/Copy?id=@Model.Input.Id"><icon name="copy" /> Copy to another environment</a></p>
+                        }
+                    </div>
+                </details>
+                <details class="mat-accordion__item">
+                    <summary><span>Deploy options</span>@if (!Model.Input.Options.IsNone) { <span class="mat-muted">@Model.Input.Options.Describe()</span> }<icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                    <div class="mat-accordion__body">
+                        <div class="mat-checks">
+                            <label class="mat-check"><input asp-for="Input.OptPull" type="checkbox" /><span>Pull images first</span></label>
+                            <label class="mat-check"><input asp-for="Input.OptBuild" type="checkbox" /><span>Build images (services with <code>build:</code>)</span></label>
+                            <label class="mat-check"><input asp-for="Input.OptPullBase" type="checkbox" /><span>Pull newer base images when building</span></label>
+                            <label class="mat-check"><input asp-for="Input.OptNoCache" type="checkbox" /><span>Build without the cache</span></label>
+                            <label class="mat-check"><input asp-for="Input.OptForceRecreate" type="checkbox" /><span>Re-create all containers</span></label>
+                            <label class="mat-check"><input asp-for="Input.OptRemoveOrphans" type="checkbox" /><span>Remove containers of services no longer in the file</span></label>
+                        </div>
+                    </div>
+                </details>
+                @if (Model.IsEdit)
+                {
+                    <details class="mat-accordion__item" id="webhook" open="@(Model.WebhookChanged ? "open" : null)">
+                        <summary><span>Webhook</span><span class="mat-muted">@(Model.WebhookUrl is null ? "Off" : "On")</span><icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                        <div class="mat-accordion__body mat-stack">
+                            <p class="mat-hint">@(Model.Input.Source == "git" ? "Add it as the push webhook of the repository: a push that changes the compose folder deploys the stack. The last part of the address is the webhook's secret." : "A POST to this address pulls the images and redeploys the stack.")</p>
+                            @if (Model.WebhookUrl is { } url)
+                            {
+                                <div class="md-image-form">
+                                    <input class="mat-input mat-mono md-image-input" value="@url" readonly aria-label="Webhook address" id="webhook-url" />
+                                    <button type="button" class="mat-btn mat-btn--ghost mat-btn--icon" data-copy="#webhook-url" title="Copy" aria-label="Copy the address"><icon name="copy" /></button>
+                                </div>
+                                <div class="mat-actions">
+                                    <button type="submit" form="webhook-form" name="enabled" value="true" class="mat-btn mat-btn--secondary" data-confirm-title="New address?" data-confirm="The old one stops working." data-confirm-ok="New address"><icon name="refresh" /><span>New address</span></button>
+                                    <button type="submit" form="webhook-form" name="enabled" value="false" class="mat-btn mat-btn--danger" data-confirm-title="Switch the webhook off?" data-confirm="Its address stops working." data-confirm-ok="Switch off"><icon name="x-circle" /><span>Switch off</span></button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="mat-actions">
+                                    <button type="submit" form="webhook-form" name="enabled" value="true" class="mat-btn mat-btn--secondary"><icon name="link" /><span>Switch on</span></button>
+                                </div>
+                            }
+                        </div>
+                    </details>
+                }
+            </div>
 
-            <mat-form-buttons>
-                <button type="submit" asp-page-handler="SaveDeploy" class="mat-btn mat-btn--primary"><icon name="check-circle" /><span>Save &amp; Deploy</span></button>
+            <mat-form-buttons class="mat-btn-row--sticky md-form-bar">
+                <button type="submit" asp-page-handler="SaveDeploy" class="mat-btn mat-btn--primary"><icon name="rocket" /><span>Save &amp; deploy</span></button>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--secondary"><icon name="save" /><span>Save</span></button>
-                <button type="submit" asp-page-handler="Check" class="mat-btn mat-btn--secondary" formnovalidate title="Let compose on the environment check the file and the .env (nothing is saved or deployed)"><icon name="check-circle" /><span>Check</span></button>
-                <a href="/Stacks" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+                <button type="submit" asp-page-handler="Check" class="mat-btn mat-btn--secondary" formnovalidate data-check data-show-if="#Source" data-show-value="inline" title="Let compose check the file, without saving or deploying"><icon name="check-circle" /><span>Check</span></button>
+                <a href="@(Model.IsEdit ? StackHome.Url(envId, Model.Input.Name) : "/Stacks")" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Remove '@Model.Input.Name' from MatDock? Its containers keep running."><icon name="trash" /><span>Remove from MatDock</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Remove @Model.Input.Name from MatDock?" data-confirm="Its containers keep running." data-confirm-ok="Remove"><icon name="trash" /><span>Remove from MatDock</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
-            <form method="post" asp-page-handler="SyncNow" id="sync-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
+            <form method="post" asp-page-handler="SyncNow" id="sync-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
+            <form method="post" asp-page-handler="Webhook" id="webhook-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

@@ -1,14 +1,12 @@
 @page
 @model MatDock.Web.Pages.Settings.BackupTargetEditModel
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit backup target" : "New backup target";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Backup target") : "New backup target";
     ViewData["Width"] = "narrow";
     var pwHint = Model.IsEdit ? "Leave blank to keep the stored password." : null;
     var keyHint = Model.IsEdit ? "Leave blank to keep the stored keys." : "One NAME=value per line, as the backend needs them.";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backup targets", "/Settings?tab=backup") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backups", "/Backups"), ("Backup targets", "/Settings?tab=backup") };
 }
-
-<partial name="_SystemTabs" />
 
 @if (Model.TestMessage is not null)
 {
@@ -48,16 +46,16 @@
 
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Smb">
                 <div class="mat-form__grid">
-                    <mat-field label="Host (NAS)" asp-for="Input.SmbHost">
+                    <mat-field label="Host" asp-for="Input.SmbHost" required="true">
                         <input asp-for="Input.SmbHost" class="mat-input" placeholder="nas.local or 192.168.1.20" />
                     </mat-field>
-                    <mat-field label="Share" asp-for="Input.SmbShare">
+                    <mat-field label="Share" asp-for="Input.SmbShare" required="true">
                         <input asp-for="Input.SmbShare" class="mat-input" placeholder="backups" />
                     </mat-field>
-                    <mat-field label="Subfolder" asp-for="Input.SmbDirectory" hint="Optional, e.g. matdock/volumes">
-                        <input asp-for="Input.SmbDirectory" class="mat-input" />
+                    <mat-field label="Subfolder" asp-for="Input.SmbDirectory" hint="Optional.">
+                        <input asp-for="Input.SmbDirectory" class="mat-input" placeholder="matdock/volumes" />
                     </mat-field>
-                    <mat-field label="Domain" asp-for="Input.SmbDomain" hint="Optional">
+                    <mat-field label="Domain" asp-for="Input.SmbDomain" hint="Optional.">
                         <input asp-for="Input.SmbDomain" class="mat-input" />
                     </mat-field>
                     <mat-field label="User" asp-for="Input.SmbUsername">
@@ -70,10 +68,10 @@
             </div>
 
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Restic">
-                <mat-field label="Repository" asp-for="Input.ResticRepository" hint="s3:host/bucket/path, b2:bucket:path, rest:https://host:8000/repo, azure:, gs: or an absolute path">
+                <mat-field label="Repository" asp-for="Input.ResticRepository" required="true" hint="s3:, b2:, azure:, gs:, rest: or a path on this server.">
                     <input asp-for="Input.ResticRepository" class="mat-input mat-mono" placeholder="s3:s3.amazonaws.com/my-bucket/matdock" autocomplete="off" />
                 </mat-field>
-                <mat-field label="Repository password" asp-for="Input.ResticPassword" hint="@(pwHint ?? "Encrypts every backup. Without it they cannot be restored: keep it safe.")">
+                <mat-field label="Repository password" asp-for="Input.ResticPassword" required="@(!Model.IsEdit)" hint="@(pwHint ?? "Encrypts every backup. Without it they cannot be restored: keep it safe.")">
                     <input asp-for="Input.ResticPassword" type="password" class="mat-input" autocomplete="new-password" />
                 </mat-field>
                 <mat-field label="Access keys" asp-for="Input.ResticEnv" hint="@keyHint">
@@ -82,7 +80,7 @@
             </div>
 
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="WebDav">
-                <mat-field label="Folder address" asp-for="Input.WebDavUrl" hint="Created when missing. Nextcloud: https://host/remote.php/dav/files/USER/Backups">
+                <mat-field label="Folder address" asp-for="Input.WebDavUrl" required="true" hint="Created when missing.">
                     <input asp-for="Input.WebDavUrl" class="mat-input mat-mono" placeholder="https://cloud.example.com/remote.php/dav/files/me/Backups" autocomplete="off" />
                 </mat-field>
                 <div class="mat-form__grid">
@@ -97,18 +95,18 @@
 
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Sftp">
                 <div class="mat-form__grid">
-                    <mat-field label="Host" asp-for="Input.SftpHost">
+                    <mat-field label="Host" asp-for="Input.SftpHost" required="true">
                         <input asp-for="Input.SftpHost" class="mat-input" placeholder="nas.local or 192.168.1.20" autocomplete="off" />
                     </mat-field>
-                    <mat-field label="Port" asp-for="Input.SftpPort" hint="Optional, 22 when empty">
+                    <mat-field label="Port" asp-for="Input.SftpPort" hint="Optional.">
                         <input asp-for="Input.SftpPort" type="number" min="1" max="65535" class="mat-input" placeholder="22" />
                     </mat-field>
                 </div>
-                <mat-field label="Folder" asp-for="Input.SftpDirectory" hint="Created when missing. Empty = the user's home folder.">
+                <mat-field label="Folder" asp-for="Input.SftpDirectory" hint="Created when missing. Empty: the user's home folder.">
                     <input asp-for="Input.SftpDirectory" class="mat-input mat-mono" placeholder="/backups/matdock" autocomplete="off" />
                 </mat-field>
                 <div class="mat-form__grid">
-                    <mat-field label="User" asp-for="Input.SftpUsername">
+                    <mat-field label="User" asp-for="Input.SftpUsername" required="true">
                         <input asp-for="Input.SftpUsername" class="mat-input" autocomplete="off" />
                     </mat-field>
                     <mat-field label="Password" asp-for="Input.SftpPassword" hint="@(Model.IsEdit ? "Leave blank to keep the stored one." : "Or a private key below.")">
@@ -130,10 +128,10 @@
 
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="Ftp">
                 <div class="mat-form__grid">
-                    <mat-field label="Host" asp-for="Input.FtpHost">
+                    <mat-field label="Host" asp-for="Input.FtpHost" required="true">
                         <input asp-for="Input.FtpHost" class="mat-input" placeholder="nas.local or ftp.example.com" autocomplete="off" />
                     </mat-field>
-                    <mat-field label="Port" asp-for="Input.FtpPort" hint="Optional: 21 when empty, 990 for implicit FTPS">
+                    <mat-field label="Port" asp-for="Input.FtpPort" hint="Optional; implicit FTPS uses 990.">
                         <input asp-for="Input.FtpPort" type="number" min="1" max="65535" class="mat-input" placeholder="21" />
                     </mat-field>
                 </div>
@@ -144,11 +142,11 @@
                         <option value="None">Plain FTP (not encrypted)</option>
                     </select>
                 </mat-field>
-                <mat-field label="Folder" asp-for="Input.FtpDirectory" hint="Created when missing. Empty = the login folder.">
+                <mat-field label="Folder" asp-for="Input.FtpDirectory" hint="Created when missing. Empty: the login folder.">
                     <input asp-for="Input.FtpDirectory" class="mat-input mat-mono" placeholder="/backups/matdock" autocomplete="off" />
                 </mat-field>
                 <div class="mat-form__grid">
-                    <mat-field label="User" asp-for="Input.FtpUsername" hint="Empty = anonymous">
+                    <mat-field label="User" asp-for="Input.FtpUsername" hint="Empty: anonymous.">
                         <input asp-for="Input.FtpUsername" class="mat-input" autocomplete="off" />
                     </mat-field>
                     <mat-field label="Password" asp-for="Input.FtpPassword" hint="@pwHint">
@@ -173,17 +171,17 @@
             <mat-form-buttons>
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 <button type="submit" asp-page-handler="Test" class="mat-btn mat-btn--secondary"><icon name="plug" /><span>Test connection</span></button>
-                <a href="/Settings?tab=backup" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Settings?tab=backup" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete backup target '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm-title="Delete @Model.Input.Name?" data-confirm="The backups stay there. MatDock no longer lists or restores them." data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Input.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

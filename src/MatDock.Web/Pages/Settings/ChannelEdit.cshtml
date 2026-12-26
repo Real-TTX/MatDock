@@ -2,20 +2,20 @@
 @model MatDock.Web.Pages.Settings.ChannelEditModel
 @using MatDock.Core.Entities
 @{
-    ViewData["Title"] = Model.IsEdit ? "Edit channel" : "New channel";
+    ViewData["Title"] = Model.IsEdit ? Ui.NameOr(Model.Input.Name, "Channel") : "New channel";
     ViewData["Width"] = "narrow";
-    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Notifications", "/Settings/Notifications") };
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Settings", "/Settings"), ("Notifications", "/Settings/Notifications") };
     var keep = Model.HasSecret ? "Stored. Empty keeps it." : null;
 }
 
-<partial name="_SystemTabs" />
+<partial name="_StatusMessage" model="(Model.StatusMessage, Model.IsError)" />
 
 <div class="mat-card">
     <div class="mat-card__body">
         <form method="post" class="mat-form">
             <partial name="_ValidationSummary" />
             <div class="mat-form__grid">
-                <mat-field label="Name" asp-for="Input.Name">
+                <mat-field label="Name" asp-for="Input.Name" required="true">
                     <input asp-for="Input.Name" class="mat-input" placeholder="e.g. Ops team" />
                 </mat-field>
                 <mat-field label="Type" asp-for="Input.Type">
@@ -48,7 +48,7 @@
             </div>
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="@((int)NotificationChannelType.Bark)">
                 <div class="mat-form__grid">
-                    <mat-field label="Server" for-id="ch-bark-server" hint="Empty = https://api.day.app">
+                    <mat-field label="Server" for-id="ch-bark-server" hint="Optional.">
                         <input asp-for="Input.Url" id="ch-bark-server" class="mat-input" autocomplete="off" placeholder="https://api.day.app" />
                     </mat-field>
                     <mat-field label="Device key" for-id="ch-bark-key" hint="@keep">
@@ -86,7 +86,7 @@
             </div>
             <div class="mat-stack" data-show-if="#Input_Type" data-show-value="@((int)NotificationChannelType.Ntfy)">
                 <div class="mat-form__grid">
-                    <mat-field label="Server" for-id="ch-ntfy-server" hint="Empty = https://ntfy.sh">
+                    <mat-field label="Server" for-id="ch-ntfy-server" hint="Optional.">
                         <input asp-for="Input.Url" id="ch-ntfy-server" class="mat-input" autocomplete="off" placeholder="https://ntfy.sh" />
                     </mat-field>
                     <mat-field label="Topic" for-id="ch-topic">
@@ -117,20 +117,20 @@
                 <button type="submit" asp-page-handler="Save" class="mat-btn mat-btn--primary"><icon name="save" /><span>Save</span></button>
                 @if (Model.IsEdit)
                 {
-                    <button type="submit" form="test-form" class="mat-btn mat-btn--secondary"><icon name="mail" /><span>Send test</span></button>
+                    <button type="submit" form="test-form" class="mat-btn mat-btn--secondary"><icon name="mail" /><span>Send a test</span></button>
                 }
-                <a href="/Settings/Notifications" class="mat-btn mat-btn--secondary">Cancel</a>
+                <a href="/Settings/Notifications" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
                 @if (Model.IsEdit)
                 {
                     <span class="mat-btn-row__spacer"></span>
-                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Delete channel '@Model.Input.Name'?"><icon name="trash" /><span>Delete</span></button>
+                    <button type="submit" form="delete-form" class="mat-btn mat-btn--danger" data-confirm="Nothing is sent there any more." data-confirm-title="Delete channel @Model.Input.Name?" data-confirm-ok="Delete" data-confirm-danger><icon name="trash" /><span>Delete</span></button>
                 }
             </mat-form-buttons>
         </form>
         @if (Model.IsEdit)
         {
             <form method="post" asp-page-handler="Test" id="test-form"><input type="hidden" name="id" value="@Model.Id" /></form>
-            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Id" /></form>
+            <form method="post" asp-page-handler="Delete" id="delete-form"><input type="hidden" name="id" value="@Model.Id" /><input type="hidden" name="target" value="@Model.Input.Name" /></form>
         }
     </div>
 </div>

@@ -1,112 +1,111 @@
 @page
+@using MatDock.Core.Docker
 @model MatDock.Web.Pages.IndexModel
 @{
     ViewData["Title"] = "Dashboard";
-    var isAdmin = User.IsInRole("Admin");
-    string Fb(long b) => MatDock.Core.Volumes.VolumeMigrationResult.FormatBytes(b);
+    var isAdmin = User.IsAdmin();
 
-    string Ago(DateTime utc)
-    {
-        if (utc == default) { return ""; }
-        var d = DateTime.UtcNow - utc;
-        if (d < TimeSpan.Zero) { d = TimeSpan.Zero; }
-        if (d.TotalSeconds < 60) { return "just now"; }
-        if (d.TotalMinutes < 60) { return $"{(int)d.TotalMinutes} min ago"; }
-        if (d.TotalHours < 24) { return $"{(int)d.TotalHours} h ago"; }
-        return $"{(int)d.TotalDays} d ago";
-    }
+    var offline = new List<string>();
+    if (Model.OfflineCount > 0) { offline.Add($"{Model.OfflineCount} offline"); }
+    if (Model.DisabledCount > 0) { offline.Add($"{Model.DisabledCount} disabled"); }
 
-    string InFuture(DateTime utc)
-    {
-        var d = utc - DateTime.UtcNow;
-        if (d < TimeSpan.Zero) { return "due"; }
-        if (d.TotalMinutes < 60) { return $"in {(int)d.TotalMinutes} min"; }
-        if (d.TotalHours < 24) { return $"in {(int)Math.Round(d.TotalHours)} h"; }
-        return $"in {(int)d.TotalDays} d";
-    }
+    var still = new List<string>();
+    if (Model.StacksStopped > 0) { still.Add($"{Model.StacksStopped} stopped"); }
+    if (Model.StacksPaused > 0) { still.Add($"{Model.StacksPaused} paused"); }
 
-    // The dot of an event in the activity timeline: started/restarted green, stopped amber, the rest in the accent.
-    string EventTone(string kind) => kind switch
-    {
-        "started" or "restarted" => "mat-timeline__ok",
-        "stopped" => "mat-timeline__warn",
-        _ => ""
-    };
-
-    var envSubParts = new List<string> { $"{Model.OnlineCount} online" };
-    if (Model.AttentionCount > 0) { envSubParts.Add($"{Model.AttentionCount} offline"); }
-    if (Model.DisabledCount > 0) { envSubParts.Add($"{Model.DisabledCount} disabled"); }
-    var envSub = string.Join(" · ", envSubParts);
+    // A stopped stack is a note: it does not count.
+    var problems = Model.Attention.Count(a => a.Level != AttentionLevel.Note);
+    var worst = Model.Attention.Count > 0 ? Model.Attention[0].Level : AttentionLevel.Note;
+    var badge = worst switch { AttentionLevel.Error => "mat-badge--error", AttentionLevel.Warning => "mat-badge--warn", _ => "mat-badge--soft" };
 }
 
 @* Everything below the head is read again every 30 s while the page is visible (data-live, matdock.js). *@
 <div id="live-dashboard" data-live="30" class="mat-stack mat-stack--lg">
-    @* ---- Key figures (clickable) ---- *@
-    <div class="mat-grid md-stats">
-        <a class="mat-card md-stat" href="/Environments">
-            <span class="md-stat__icon @(Model.AttentionCount > 0 ? "md-stat__icon--warn" : "md-stat__icon--ok")"><icon name="server" /></span>
-            <span class="mat-stat">
-                <span class="mat-stat__value">@Model.TotalEnvironments</span>
-                <span class="mat-stat__label">Environments</span>
-                <span class="mat-stat__delta">@envSub</span>
-            </span>
+    <div class="mat-stats">
+        <a class="mat-stat @(Model.OfflineCount > 0 ? "mat-stat--danger" : "")" href="/Environments">
+            <icon name="server" class="mat-stat__icon" />
+            <span class="mat-stat__label">Environments<span class="md-wide-word"> online</span></span>
+            <span class="mat-stat__value">@Model.OnlineCount / @Model.Environments.Count</span>
+            @if (offline.Count > 0) { <span class="mat-stat__delta">@string.Join(" · ", offline)</span> }
         </a>
-        <a class="mat-card md-stat" href="/Stacks">
-            <span class="md-stat__icon"><icon name="layers" /></span>
-            <span class="mat-stat">
-                <span class="mat-stat__value">@Model.StacksCount</span>
-                <span class="mat-stat__label">Stacks</span>
-            </span>
+        <a class="mat-stat" href="@(!isAdmin ? "/Containers" : Model.StacksStopped > 0 ? "/Stacks?Status=stopped" : Model.StacksPaused > 0 ? "/Stacks?Status=paused" : "/Stacks")">
+            <icon name="layers" class="mat-stat__icon" />
+            <span class="mat-stat__label">Stacks<span class="md-wide-word"> running</span></span>
+            <span class="mat-stat__value">@(Model.SomeKnown ? $"{Model.StacksCount - Model.StacksStopped - Model.StacksPaused} / {Model.StacksCount}" : "–")</span>
+            @if (still.Count > 0) { <span class="mat-stat__delta">@string.Join(" · ", still)</span> }
         </a>
-        @if (User.IsInRole(nameof(MatDock.Core.Entities.UserRole.Admin)))
+        <a class="mat-stat" href="/Containers">
+            <icon name="box" class="mat-stat__icon" />
+            <span class="mat-stat__label">Containers<span class="md-wide-word"> running</span></span>
+            <span class="mat-stat__value">@(Model.SomeKnown ? Model.RunningContainersTotal.ToString() : "–")</span>
+        </a>
+        @if (isAdmin)
         {
-            <a class="mat-card md-stat" href="/Updates">
-                <span class="md-stat__icon @(Model.UpdatesAvailable + Model.HostUpdates > 0 ? "md-stat__icon--warn" : "")"><icon name="arrow-up" /></span>
-                <span class="mat-stat">
-                    <span class="mat-stat__value">@Model.UpdatesAvailable</span>
-                    <span class="mat-stat__label">Updates available</span>
-                    <span class="mat-stat__delta">@(Model.UpdatesChecked == 0 ? "not looked at yet" : $"{Model.UpdatesChecked} stacks looked at")@(Model.HostUpdates > 0 ? $" · {Model.HostUpdates} host(s) with Docker or security updates" : string.Empty)</span>
-                </span>
+            var updates = Model.StackUpdates + Model.HostUpdates;
+            <a class="mat-stat @(updates > 0 ? "mat-stat--info" : "")" href="/Updates">
+                <icon name="arrow-up" class="mat-stat__icon" />
+                <span class="mat-stat__label">Updates</span>
+                <span class="mat-stat__value">@updates</span>
+                @if (Model.HostUpdates > 0) { <span class="mat-stat__delta">@Ui.Count(Model.HostUpdates, "host") with updates</span> }
+                else if (updates == 0 && !Model.UpdatesChecked) { <span class="mat-stat__delta">Not checked yet</span> }
             </a>
         }
-        <a class="mat-card md-stat" href="/Containers">
-            <span class="md-stat__icon"><icon name="box" /></span>
-            <span class="mat-stat">
-                <span class="mat-stat__value">@Model.RunningContainersTotal</span>
-                <span class="mat-stat__label">Running containers</span>
-            </span>
-        </a>
     </div>
 
-    @* ---- Apps (full width: tiles need room) ---- *@
-    @if (Model.AppTiles.Count > 0)
-    {
-        <section class="mat-section">
-            <div class="mat-row mat-row--between">
-                <h2 class="md-section-title"><icon name="apps" /><span>Apps</span></h2>
-                <a href="/Launchpad">All apps →</a>
-            </div>
-            <div class="mat-grid">
-                @foreach (var t in Model.AppTiles)
-                {
-                    <partial name="_AppTile" model="t" />
-                }
-            </div>
-        </section>
-    }
+    <section class="mat-card mat-card--flush md-attention" aria-labelledby="attention-title">
+        <div class="mat-card__head">
+            <icon name="bell" />
+            <h2 class="mat-card__title" id="attention-title">Needs attention</h2>
+            @if (problems > 0) { <span class="mat-badge @badge">@problems</span> }
+        </div>
+        <div class="mat-card__body">
+            @if (problems == 0 && !Model.AllKnown)
+            {
+                <p class="md-attention__calm">Not every environment has answered yet.</p>
+            }
+            else if (problems == 0)
+            {
+                <p class="md-attention__calm"><icon name="check-circle" />@(Model.Environments.Count == 0 ? "Nothing to watch yet." : Model.Attention.Count == 0 ? "Everything is running." : "Everything else is running.")</p>
+            }
+            @if (Model.Attention.Count > 0)
+            {
+                <ul class="mat-itemlist" aria-labelledby="attention-title">
+                    @foreach (var item in Model.Attention)
+                    {
+                        var (tone, word) = item.Level switch
+                        {
+                            AttentionLevel.Error => ("mat-item__tile--error", "Error: "),
+                            AttentionLevel.Warning => ("mat-item__tile--warn", "Warning: "),
+                            AttentionLevel.Info => ("mat-item__tile--info", string.Empty),
+                            _ => (string.Empty, string.Empty),
+                        };
+                        <li class="mat-item mat-item--wrap">
+                            <a class="mat-item__main" href="@item.Href">
+                                <span class="mat-item__lead"><span class="mat-item__tile @tone"><icon name="@item.Icon" /></span></span>
+                                <span class="mat-item__body">
+                                    <span class="mat-item__title">@if (word.Length > 0) { <span class="mat-sr-only">@word</span> }@item.Title</span>
+                                    @if (item.Text is { } text) { <span class="mat-item__text">@text</span> }
+                                </span>
+                                <span class="mat-item__end"><icon name="chevron-right" class="mat-item__chevron" /></span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </section>
 
-    @* ---- Environments ---- *@
     <section class="mat-section">
         <div class="mat-row mat-row--between">
             <h2 class="md-section-title"><icon name="server" /><span>Environments</span></h2>
-            <a href="/Environments">Manage →</a>
+            <a href="/Environments">All environments</a>
         </div>
         @if (Model.Environments.Count == 0)
         {
             <div class="mat-empty mat-empty--framed">
                 <div class="mat-empty__icon"><icon name="server" /></div>
-                <p>No enabled environments to show.</p>
-                @if (isAdmin) { <a href="/Environments/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Create your first environment</span></a> }
+                <p class="mat-empty__title">No environments yet.</p>
+                @if (isAdmin) { <a href="/Environments/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New environment</span></a> }
             </div>
         }
         else
@@ -114,149 +113,123 @@
             <div class="mat-grid">
                 @foreach (var env in Model.Environments)
                 {
-                    var st = Model.Stats.TryGetValue(env.Id, out var s) ? s : new MatDock.Core.Docker.HostStats();
-                    var running = Model.RunningCounts.TryGetValue(env.Id, out var rc) ? rc : (st.RunningContainers ?? 0);
-                    <partial name="_EnvCard" model="new EnvCardModel(env, st, running, OnDashboard: true)" />
+                    <partial name="_EnvCard" model="new EnvCardModel(env, Model.Stats[env.Id], Model.RunningCounts[env.Id], OnDashboard: true)" />
                 }
             </div>
         }
     </section>
 
-    @* ---- Usage ---- *@
-    <section class="mat-section">
-        <div class="mat-row mat-row--between">
-            <h2 class="md-section-title"><icon name="box" /><span>Usage</span></h2>
-            <a href="/Containers">All containers →</a>
-        </div>
-        @if (Model.TopContainers.Count == 0)
-        {
-            <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="box" /></div><p>No running containers.</p></div>
-        }
-        else
-        {
-            <div class="mat-table-wrap">
-                <table class="mat-table">
-                    <thead>
-                        <tr><th>Container</th>@if (Model.IsAll) { <th>Environment</th> }<th class="mat-num">CPU</th><th class="mat-num">RAM</th></tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var t in Model.TopContainers)
-                        {
-                            var c = t.Container;
-                            <tr>
-                                <td data-label="Container">
-                                    <div class="mat-table__name">
-                                        <span class="mat-min-w-0">
-                                            <a href="/Containers/ContainerDetail?envId=@t.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
-                                            <small class="mat-mono">@c.Image</small>
-                                        </span>
-                                    </div>
-                                </td>
-                                @if (Model.IsAll)
-                                {
-                                    <td data-label="Environment" class="mat-muted">@t.EnvName</td>
-                                }
-                                <td data-label="CPU" class="mat-num">
-                                    @if (c.CpuOfHost is not null)
-                                    {
-                                        <div class="md-usage-cell">
-                                            <span>@($"{c.CpuOfHost:0.0}")%</span>
-                                            <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-value="@EnvironmentView.Percent(c.CpuOfHost)"></div></div>
-                                        </div>
-                                    }
-                                    else { <span class="mat-muted">–</span> }
-                                </td>
-                                <td data-label="RAM" class="mat-num" title="@c.MemUsage">
-                                    @if (c.MemPercent is not null)
-                                    {
-                                        <div class="md-usage-cell">
-                                            <span>@($"{c.MemPercent:0.0}")%</span>
-                                            <div class="mat-meter mat-meter--sm"><div class="mat-meter__fill" data-value="@EnvironmentView.Percent(c.MemPercent)"></div></div>
-                                        </div>
-                                    }
-                                    else { <span class="mat-muted">–</span> }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+    @if (Model.AppTiles.Count > 0)
+    {
+        <section class="mat-section">
+            <div class="mat-row mat-row--between">
+                <h2 class="md-section-title"><icon name="apps" /><span>Apps</span></h2>
+                <a href="/Launchpad">All apps</a>
             </div>
-        }
-    </section>
+            <div class="mat-grid md-app-lines">
+                @foreach (var t in Model.AppTiles)
+                {
+                    <partial name="_AppTile" model="new AppTileModel(t, OnDashboard: true, Model.NameEnvironments)" />
+                }
+            </div>
+        </section>
+    }
 
-    @* ---- Recent activity ---- *@
-    <section class="mat-section">
-        <h2 class="md-section-title"><icon name="clock" /><span>Recent activity</span></h2>
-        @if (Model.RecentEvents.Count == 0)
-        {
-            <div class="mat-empty mat-empty--framed"><div class="mat-empty__icon"><icon name="clock" /></div><p>No recent container events.</p></div>
-        }
-        else
-        {
-            <div class="mat-card">
-                <div class="mat-card__body">
-                    <ul class="mat-timeline">
+    <div class="mat-cols">
+        <section class="mat-card mat-card--flush md-dash-card mat-col-12 mat-col-lg-6" aria-labelledby="usage-title">
+            <div class="mat-card__head"><icon name="bar-chart" /><h2 class="mat-card__title" id="usage-title">Usage</h2></div>
+            <div class="mat-card__body">
+                @if (Model.TopContainers.Count == 0)
+                {
+                    <div class="mat-empty"><p>@(Model.AllKnown ? "No container is running." : "Not known.")</p></div>
+                }
+                else
+                {
+                    <div class="mat-table-wrap">
+                        <table class="mat-table">
+                            <thead><tr><th>Container</th><th class="mat-num">CPU</th><th class="mat-num">RAM</th></tr></thead>
+                            <tbody>
+                                @foreach (var t in Model.TopContainers)
+                                {
+                                    var c = t.Container;
+                                    <tr>
+                                        <td class="mat-table__primary mat-text-break" data-label="Container">
+                                            <a href="/Containers/ContainerDetail?envId=@t.EnvId&id=@Uri.EscapeDataString(c.Id)">@c.Name</a>
+                                            @if (Model.NameEnvironments) { <small class="mat-muted">@t.EnvName</small> }
+                                        </td>
+                                        <td class="mat-num mat-nowrap mat-table__keep-label" data-label="CPU">@Ui.Percent(c.CpuOfHost)</td>
+                                        <td class="mat-num mat-nowrap mat-table__keep-label" data-label="RAM">@Ui.Size((long?)MemoryText.UsedBytes(c.MemUsage))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+            <div class="mat-card__foot"><a href="/Containers">All containers</a></div>
+        </section>
+
+        <section class="mat-card md-dash-card mat-col-12 mat-col-lg-6" aria-labelledby="activity-title">
+            <div class="mat-card__head"><icon name="activity" /><h2 class="mat-card__title" id="activity-title">Recent activity</h2></div>
+            <div class="mat-card__body">
+                @if (Model.RecentEvents.Count == 0)
+                {
+                    <p class="mat-muted">@Model.NoEvents</p>
+                }
+                else
+                {
+                    <ul class="mat-timeline md-activity">
                         @foreach (var row in Model.RecentEvents)
                         {
-                            var ev = row.Event;
-                            <li class="@EventTone(ev.Kind)">
-                                <strong>@ev.ContainerName</strong> <span class="mat-muted">@ev.Kind</span>
-                                <span class="mat-timeline__time">@(Model.IsAll ? row.EnvName + " · " : "")@Ago(ev.TimeUtc)</span>
+                            var e = row.View;
+                            <li class="@(e.IsProblem ? "mat-timeline__error" : e.Action is "started" or "restarted" ? "mat-timeline__ok" : "")">
+                                <span>
+                                    @if (row.Exists) { <a href="/Containers/ContainerDetail?envId=@row.EnvId&id=@Uri.EscapeDataString(e.Event.Id)">@e.Name</a> } else { <strong>@e.Name</strong> }
+                                    @e.Action@(e.Detail is null ? "" : $", {e.Detail}")
+                                </span>
+                                <span class="mat-timeline__time">@Ui.Ago(e.Event.TimeUtc)@(Model.NameEnvironments ? $" · {row.EnvName}" : "")</span>
                             </li>
                         }
                     </ul>
+                }
+            </div>
+            <div class="mat-card__foot"><a href="/Events">All events</a></div>
+        </section>
+    </div>
+
+    <section class="mat-section">
+        <div class="mat-row mat-row--between">
+            <h2 class="md-section-title"><icon name="archive" /><span>Backups</span></h2>
+            @if (isAdmin) { <a href="/Backups">All backups</a> }
+        </div>
+        @if (!Model.BackupScheduled)
+        {
+            <div class="mat-card">
+                <div class="mat-card__body mat-row mat-row--between">
+                    <span>No backup is scheduled.@if (Model.LastBackupUtc is { } last) { <span class="mat-muted"> Last backup @Ui.Ago(last).</span> }</span>
+                    @if (isAdmin) { <a class="mat-btn mat-btn--secondary" href="/Schedules/Edit?action=BundleBackup"><icon name="plus" /><span>New schedule</span></a> }
                 </div>
             </div>
         }
-    </section>
-
-    @* ---- Backups ---- *@
-    <section class="mat-section">
-        <div class="mat-row mat-row--between">
-            <h2 class="md-section-title"><icon name="download" /><span>Backups</span></h2>
-            @if (isAdmin) { <a href="/Backups">History →</a> }
-        </div>
-        <div class="mat-card">
-            <div class="mat-card__body md-metrics">
-                <div class="mat-stat">
-                    <span class="mat-stat__label">Backups</span>
-                    <span class="mat-stat__value">@Model.BackupCount</span>
-                </div>
-                <div class="mat-stat">
-                    <span class="mat-stat__label">Total size</span>
-                    <span class="mat-stat__value">@Fb(Model.BackupBytes)</span>
-                </div>
-                <div class="mat-stat">
+        else
+        {
+            <div class="mat-stats">
+                <div class="mat-stat @(Model.BackupFailed ? "mat-stat--danger" : "")">
                     <span class="mat-stat__label">Last backup</span>
-                    <span class="mat-stat__value">@(Model.LastBackupUtc is { } lb ? Ago(lb) : "–")</span>
+                    <span class="mat-stat__value">@(Model.LastBackupUtc is null ? Html.Raw("None yet") : Ui.Ago(Model.LastBackupUtc))</span>
+                    @if (Model.BackupFailed) { <span class="mat-stat__delta">The last run failed</span> }
                 </div>
                 <div class="mat-stat">
                     <span class="mat-stat__label">Next run</span>
-                    <span class="mat-stat__value">@(Model.NextBackupUtc is { } nb ? InFuture(nb) : "–")</span>
+                    <span class="mat-stat__value">@(Model.NextBackupUtc is null ? Html.Raw("On an event") : Ui.Next(Model.NextBackupUtc))</span>
                 </div>
                 <div class="mat-stat">
-                    <span class="mat-stat__label">Last scheduled run@(Model.LastRunUtc is { } lr ? $" · {Ago(lr)}" : "")</span>
-                    <span class="mat-stat__value">
-                        @if (Model.LastRunUtc is null)
-                        {
-                            <span class="mat-muted">–</span>
-                        }
-                        else if (Model.LastRunOk == true)
-                        {
-                            <span class="mat-pill mat-pill--ok"><icon name="check-circle" /> OK</span>
-                        }
-                        else if (Model.LastRunOk == false)
-                        {
-                            <span class="mat-pill mat-pill--error"><icon name="x-circle" /> Failed</span>
-                        }
-                        else
-                        {
-                            <span class="mat-pill mat-pill--plain">@(string.IsNullOrWhiteSpace(Model.LastRunSummary) ? "Unknown" : Model.LastRunSummary)</span>
-                        }
-                    </span>
+                    <span class="mat-stat__label">Stored</span>
+                    <span class="mat-stat__value">@Ui.Size(Model.BackupBytes)</span>
+                    <span class="mat-stat__delta">@Ui.Count(Model.BackupCount, "archive")</span>
                 </div>
             </div>
-        </div>
+        }
     </section>
 </div>
 

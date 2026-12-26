@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace MatDock.Web.Support;
 
 /// <summary>
@@ -46,4 +48,25 @@ public static class UserClock
 
     /// <summary>A point in time as the user's clock shows it.</summary>
     public static DateTimeOffset ToUserTime(this DateTimeOffset time) => TimeZoneInfo.ConvertTime(time, Zone);
+
+    /// <summary>A stored time as every page writes it: <c>2026-12-25 14:03</c> on the user's clock. Seconds only where the order counts (logs, events).</summary>
+    public static string ToUserStamp(this DateTime time, bool seconds = false)
+        => time.ToUserTime().ToString(seconds ? "yyyy-MM-dd HH:mm:ss" : "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    /// <inheritdoc cref="ToUserStamp(DateTime, bool)"/>
+    public static string ToUserStamp(this DateTime? time, bool seconds = false) => time?.ToUserStamp(seconds) ?? "–";
+
+    /// <summary>The day alone: <c>2026-12-25</c>.</summary>
+    public static string ToUserDate(this DateTime time) => time.ToUserTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>A time as Docker writes it (<c>2026-12-25T13:03:00.123456789Z</c>) as a stamp; "–" for none (Docker says the year 1), the text itself when it is no time.</summary>
+    public static string DockerStamp(string? text, bool seconds = false)
+        => string.IsNullOrWhiteSpace(text) ? "–"
+            : !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? text
+            : time.Year <= 1 ? "–"
+            : time.UtcDateTime.ToUserStamp(seconds);
+
+    /// <summary>The same text as a time, for a list that shows how long ago it was and sorts by it; null when it says none.</summary>
+    public static DateTime? DockerTime(string? text)
+        => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) && time.Year > 1 ? time.UtcDateTime : null;
 }

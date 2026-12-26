@@ -43,7 +43,7 @@ public class ImportModel : PageModel
     public async Task OnGetAsync(long? envId)
     {
         Environments = await _environments.GetEnabledAsync(HttpContext.RequestAborted);
-        EnvironmentId = envId ?? EnvSelection.Resolve(HttpContext) ?? Environments.FirstOrDefault()?.Id ?? 0;
+        EnvironmentId = envId ?? EnvSelection.Current(HttpContext) ?? Environments.FirstOrDefault()?.Id ?? 0;
     }
 
     public async Task<IActionResult> OnPostScanAsync()

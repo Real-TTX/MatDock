@@ -1,30 +1,22 @@
 @{
-    var sp = Context.Request.Path.Value ?? "";
-    var tab = Context.Request.Query["tab"].ToString();
-    bool Is(string s) => sp.StartsWith(s, StringComparison.OrdinalIgnoreCase);
-    var onNotifications = Is("/Settings/Notifications") || Is("/Settings/ChannelEdit");
-    var onProxies = Is("/Settings/Proxies");
-    var onRegistries = Is("/Settings/Registries");
-    var onActivity = Is("/Settings/Activity");
-    var onSelfBackup = Is("/Settings/SelfBackup");
-    var onApiKeys = Is("/Settings/ApiKeys");
-    var onTags = Is("/Settings/Tags");
-    var onOther = onNotifications || onProxies || onRegistries || onActivity || onSelfBackup || onApiKeys || onTags;
-    var onBackupTargets = Is("/Settings/BackupTargetEdit")
-        || (Is("/Settings") && !onOther && string.Equals(tab, "backup", StringComparison.OrdinalIgnoreCase));
-    var onGeneral = Is("/Settings") && !onOther && !onBackupTargets;
+    // The areas of the settings, on their lists only: an edit page leads back through its breadcrumb and Back.
+    var path = (Context.Request.Path.Value ?? "").TrimEnd('/');
+    bool Is(string s) => path.Equals(s, StringComparison.OrdinalIgnoreCase);
+    var tabs = new (string Href, string Icon, string Text, bool Active)[]
+    {
+        ("/Settings", "settings", "General", Is("/Settings")),
+        ("/Settings/Notifications", "bell", "Notifications", Is("/Settings/Notifications")),
+        ("/GitCredentials", "git", "Git", Is("/GitCredentials") || Is("/GitRepos")),
+        ("/Settings/Registries", "registry", "Registries", Is("/Settings/Registries")),
+        ("/Settings/Proxies", "route", "Proxies", Is("/Settings/Proxies")),
+        ("/Settings/Tags", "tag", "Tags", Is("/Settings/Tags")),
+        ("/Settings/ApiKeys", "key", "API keys", Is("/Settings/ApiKeys")),
+        ("/Settings/SelfBackup", "database", "Backup", Is("/Settings/SelfBackup")),
+    };
 }
-<nav class="mat-tabs" aria-label="System">
-    <a class="mat-tab @(onGeneral ? "is-active" : "")" aria-current="@(onGeneral ? "page" : null)" href="/Settings"><icon name="settings" /><span>General</span></a>
-    <a class="mat-tab @(Is("/Users") ? "is-active" : "")" aria-current="@(Is("/Users") ? "page" : null)" href="/Users"><icon name="users" /><span>Users</span></a>
-    <a class="mat-tab @(onNotifications ? "is-active" : "")" aria-current="@(onNotifications ? "page" : null)" href="/Settings/Notifications"><icon name="alert" /><span>Notifications</span></a>
-    <a class="mat-tab @(Is("/GitCredentials") ? "is-active" : "")" aria-current="@(Is("/GitCredentials") ? "page" : null)" href="/GitCredentials"><icon name="key" /><span>Git credentials</span></a>
-    <a class="mat-tab @(Is("/GitRepos") ? "is-active" : "")" aria-current="@(Is("/GitRepos") ? "page" : null)" href="/GitRepos"><icon name="git" /><span>Git repos</span></a>
-    <a class="mat-tab @(onProxies ? "is-active" : "")" aria-current="@(onProxies ? "page" : null)" href="/Settings/Proxies"><icon name="route" /><span>Proxies</span></a>
-    <a class="mat-tab @(onRegistries ? "is-active" : "")" aria-current="@(onRegistries ? "page" : null)" href="/Settings/Registries"><icon name="registry" /><span>Registries</span></a>
-    <a class="mat-tab @(onBackupTargets ? "is-active" : "")" aria-current="@(onBackupTargets ? "page" : null)" href="/Settings?tab=backup"><icon name="save" /><span>Backup targets</span></a>
-    <a class="mat-tab @(onTags ? "is-active" : "")" aria-current="@(onTags ? "page" : null)" href="/Settings/Tags"><icon name="tag" /><span>Tags</span></a>
-    <a class="mat-tab @(onApiKeys ? "is-active" : "")" aria-current="@(onApiKeys ? "page" : null)" href="/Settings/ApiKeys"><icon name="key" /><span>API keys</span></a>
-    <a class="mat-tab @(onSelfBackup ? "is-active" : "")" aria-current="@(onSelfBackup ? "page" : null)" href="/Settings/SelfBackup"><icon name="database" /><span>MatDock backup</span></a>
-    <a class="mat-tab @(onActivity ? "is-active" : "")" aria-current="@(onActivity ? "page" : null)" href="/Settings/Activity"><icon name="clock" /><span>Activity</span></a>
+<nav class="mat-tabs" aria-label="Settings">
+    @foreach (var tab in tabs)
+    {
+        <a class="mat-tab @(tab.Active ? "is-active" : "")" aria-current="@(tab.Active ? "page" : null)" href="@tab.Href"><icon name="@tab.Icon" /><span>@tab.Text</span></a>
+    }
 </nav>

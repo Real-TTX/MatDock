@@ -597,7 +597,7 @@ public static class VolumesApi
             return ApiResults.BadRequest("A folder cannot be copied into itself.");
         }
 
-        // The command refuses an existing target only for a move; a copy is checked here (cp would copy into a folder of that name).
+        // Asked first for the answer 409; the command itself refuses an existing target too.
         var (existing, statError) = await files.StatAsync(env, FileTarget.ForVolume(name), to, http.RequestAborted);
         if (statError is not null)
         {

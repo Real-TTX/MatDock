@@ -22,7 +22,7 @@
         {
             <span class="mat-pill mat-pill--error">@failed failed</span>
         }
-        <span class="md-run__pct">@percent %</span>
+        <span class="md-run__pct">@percent%</span>
     </div>
     <div class="mat-meter @(op.IsFinished ? string.Empty : "mat-meter--striped mat-meter--animated")" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@percent" aria-label="Progress">
         <div class="mat-meter__fill" data-value="@percent" data-tone="@(op.IsFinished ? (failed > 0 || op.Error is not null ? "error" : "ok") : null)"></div>
@@ -44,7 +44,7 @@
                         }
                     </span>
                     <span class="md-step__label">@s.Label</span>
-                    <span class="md-step__detail" title="@s.Detail">@(s.Detail ?? (s.State == StepState.Waiting ? "waiting" : null))</span>
+                    <span class="md-step__detail" title="@s.Detail">@(s.Detail ?? (s.State == StepState.Waiting ? "Waiting" : null))</span>
                     @if (s.Percent is { } p)
                     {
                         <div class="mat-meter mat-meter--sm md-step__meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@((int)p)" aria-label="Download of @s.Label">

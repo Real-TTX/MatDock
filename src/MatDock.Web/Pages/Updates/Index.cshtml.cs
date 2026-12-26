@@ -4,6 +4,7 @@ using MatDock.Core.Operations;
 using MatDock.Core.Stacks;
 using MatDock.Core.Updates;
 using MatDock.Web.Api;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -16,8 +17,9 @@ namespace MatDock.Web.Pages.Updates;
 /// </summary>
 public class IndexModel : PageModel
 {
+    // What can be updated comes first, then what has a newer version its rule does not take, then what was not looked at yet.
     private static readonly IReadOnlyList<SortChoice<UpdateRow>> SortChoices = ListView.Sorts<UpdateRow>(
-        ("Environment", r => r.EnvName), ("Stack", r => r.Name), ("Updates", r => r.Pending), ("Checked", r => r.CheckedUtc));
+        ("Updates", r => r.Pending > 0 ? 0 : r.Hints.Count > 0 ? 1 : r.Plan is null ? 2 : 3), ("Stack", r => r.Name), ("Environment", r => r.EnvName), ("Checked", r => r.CheckedUtc));
 
     private readonly EnvironmentService _environments;
     private readonly UpdateOverview _overview;
@@ -34,7 +36,6 @@ public class IndexModel : PageModel
 
     [BindProperty(SupportsGet = true)] public string? Op { get; set; }
     [BindProperty(SupportsGet = true)] public string? Q { get; set; }
-    [BindProperty(SupportsGet = true)] public string? SortKey { get; set; }
 
     public Operation? Running { get; private set; }
     public long EnvId { get; private set; }
@@ -62,6 +63,17 @@ public class IndexModel : PageModel
 
     public int PendingStacks { get; private set; }
 
+    /// <summary>The stacks with something to update, also those MatDock cannot update by itself.</summary>
+    public int WithUpdates { get; private set; }
+
+    /// <summary>The stacks nothing is known about: the last look is missing or failed.</summary>
+    public int NotChecked { get; private set; }
+
+    /// <summary>The stacks without an update that have a newer version their rule does not take (<see cref="UpdateRow.Hints"/>).</summary>
+    public int WithNewer { get; private set; }
+
+    public DateTime? LastChecked { get; private set; }
+
     /// <summary>The hosts of the environments shown, with what apt would upgrade on them (Docker first of all), from the last look.</summary>
     public List<HostRow> HostRows { get; private set; } = new();
 
@@ -70,7 +82,7 @@ public class IndexModel : PageModel
         public bool DockerPending => Report?.DockerTarget is not null;
     }
 
-    public ListToolbarModel Toolbar { get; private set; } = null!;
+    public ToolbarModel Toolbar { get; private set; } = null!;
 
     public async Task OnGetAsync()
     {
@@ -82,7 +94,7 @@ public class IndexModel : PageModel
     private async Task<List<DockerEnvironment>> VisibleEnvironmentsAsync()
     {
         var envs = await _environments.GetEnabledAsync(HttpContext.RequestAborted);
-        var chosen = EnvSelection.Current(HttpContext) is { } id ? envs.FirstOrDefault(e => e.Id == id) : null;
+        var chosen = EnvSelection.Resolve(HttpContext) is { } id ? envs.FirstOrDefault(e => e.Id == id) : null;
         EnvId = chosen?.Id ?? 0;
         EnvName = chosen?.Name;
         return chosen is null ? envs : [chosen];
@@ -103,12 +115,17 @@ public class IndexModel : PageModel
     {
         var all = (await _overview.RowsAsync(await VisibleEnvironmentsAsync(), HttpContext.RequestAborted))
             .Select(r => new UpdateRow(r.Stack, r.Environment.Id, r.Name, r.Environment.Name, r.Policy, r.Plan, r.CheckedUtc, r.Hints, r.Blocked))
+            .OrderBy(r => r.EnvName, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         Total = all.Count;
+        WithUpdates = all.Count(r => r.Pending > 0);
+        NotChecked = all.Count(r => r.Plan is null);
+        WithNewer = all.Count(r => r.Pending == 0 && r.Hints.Count > 0);
+        LastChecked = all.Max(r => r.CheckedUtc);
         PendingStacks = all.Count(r => r.Pending > 0 && r.Blocked is null); // what "Update all" would run: not what MatDock cannot update by itself
-        Rows = ListView.Apply(all, Q, SortChoices, SortKey, r => r.Name, r => r.EnvName, r => r.Policy.Mode.ToString(),
+        Rows = ListView.Apply(all, Q, SortChoices, ListView.Read(Request, SortChoices), r => r.Name, r => r.EnvName, r => r.Policy.Mode.ToString(),
             r => string.Join(" ", r.Plan?.Items.Select(i => i.Service) ?? []));
-        Toolbar = ListView.Toolbar(Q, SortKey, "Search stacks", SortChoices);
+        Toolbar = ListView.Toolbar(HttpContext, "stack", Q, SortChoices, Total, Rows.Count);
 
         HostRows = (await VisibleHostsAsync())
             .Select(env => _hostCache.Get(env.Id) is { } cached ? new HostRow(env, cached.Report, cached.CheckedUtc) : new HostRow(env, null, null))
@@ -128,10 +145,10 @@ public class IndexModel : PageModel
         var projectHosts = UpdateOverview.ProjectEnvironments(envs).Select(e => e.Id).ToList();
         if (stacks.Count == 0 && hosts.Count == 0 && projectHosts.Count == 0)
         {
-            return RedirectToPage(new { Q, SortKey });
+            return RedirectToPage();
         }
 
-        return RedirectToPage(new { op = UpdateOperations.Check(_operations, stacks, projectHosts, hosts).Id, Q, SortKey });
+        return RedirectToPage(new { op = UpdateOperations.Check(_operations, stacks, projectHosts, hosts).Id });
     }
 
     /// <summary>Looks at one host again (refreshing its package lists; in the background, it may take a minute).</summary>
@@ -140,7 +157,7 @@ public class IndexModel : PageModel
         var env = (await VisibleHostsAsync()).FirstOrDefault(e => e.Id == id);
         if (env is null)
         {
-            return RedirectToPage(new { Q, SortKey });
+            return RedirectToPage();
         }
 
         var operation = _operations.Start("updates-check", env.Name, MatDock.Web.Api.HostUpdatesApi.LockKey(env), async ctx =>
@@ -148,7 +165,7 @@ public class IndexModel : PageModel
             await UpdateOperations.CheckHostsAsync(ctx, await UpdateOperations.HostEnvironmentsAsync(ctx, [env.Id]));
             return OperationOutcome.Success();
         });
-        return RedirectToPage(new { op = operation.Id, Q, SortKey });
+        return RedirectToPage(new { op = operation.Id });
     }
 
     /// <summary>
@@ -162,7 +179,7 @@ public class IndexModel : PageModel
         {
             StatusMessage = "Look at the host first: there is no Docker update known for it.";
             IsError = true;
-            return RedirectToPage(new { Q, SortKey });
+            return RedirectToPage();
         }
 
         var operation = _operations.Start("host-upgrade", env.Name, MatDock.Web.Api.HostUpdatesApi.LockKey(env), async ctx =>
@@ -212,26 +229,26 @@ public class IndexModel : PageModel
             ctx.Log($"{current.Name}: {report.Summary(null)}");
             return OperationOutcome.Success();
         });
-        return RedirectToPage(new { op = operation.Id, Q, SortKey });
+        return RedirectToPage(new { op = operation.Id });
     }
 
     /// <summary>Updates the stacks shown that have something to update, one after the other, each with the backup and the health gate of its rule.</summary>
     public async Task<IActionResult> OnPostUpdateAllAsync()
     {
         var (operation, _) = await UpdatesApi.StartApplyAsync(_operations, _overview, await VisibleEnvironmentsAsync(), "manual", HttpContext.RequestAborted);
-        return operation is null ? RedirectToPage(new { Q, SortKey }) : RedirectToPage(new { op = operation.Id, Q, SortKey });
+        return operation is null ? RedirectToPage() : RedirectToPage(new { op = operation.Id });
     }
 
     /// <summary>Updates one stack the same way.</summary>
     public async Task<IActionResult> OnPostUpdateOneAsync(long id)
     {
         var stack = (await VisibleStacksAsync()).FirstOrDefault(x => x.Stack.Id == id).Stack;
-        return stack is null ? RedirectToPage(new { Q, SortKey }) : StartUpdate([stack.Id], [], stack.Name);
+        return stack is null ? RedirectToPage() : StartUpdate([stack.Id], [], stack.Name);
     }
 
     /// <summary>Updates one discovered project in place, with its own compose files and the rule of its environment.</summary>
     public async Task<IActionResult> OnPostUpdateProjectAsync(long envId, string? project)
-        => await VisibleProjectAsync(envId, project) is { } found ? StartUpdate([], [(found.Env.Id, found.Project)], found.Project) : RedirectToPage(new { Q, SortKey });
+        => await VisibleProjectAsync(envId, project) is { } found ? StartUpdate([], [(found.Env.Id, found.Project)], found.Project) : RedirectToPage();
 
     /// <summary>Looks for updates in one stack (quick enough to wait for).</summary>
     public async Task<IActionResult> OnPostCheckOneAsync(long id)
@@ -239,14 +256,14 @@ public class IndexModel : PageModel
         var found = (await VisibleStacksAsync()).FirstOrDefault(x => x.Stack.Id == id);
         if (found.Stack is null)
         {
-            return RedirectToPage(new { Q, SortKey });
+            return RedirectToPage();
         }
 
         var lines = new List<string>();
         await HttpContext.RequestServices.GetRequiredService<UpdateAutomation>().CheckStacksAsync([found.Stack], lines.Add, HttpContext.RequestAborted);
         StatusMessage = string.Join(" ", lines);
         IsError = false;
-        return RedirectToPage(new { Q, SortKey });
+        return RedirectToPage();
     }
 
     /// <summary>Looks for updates in one discovered project.</summary>
@@ -254,16 +271,16 @@ public class IndexModel : PageModel
     {
         if (await VisibleProjectAsync(envId, project) is not { } found)
         {
-            return RedirectToPage(new { Q, SortKey });
+            return RedirectToPage();
         }
 
         var lines = new List<string>();
         await HttpContext.RequestServices.GetRequiredService<UpdateAutomation>().CheckProjectsAsync([found], lines.Add, HttpContext.RequestAborted);
         StatusMessage = string.Join(" ", lines);
         IsError = false;
-        return RedirectToPage(new { Q, SortKey });
+        return RedirectToPage();
     }
 
     private IActionResult StartUpdate(List<long> ids, List<(long EnvId, string Project)> projects, string target)
-        => RedirectToPage(new { op = UpdateOperations.Update(_operations, ids, projects, target).Id, Q, SortKey });
+        => RedirectToPage(new { op = UpdateOperations.Update(_operations, ids, projects, target).Id });
 }

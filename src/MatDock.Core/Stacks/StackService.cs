@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using MatDock.Core.Apps;
 using MatDock.Core.Configuration;
+using MatDock.Core.Containers;
 using MatDock.Core.Data;
 using MatDock.Core.Docker;
 using MatDock.Core.Entities;
@@ -29,6 +30,7 @@ public sealed class StackService
     private readonly GitCredentialService _gitCredentials;
     private readonly GitRepositoryService _gitRepo;
     private readonly RegistryService _registries;
+    private readonly ContainerService _containers;
     private readonly IScheduleEventBus _events;
     private readonly MatDockOptions _options;
     private readonly ILogger<StackService> _logger;
@@ -42,6 +44,7 @@ public sealed class StackService
         GitCredentialService gitCredentials,
         GitRepositoryService gitRepo,
         RegistryService registries,
+        ContainerService containers,
         IScheduleEventBus events,
         IOptions<MatDockOptions> options,
         ILogger<StackService> logger,
@@ -56,6 +59,7 @@ public sealed class StackService
         _gitCredentials = gitCredentials;
         _gitRepo = gitRepo;
         _registries = registries;
+        _containers = containers;
         _events = events;
         _options = options.Value;
         _logger = logger;
@@ -235,7 +239,8 @@ public sealed class StackService
 
     /// <summary>
     /// Copies a stack into another environment (or the same one under another name): compose file, <c>.env</c>, Git source, image overrides and pinned services.
-    /// Volumes are not copied (the volume migration does that); with <paramref name="deploy"/> the copy is started at once.
+    /// Volumes are not copied (the volume migration does that); with <paramref name="deploy"/> the copy is started at once, unless it would write to the data
+    /// of the original on the same host. A compose project that has the name already, also one MatDock does not manage, is never taken over.
     /// </summary>
     public async Task<(bool Ok, string Message, long Id)> CopyAsync(long id, long targetEnvironmentId, string? newName, bool deploy, CancellationToken ct = default)
     {
@@ -245,7 +250,7 @@ public sealed class StackService
             return (false, "Stack not found.", 0);
         }
 
-        if (await _environmentService.GetAsync(targetEnvironmentId, ct) is not { IsEnabled: true })
+        if (await _environmentService.GetAsync(targetEnvironmentId, ct) is not { IsEnabled: true } env)
         {
             return (false, "The target environment is not available.", 0);
         }
@@ -254,6 +259,38 @@ public sealed class StackService
         if (name == source.Name && targetEnvironmentId == source.EnvironmentId)
         {
             return (false, "A copy in the same environment needs another name.", 0);
+        }
+
+        // Why the copy must not be started unseen, and what to look at before.
+        var doubt = targetEnvironmentId == source.EnvironmentId ? SharedByCopy(source) : null;
+        var check = "its compose file";
+        if (doubt is null || !deploy)
+        {
+            try
+            {
+                var names = ComposeVolumes.Read(source.ComposeYaml, EffectiveComposePath(source))?.ContainerNames ?? [];
+                var taken = await TakenAsync(env, name, names, ct);
+                if (taken.Stack is not null)
+                {
+                    return (false, taken.Stack, 0);
+                }
+
+                doubt ??= taken.Container;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogDebug(ex, "Could not list the stacks on {Env} for a copy.", env.Name);
+                if (doubt is null)
+                {
+                    doubt = $"{env.Name} does not answer, and it may have a stack '{name}' already.";
+                    check = $"the stacks on {env.Name}";
+                }
+            }
+        }
+
+        if (deploy && doubt is not null)
+        {
+            return (false, $"{doubt} Copy it without deploying and check {check} first.", 0);
         }
 
         var (created, message, copyId) = await CreateAsync(new StackInput
@@ -266,7 +303,8 @@ public sealed class StackService
             GitReference = source.GitReference,
             GitComposePath = source.GitComposePath,
             GitEnvFile = source.GitEnvFile,
-            GitSyncCron = source.GitSyncCron,
+            // Not when there is a doubt: the first sync would deploy it.
+            GitSyncCron = doubt is null ? source.GitSyncCron : null,
             GitCredentialId = source.GitCredentialId,
         }, ct);
         if (!created)
@@ -289,13 +327,40 @@ public sealed class StackService
         await _db.SaveChangesAsync(ct);
         if (!deploy)
         {
-            return (true, $"Copied to '{name}'. Its volumes are not copied.", copyId);
+            return (true, $"Copied to '{name}'. " + (doubt is null ? "Its volumes are not copied."
+                : $"{doubt} Check {check} before you deploy it.{(source.GitSyncCron is null ? string.Empty : " Its automatic sync is off.")}"), copyId);
         }
 
         var (deployed, output) = await DeployAsync(copyId, new DeployRequest(Trigger: DeployTrigger.Copy), ct);
         return deployed
             ? (true, $"Copied to '{name}' and deployed. Its volumes are not copied.", copyId)
             : (false, $"Copied to '{name}', but the deploy failed: {output.Split('\n').LastOrDefault(l => l.Trim().Length > 0)?.Trim()}", copyId);
+    }
+
+    /// <summary>What a copy on the same host would use together with the original, so that two apps write to the same data; null when it gets data of its own.</summary>
+    private static string? SharedByCopy(Stack source)
+        => source.IsGitBacked && string.IsNullOrWhiteSpace(source.ComposeYaml) ? $"MatDock knows the compose file of '{source.Name}' only after its first deploy."
+            : ComposeVolumes.Read(source.ComposeYaml, EffectiveComposePath(source)) is not { } compose ? $"The compose file does not tell which data the copy would share with '{source.Name}'."
+            : compose.Shared.FirstOrDefault() is { } volume ? $"The copy would use the same volume as '{source.Name}', '{volume}'."
+            : compose.Folders.FirstOrDefault() is { } folder ? $"The copy would write to the same place on the host as '{source.Name}', '{folder}'."
+            : null;
+
+    /// <summary>
+    /// What a copy (or a restore under another name) would meet on the environment, each as a sentence: a stack of MatDock or any other compose project with
+    /// its name, which its deploy would take over, or a container with a name that the compose file fixes. Throws when the host does not answer.
+    /// </summary>
+    public async Task<(string? Stack, string? Container)> TakenAsync(DockerEnvironment env, string name, IReadOnlyList<string> containerNames, CancellationToken ct = default)
+    {
+        var containers = await _containers.ListAsync(env, ct, includeStats: false);
+        if (containers.Any(c => string.Equals(c.Project, name, StringComparison.OrdinalIgnoreCase))
+            || (await GetAllAsync(ct)).Any(s => s.EnvironmentId == env.Id && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return ($"A stack named '{name}' already exists on {env.Name}. Choose another name.", null);
+        }
+
+        return (null, containerNames.FirstOrDefault(n => containers.Any(c => c.Name == n)) is { } taken
+            ? $"The compose file names a container '{taken}', and {env.Name} has one already."
+            : null);
     }
 
     /// <summary>Sets the overrides of a stack from stored JSON (a restored backup): the ones that fit its compose file stay, the rest are dropped.</summary>
@@ -608,6 +673,10 @@ public sealed class StackService
 
     public Task<(bool Ok, string Output)> ProjectStartAsync(DockerEnvironment env, string project, CancellationToken ct = default)
         => ProjectActionAsync(env, project, StackCommands.ProjectStart, ct);
+
+    /// <summary>Goes on with the paused containers of a stack, managed or not: Docker starts no paused one.</summary>
+    public Task<(bool Ok, string Output)> UnpauseAsync(DockerEnvironment env, string project, CancellationToken ct = default)
+        => ProjectActionAsync(env, project, StackCommands.ProjectUnpause, ct);
 
     public Task<(bool Ok, string Output)> ProjectStopAsync(DockerEnvironment env, string project, CancellationToken ct = default)
         => ProjectActionAsync(env, project, StackCommands.ProjectStop, ct, SelfStep.Refuse);

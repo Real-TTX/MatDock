@@ -1,10 +1,11 @@
 @{
     var bp = Context.Request.Path.Value ?? "";
     bool On(string s) => bp.StartsWith(s, StringComparison.OrdinalIgnoreCase);
-    var onTargets = On("/Backups/Targets");
+    // The targets are a page at an address of /Settings, the archives of one of them are here.
+    var onTargets = On("/Backups/Targets") || On("/Settings");
     var onHistory = On("/Backups") && !onTargets;
 }
 <nav class="mat-tabs" aria-label="Backups">
-    <a class="mat-tab @(onHistory ? "is-active" : "")" href="/Backups" aria-current="@(onHistory ? "page" : null)"><icon name="save" /><span>History</span></a>
-    <a class="mat-tab @(onTargets ? "is-active" : "")" href="/Backups/Targets" aria-current="@(onTargets ? "page" : null)"><icon name="server" /><span>Targets</span></a>
+    <a class="mat-tab @(onHistory ? "is-active" : "")" href="/Backups" aria-current="@(onHistory ? "page" : null)"><icon name="save" /><span>Backups</span></a>
+    <a class="mat-tab @(onTargets ? "is-active" : "")" href="/Settings?tab=backup" aria-current="@(onTargets ? "page" : null)"><icon name="server" /><span>Targets</span></a>
 </nav>

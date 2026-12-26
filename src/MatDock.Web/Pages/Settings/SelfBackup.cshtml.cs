@@ -31,6 +31,12 @@ public class SelfBackupModel : PageModel
     public bool HasPendingRestore { get; private set; }
     public IReadOnlyList<ScheduledTask> Schedules { get; private set; } = Array.Empty<ScheduledTask>();
 
+    /// <summary>The last run of a schedule that worked (a download is not recorded).</summary>
+    public DateTime? LastBackupUtc { get; private set; }
+
+    /// <summary>The newest run ended with an error.</summary>
+    public bool Failed { get; private set; }
+
     /// <summary>In a container (the .NET images say so) a restart policy brings MatDock back after it stopped, so it may stop itself.</summary>
     public static bool InContainer => string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase);
 
@@ -38,6 +44,9 @@ public class SelfBackupModel : PageModel
     {
         HasPendingRestore = _backups.HasPendingRestore;
         Schedules = (await _schedules.GetAllAsync(HttpContext.RequestAborted)).Where(s => s.Action == ScheduleAction.SelfBackup).ToList();
+        var last = Schedules.Where(s => s.LastRunAt is not null).MaxBy(s => s.LastRunAt);
+        Failed = last?.LastRunOk == false;
+        LastBackupUtc = last?.LastRunAt;
     }
 
     /// <summary>The backup as a download.</summary>

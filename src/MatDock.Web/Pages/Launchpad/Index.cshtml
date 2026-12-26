@@ -8,41 +8,44 @@
 @if (Model.TotalApps == 0)
 {
     <div class="mat-empty mat-empty--framed">
-        <div class="mat-empty__icon"><icon name="template" /></div>
+        <div class="mat-empty__icon"><icon name="apps" /></div>
         <p class="mat-empty__title">No apps yet.</p>
         @if (isAdmin)
         {
-            <a href="/Apps" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add app</span></a>
+            <a href="/Stacks/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New stack</span></a>
         }
     </div>
-}
-else
-{
-    <div class="mat-toolbar" role="toolbar" aria-label="Apps tools">
-        <div class="mat-input-icon mat-toolbar__search">
-            <icon name="search" />
-            <input type="search" class="mat-input" placeholder="Search apps…" aria-label="Search apps" data-filter-table="#apps-wrap" autocomplete="off" />
-        </div>
-        @if (isAdmin)
-        {
-            <div class="mat-toolbar__end">
-                <a href="/Apps" class="mat-btn mat-btn--primary"><icon name="plus" /><span>Add app</span></a>
-            </div>
-        }
-    </div>
+    return;
 }
 
+@{
+    var toolbar = new ToolbarModel(HttpContext) { Id = "apps", Noun = "app", Search = Model.Q, FilterList = "#apps-wrap", Total = Model.TotalApps, Matching = Model.TotalApps };
+}
+<div class="mat-list">
+<partial name="_Toolbar" model="toolbar" />
 <div id="apps-wrap" class="mat-stack mat-stack--lg">
+    <partial name="_NothingMatches" model="toolbar" />
     @foreach (var group in Model.Groups)
     {
-        <section class="mat-section">
-            <h2 class="md-section-title">@group.Category <span class="mat-muted">(@group.Apps.Count)</span></h2>
-            <div class="mat-grid">
+        <section class="mat-section" data-filter-group>
+            @if (Model.Groups.Count > 1)
+            {
+                <h2 class="md-section-title">@group.Category <span class="mat-badge mat-badge--soft">@group.Apps.Count</span></h2>
+            }
+            <div class="mat-grid md-tiles">
                 @foreach (var t in group.Apps)
                 {
-                    <partial name="_AppTile" model="t" />
+                    <partial name="_AppTile" model="new AppTileModel(t, OnDashboard: false, NameEnvironment: Model.NameEnvironments)" />
                 }
             </div>
         </section>
     }
 </div>
+</div>
+
+@if (isAdmin)
+{
+    <div class="mat-actions">
+        <a href="/Stacks/Edit" class="mat-btn mat-btn--primary"><icon name="plus" /><span>New stack</span></a>
+    </div>
+}

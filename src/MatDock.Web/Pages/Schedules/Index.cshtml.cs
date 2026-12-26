@@ -2,6 +2,7 @@ using MatDock.Core.Backups;
 using MatDock.Core.Entities;
 using MatDock.Core.Environments;
 using MatDock.Core.Schedules;
+using MatDock.Web.Controls;
 using MatDock.Web.Support;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -10,6 +11,9 @@ namespace MatDock.Web.Pages.Schedules;
 
 public class IndexModel : PageModel
 {
+    private static readonly IReadOnlyList<SortChoice<ScheduledTask>> SortChoices = ListView.Sorts<ScheduledTask>(
+        ("Name", "Name", t => t.Name), ("Next", "Next run", t => t.NextRunAt), ("Last", "Last run", t => t.LastRunAt));
+
     private readonly ScheduleService _service;
     private readonly EnvironmentService _environments;
     private readonly BackupTargetService _targets;
@@ -34,13 +38,28 @@ public class IndexModel : PageModel
     [TempData] public string? StatusMessage { get; set; }
     [TempData] public bool IsError { get; set; }
 
+    [BindProperty(SupportsGet = true)] public string? Q { get; set; }
+
+    public ToolbarModel Toolbar { get; private set; } = null!;
     public List<ScheduledTask> Tasks { get; private set; } = new();
     public Dictionary<long, string> EnvNames { get; private set; } = new();
     public Dictionary<long, string> TargetNames { get; private set; } = new();
 
     public async Task OnGetAsync()
     {
-        Tasks = await _service.GetAllAsync(HttpContext.RequestAborted);
+        var sort = ListView.Read(Request, SortChoices);
+        Tasks = ListView.Order(await _service.GetAllAsync(HttpContext.RequestAborted), SortChoices, sort).ToList();
+        Toolbar = new ToolbarModel(HttpContext)
+        {
+            Id = "schedules",
+            Noun = "schedule",
+            Search = Q,
+            FilterList = "#live-schedules",
+            Sorts = ListView.Options(SortChoices),
+            Sort = sort,
+            Total = Tasks.Count,
+            Matching = Tasks.Count,
+        };
         EnvNames = (await _environments.GetAllAsync(HttpContext.RequestAborted)).ToDictionary(e => e.Id, e => e.Name);
         TargetNames = (await _targets.GetAllAsync(HttpContext.RequestAborted)).ToDictionary(t => t.Id, t => t.Name);
     }
