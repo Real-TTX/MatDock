@@ -20,8 +20,7 @@ public sealed record ComposeVolumes(IReadOnlySet<string> Own, IReadOnlyList<stri
     {
         try
         {
-            var stream = new YamlStream();
-            stream.Load(new StringReader(yaml));
+            var stream = ComposeYaml.Load(yaml);
             return stream.Documents.Count == 1 && stream.Documents[0].RootNode is YamlMappingNode root ? Read(root, path.Count(c => c == '/')) : null;
         }
         catch (YamlException)

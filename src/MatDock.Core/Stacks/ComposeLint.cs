@@ -65,10 +65,10 @@ public static partial class ComposeLint
             return findings;
         }
 
-        var stream = new YamlStream();
+        YamlStream stream;
         try
         {
-            stream.Load(new StringReader(yaml));
+            stream = ComposeYaml.Load(yaml);
         }
         catch (YamlException ex)
         {
@@ -487,8 +487,7 @@ public static partial class ComposeLint
     {
         try
         {
-            var stream = new YamlStream();
-            stream.Load(new StringReader(yaml));
+            var stream = ComposeYaml.Load(yaml);
             return stream.Documents.Count == 0 ? null : stream;
         }
         catch (YamlException)

@@ -70,10 +70,10 @@ public static class ImageOverrides
             return false;
         }
 
-        var stream = new YamlStream();
+        YamlStream stream;
         try
         {
-            stream.Load(new StringReader(composeYaml));
+            stream = ComposeYaml.Load(composeYaml);
         }
         catch (YamlException)
         {

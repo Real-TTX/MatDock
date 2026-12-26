@@ -206,8 +206,7 @@ public static class StacksApi
     {
         try
         {
-            var stream = new YamlStream();
-            stream.Load(new StringReader(yaml));
+            var stream = ComposeYaml.Load(yaml);
             return stream.Documents.Count > 0 && stream.Documents[0].RootNode is YamlMappingNode
                 ? null
                 : "composeYaml must be a YAML mapping (services: …).";

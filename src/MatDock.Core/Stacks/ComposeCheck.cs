@@ -18,10 +18,10 @@ public static class ComposeCheck
             return "The compose file is empty.";
         }
 
-        var stream = new YamlStream();
+        YamlStream stream;
         try
         {
-            stream.Load(new StringReader(yaml));
+            stream = ComposeYaml.Load(yaml);
         }
         catch (YamlException ex)
         {

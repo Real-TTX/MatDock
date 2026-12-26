@@ -13,10 +13,10 @@ public static class ComposeRelocate
     /// <summary>The file with its relative paths made absolute against <paramref name="folder"/> (a POSIX path on the host), and how many it changed.</summary>
     public static (string Yaml, int Changed) Absolutize(string yaml, string folder)
     {
-        var stream = new YamlStream();
+        YamlStream stream;
         try
         {
-            stream.Load(new StringReader(yaml));
+            stream = ComposeYaml.Load(yaml);
         }
         catch (YamlException)
         {
