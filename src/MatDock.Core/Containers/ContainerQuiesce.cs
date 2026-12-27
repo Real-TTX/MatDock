@@ -180,7 +180,7 @@ public static class ContainerQuiesce
     }
 
     /// <summary>Those that ended with an error soon after their start. One that Docker keeps restarting is its restart policy's business, one that ended well did its job.</summary>
-    private static async Task<IReadOnlyDictionary<string, string>> QuitAsync(IHostSession client, string dockerHead, IReadOnlyList<string> ids)
+    internal static async Task<IReadOnlyDictionary<string, string>> QuitAsync(IHostSession client, string dockerHead, IReadOnlyList<string> ids)
     {
         var quit = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var look = 0; ids.Count > 0 && look < Looks; look++)

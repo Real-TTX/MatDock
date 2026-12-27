@@ -275,6 +275,10 @@ public sealed class BackupAction : IScheduleAction
             {
                 ok++;
                 await ApplyRetentionAsync(task.Id, volume, opt, ct);
+                if (result.AppDown is { } down)
+                {
+                    failures.Add($"{volume}: {down}");
+                }
             }
             else
             {

@@ -102,8 +102,8 @@ public sealed class AppPause
     public DateTime StoppedUtc { get; } = DateTime.UtcNow;
 
     /// <summary>
-    /// The journal stays as it is until <see cref="StartAsync"/> (it belongs to the backup, which runs at the same time): a MatDock that ends in between starts
-    /// containers that run already, which does nothing.
+    /// From here on the containers belong to their user again: a MatDock that ends before the backup does must not start one that was stopped on purpose since.
+    /// One that does not start is tried on by the recovery, not only at the end of the backup.
     /// </summary>
     private async Task StartEarlyAsync(TimeSpan wait)
     {
@@ -125,6 +125,8 @@ public sealed class AppPause
                 var ids = Enumerable.Reverse(_stopped).Select(s => s.Container.Id).ToList();
                 var failed = await ContainerQuiesce.StartAllAsync(_hosts, _settings, _head, ids);
                 _early.UnionWith(ids.Where(id => !failed.ContainsKey(id)));
+                await _journal.SettleAsideAsync([.. _stopped.Where(s => _early.Contains(s.Container.Id)).Select(s => s.Step)],
+                    [.. _stopped.Where(s => !_early.Contains(s.Container.Id)).Select(s => s.Step)]);
             }
         }
         finally

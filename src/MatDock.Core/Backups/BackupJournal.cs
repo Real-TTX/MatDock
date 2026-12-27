@@ -1,12 +1,13 @@
 using MatDock.Core.Data;
 using MatDock.Core.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace MatDock.Core.Backups;
 
 /// <summary>The open steps of the backups and restores that run (<see cref="BackupStep"/>).</summary>
-public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> logger)
+public sealed class BackupJournal(MatDockDbContext db, IServiceScopeFactory scopes, ILogger<BackupJournal> logger)
 {
     /// <summary>This process: steps of another one were left behind.</summary>
     public static readonly string Run = Guid.NewGuid().ToString("N");
@@ -84,6 +85,26 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
     /// <summary>The steps could not be taken back now: the recovery tries again.</summary>
     public Task LeaveAsync(params IReadOnlyCollection<BackupStep> steps) => SaveAsync(steps, s => s.RunId = string.Empty);
 
+    /// <summary>
+    /// For steps settled while their backup still runs and uses its database context: written with one of their own. Those that are done must not be taken again
+    /// by a later MatDock, the others are the recovery's from now on. Never throws.
+    /// </summary>
+    public async Task SettleAsideAsync(IReadOnlyCollection<BackupStep> done, IReadOnlyCollection<BackupStep> left)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var steps = scope.ServiceProvider.GetRequiredService<MatDockDbContext>().BackupSteps;
+            var (over, open) = (done.Select(s => s.Id).ToList(), left.Select(s => s.Id).ToList());
+            await steps.Where(s => over.Contains(s.Id)).ExecuteDeleteAsync();
+            await steps.Where(s => open.Contains(s.Id)).ExecuteUpdateAsync(set => set.SetProperty(s => s.RunId, string.Empty));
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The steps of a running backup could not be written down; its end settles them.");
+        }
+    }
+
     /// <summary>Turns steps into another kind, all at once or none (a restore that is through no longer goes back).</summary>
     public async Task TurnIntoAsync(IReadOnlyCollection<BackupStep> steps, BackupStepKind kind)
     {
@@ -109,7 +130,22 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
                 change(step);
             }
 
-            await db.SaveChangesAsync(CancellationToken.None);
+            for (var saved = false; !saved;)
+            {
+                try
+                {
+                    await db.SaveChangesAsync(CancellationToken.None);
+                    saved = true;
+                }
+                catch (DbUpdateConcurrencyException ex) when (ex.Entries.Count > 0)
+                {
+                    // Settled aside, or by the recovery: gone already.
+                    foreach (var entry in ex.Entries)
+                    {
+                        entry.State = EntityState.Detached;
+                    }
+                }
+            }
         }
         catch (Exception ex)
         {

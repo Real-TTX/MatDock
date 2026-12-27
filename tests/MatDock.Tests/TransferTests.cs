@@ -153,6 +153,51 @@ public sealed class TransferTests
     }
 
     [Fact]
+    public void A_share_that_lost_what_it_had_confirmed_is_not_written_on()
+    {
+        var share = new Share();
+        using var file = new SmbWriteStream(new SmbFile(share.Open, AtOnce));
+        file.Write(new byte[400], 0, 400);
+        share.Content.SetLength(300); // it crashed: the rest was in its memory only
+        share.Trouble = new Queue<object>([NTStatus.STATUS_IO_TIMEOUT]);
+
+        Assert.Contains("300 of 400 bytes are left", Assert.ThrowsAny<IOException>(() => file.Write(new byte[10], 0, 10)).Message);
+        Assert.Equal(300, share.Content.Length);
+        Assert.Equal([false, true], share.Opened);
+    }
+
+    [Fact]
+    public void A_file_that_opens_after_it_was_closed_is_not_left_open()
+    {
+        var share = new Share();
+        var file = new SmbFile(share.Open, AtOnce);
+        share.Trouble = new Queue<object>([NTStatus.STATUS_IO_TIMEOUT]);
+        share.Opening = file.Dispose;
+
+        Assert.ThrowsAny<IOException>(() => new SmbWriteStream(file).Write(new byte[10], 0, 10));
+
+        Assert.Equal(2, share.Opened.Count);
+        Assert.Equal(1, share.Closed);
+        Assert.Equal(0, share.Content.Length);
+    }
+
+    [Fact]
+    public void Opening_ends_when_nobody_wants_the_file_any_more_and_a_page_does_not_wait_for_minutes()
+    {
+        var away = new Share { Away = new Queue<Exception>(Enumerable.Repeat(new IOException("no answer"), 9)) };
+        Assert.ThrowsAny<IOException>(() => new SmbFile(away.Open, SmbFile.Waits, first: [TimeSpan.Zero]));
+        Assert.Equal(2, away.Opened.Count);
+
+        using var end = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        Assert.Throws<OperationCanceledException>(() => new SmbFile(away.Open, [TimeSpan.FromMinutes(5)], ct: end.Token));
+
+        using var late = new CancellationTokenSource();
+        var share = new Share { Opening = late.Cancel };
+        Assert.Throws<OperationCanceledException>(() => new SmbFile(share.Open, AtOnce, ct: late.Token));
+        Assert.Equal(1, share.Closed);
+    }
+
+    [Fact]
     public void A_full_share_is_not_asked_again()
     {
         var share = new Share { Trouble = new Queue<object>([NTStatus.STATUS_DISK_FULL]) };
@@ -169,6 +214,8 @@ public sealed class TransferTests
         public int Dropped { get; private set; }
         public Queue<object> Trouble { get; set; } = new();
         public Queue<Exception> Away { get; set; } = new();
+        public Action? Opening { get; set; }
+        public int Closed { get; private set; }
 
         public SmbOpenFile Open(bool again)
         {
@@ -178,7 +225,8 @@ public sealed class TransferTests
                 throw away;
             }
 
-            return new SmbOpenFile(this, this, 64, this, () => Dropped++);
+            Opening?.Invoke();
+            return new SmbOpenFile(this, this, 64, this, () => Dropped++, again ? Content.Length : null);
         }
 
         private NTStatus? Next() => !Trouble.TryDequeue(out var t) ? null : t is Exception ex ? throw ex : (NTStatus)t;
@@ -210,9 +258,7 @@ public sealed class TransferTests
             return data.Length == 0 ? NTStatus.STATUS_END_OF_FILE : NTStatus.STATUS_SUCCESS;
         }
 
-        public void Dispose()
-        {
-        }
+        public void Dispose() => Closed++;
 
         public uint MaxReadSize => 64;
         public uint MaxWriteSize => 64;

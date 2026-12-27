@@ -36,6 +36,7 @@ public sealed class BackupRecovery(
         {
             backup.Status = StackBackupStatus.Failed;
             backup.Message = InterruptedMessage;
+            BackupLog.Add(backup, InterruptedMessage);
         }
 
         await db.SaveChangesAsync(ct);
@@ -84,7 +85,17 @@ public sealed class BackupRecovery(
     private async Task CloseAsync(BackupStep step)
     {
         db.BackupSteps.Remove(step);
-        await db.SaveChangesAsync(CancellationToken.None);
+        try
+        {
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.Entry(step).State = EntityState.Detached; // the backup it belongs to was faster
+        }
+
+        Told.TryRemove(step.Id, out _);
+        Quits.TryRemove(step.Id, out _);
     }
 
     private async Task<bool> RemoveArchiveAsync(BackupStep step, CancellationToken ct)
@@ -170,19 +181,47 @@ public sealed class BackupRecovery(
                 }
             }
 
-            if (whole)
+            // A restore that runs right now exchanges data on this host: nothing starts into the middle of it.
+            var own = undo.Select(s => s.Id).ToList();
+            if (whole && containers.Count > 0
+                && !await db.BackupSteps.AsNoTracking().AnyAsync(s => s.EnvironmentId == environmentId && s.Kind == BackupStepKind.UndoRestore && !own.Contains(s.Id), ct))
             {
+                var begun = new List<BackupStep>();
                 foreach (var step in containers)
                 {
                     var (started, gone, error) = ContainerQuiesce.StartOne(client, head, step.Value);
-                    if (started || gone)
+                    if (started)
                     {
-                        logger.LogInformation("Started the container {Container} again after an interrupted backup.", step.Value);
+                        begun.Add(step);
+                    }
+                    else if (gone)
+                    {
                         settled.Add(step);
                     }
                     else
                     {
                         Tell(step, error);
+                    }
+                }
+
+                var quit = await ContainerQuiesce.QuitAsync(client, head, begun.Select(s => s.Value).ToList());
+                foreach (var step in begun)
+                {
+                    if (!quit.TryGetValue(step.Value, out var exit))
+                    {
+                        logger.LogInformation("Started the container {Container} again after a backup.", step.Value);
+                        settled.Add(step);
+                    }
+                    else if (Quits.AddOrUpdate(step.Id, 1, (_, n) => n + 1) >= MaxQuits)
+                    {
+                        // It does start: what ends it is its own trouble, or somebody who wants it to be off.
+                        logger.LogWarning("The container {Container} on env {Env} was stopped for a backup and ended again {Count} times after its start (exit code {Exit}): start it by hand.",
+                            step.Value, environmentId, MaxQuits, exit);
+                        settled.Add(step);
+                    }
+                    else
+                    {
+                        Tell(step, $"it stopped again with exit code {exit}");
                     }
                 }
             }
@@ -207,6 +246,10 @@ public sealed class BackupRecovery(
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> Told = new();
+
+    /// <summary>How often a container may end again right after the recovery started it (it tries each minute).</summary>
+    internal const int MaxQuits = 15;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> Quits = new();
 
     private static int Run(IHostSession client, string command, int seconds)
     {

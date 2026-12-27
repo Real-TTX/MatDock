@@ -49,9 +49,18 @@ public class TargetsModel : PageModel
     public async Task<IActionResult> OnPostDeleteAsync(long targetId, string fileName)
     {
         var storageTarget = targetId > 0 ? await _targetService.GetAsync(targetId, HttpContext.RequestAborted) : null;
-        await _targetService.DeleteArchiveAsync(storageTarget, fileName, HttpContext.RequestAborted);
-        StatusMessage = $"Deleted {fileName}.";
-        IsError = false;
+        try
+        {
+            await _targetService.DeleteArchiveAsync(storageTarget, fileName, HttpContext.RequestAborted);
+            StatusMessage = $"Deleted {fileName}.";
+            IsError = false;
+        }
+        catch (Exception ex) when (!HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            StatusMessage = ex.Message;
+            IsError = true;
+        }
+
         return RedirectToPage(new { targetId });
     }
 

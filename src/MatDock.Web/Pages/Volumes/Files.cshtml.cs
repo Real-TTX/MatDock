@@ -192,8 +192,20 @@ public class FilesModel : PageModel
 
         Response.ContentType = "application/octet-stream";
         Response.Headers.ContentDisposition = $"attachment; filename=\"{safe}\"";
-        var (ok, _) = await _fileService.DownloadAsync(Environment!, T(volume, container), target, Response.Body, HttpContext.RequestAborted);
-        return new EmptyResult();
+        var (ok, error) = await _fileService.DownloadAsync(Environment!, T(volume, container), target, Response.Body, HttpContext.RequestAborted);
+        if (ok)
+        {
+            return new EmptyResult();
+        }
+
+        if (Response.HasStarted)
+        {
+            HttpContext.Abort(); // half a file must not look like a whole one
+            return new EmptyResult();
+        }
+
+        Response.Clear();
+        return Finish(false, string.IsNullOrEmpty(error) ? "File could not be read." : error, envId, volume, container, target.Contains('/') ? target[..target.LastIndexOf('/')] : null);
     }
 
     private async Task<(bool Ok, string Message)> Guard(long envId, Func<Task<(bool, string)>> action)

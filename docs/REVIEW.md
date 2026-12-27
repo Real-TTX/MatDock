@@ -463,11 +463,14 @@ command without a limit, so MatDock held 2 GB, kept a core busy moving them, and
   target. Pages, logs and "docker start" never share a connection with it. Through a bridge the header `X-MatDock-Transfer` asks the other MatDock for the same,
   and "no time limit" is sent as 24 hours (it was read as one second).
 - `SmbFile`: 60 seconds for an answer, then a new connection that goes on at the same place, six times over about three minutes. A volume that still broke gets one
-  more try at the end of the backup.
+  more try at the end of the backup. Before it goes on, the share says how long the file is: a NAS that crashed lost what it had only in memory, and writing on would
+  leave a hole in a backup that counts as good, so that volume starts over.
 - An app is stopped for 60 minutes at most (`MatDock__BackupMaxStopMinutes`, 0 = no limit); then it starts and the backup goes on, marked as not of one moment.
+  Its steps are closed at once (`BackupJournal.SettleAsideAsync`): a restart of MatDock does not start what somebody has stopped since.
 - "docker start" is not believed: containers are looked at for a few seconds and started again when they ended with an error (`ContainerQuiesce.StartAllAsync`).
   What does not come back is a failed run of its schedule, so it is notified, and stays with `BackupRecovery`, which starts apps before it removes archives and also takes
-  steps of the running process that nobody holds any more.
+  steps of the running process that nobody holds any more. It looks as well, 15 times at most for a container that ends after every start, and never starts anything
+  while a restore exchanges data on that host.
 - `StackBackup.Log` keeps the course of a backup: each volume with size and time, each error, how long the app was down (Backups, Details).
 
 **"database is locked" (December 2026).** Entries of the activity log and the result of a backup got lost with SQLite error 5. No transaction held a lock

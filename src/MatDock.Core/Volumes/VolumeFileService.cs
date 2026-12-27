@@ -207,7 +207,7 @@ public sealed partial class VolumeFileService
 
         if (await NoShellAsync(env, target, ct))
         {
-            return await CopyOutAsync(env, target, rel, folder: false, s => ContainerCopyFiles.ExtractFileAsync(s, output, null, ct), ct);
+            return await CopyOutAsync(env, target, rel, folder: false, s => ContainerCopyFiles.ExtractFileAsync(s, output, null, ct), ct, timeout: TransferTimeout);
         }
 
         try
@@ -216,12 +216,11 @@ public sealed partial class VolumeFileService
             using (client)
             {
                 using var cmd = client.CreateCommand(VolumeFileCommands.ReadAll(head, _options.HelperImage, target, rel));
-                // Downloads can be large; allow more time than a normal command and stream straight through.
-                var timeout = TimeSpan.FromSeconds(Math.Max(300, _options.SshTimeoutSeconds));
-                cmd.CommandTimeout = timeout;
+                // It takes as long as the browser does, which is what the host waits for.
+                cmd.CommandTimeout = TransferTimeout;
                 cmd.BufferOutput = false;
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(timeout);
+                cts.CancelAfter(TransferTimeout);
 
                 var async = cmd.BeginExecute();
                 await cmd.OutputStream.CopyToAsync(output, cts.Token);

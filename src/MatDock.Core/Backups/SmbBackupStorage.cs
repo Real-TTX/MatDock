@@ -20,6 +20,9 @@ public sealed class SmbBackupStorage : IBackupStorage
     private static readonly TimeSpan TransferTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>FILE_READ_ATTRIBUTES: the right to ask how long the file is.</summary>
+    private const AccessMask ReadAttributes = (AccessMask)0x80;
+
     private readonly SmbConnectionInfo _info;
 
     public SmbBackupStorage(SmbConnectionInfo info)
@@ -27,11 +30,15 @@ public sealed class SmbBackupStorage : IBackupStorage
         _info = info;
     }
 
+    /// <summary>Somebody waits for a page or a download: a share that is off is said soon.</summary>
+    private static readonly IReadOnlyList<TimeSpan> ReadFirst = [TimeSpan.FromSeconds(2)];
+
+    // On a thread of its own: connecting cannot be ended, but nobody has to wait for it (a file that opens too late closes itself).
     public Task<Stream> OpenWriteAsync(string fileName, CancellationToken cancellationToken = default)
-        => Task.FromResult<Stream>(new SmbWriteStream(new SmbFile(again => Open(fileName, write: true, again))));
+        => Task.Run<Stream>(() => new SmbWriteStream(new SmbFile(again => Open(fileName, write: true, again), ct: cancellationToken)), cancellationToken).WaitAsync(cancellationToken);
 
     public Task<Stream> OpenReadAsync(string fileName, CancellationToken cancellationToken = default)
-        => Task.FromResult<Stream>(new SmbReadStream(new SmbFile(again => Open(fileName, write: false, again))));
+        => Task.Run<Stream>(() => new SmbReadStream(new SmbFile(again => Open(fileName, write: false, again), first: ReadFirst, ct: cancellationToken)), cancellationToken).WaitAsync(cancellationToken);
 
     private SmbOpenFile Open(string fileName, bool write, bool again)
     {
@@ -46,7 +53,7 @@ public sealed class SmbBackupStorage : IBackupStorage
             // Shared for writing too: after a break the share may still hold the file open for the old connection.
             var path = BuildPath(_info.Directory, fileName);
             var status = session.FileStore.CreateFile(out var handle, out _, path,
-                (write ? AccessMask.GENERIC_WRITE : AccessMask.GENERIC_READ) | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Normal,
+                (write ? AccessMask.GENERIC_WRITE | ReadAttributes : AccessMask.GENERIC_READ) | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Normal,
                 ShareAccess.Read | ShareAccess.Write, write && !again ? CreateDisposition.FILE_OVERWRITE_IF : CreateDisposition.FILE_OPEN,
                 CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
             if (status != NTStatus.STATUS_SUCCESS)
@@ -54,7 +61,15 @@ public sealed class SmbBackupStorage : IBackupStorage
                 throw SmbFile.Failure(status, $"The file '{path}' could not be {(write && !again ? "created" : "opened")}: {SmbFile.Describe(status)}.");
             }
 
-            return new SmbOpenFile(session.FileStore, handle, ChunkSize(write ? session.Client.MaxWriteSize : session.Client.MaxReadSize), session, session.Client.Disconnect);
+            long? length = null;
+            if (write && again)
+            {
+                status = session.FileStore.GetFileInformation(out var file, handle, FileInformationClass.FileStandardInformation);
+                length = status == NTStatus.STATUS_SUCCESS && file is FileStandardInformation standard ? standard.EndOfFile
+                    : throw SmbFile.Failure(status, $"The share does not say how long '{path}' is: {SmbFile.Describe(status)}.");
+            }
+
+            return new SmbOpenFile(session.FileStore, handle, ChunkSize(write ? session.Client.MaxWriteSize : session.Client.MaxReadSize), session, session.Client.Disconnect, length);
         }
         catch
         {

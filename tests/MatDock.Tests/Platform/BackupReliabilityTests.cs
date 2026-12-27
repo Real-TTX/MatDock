@@ -407,8 +407,48 @@ public sealed class BackupReliabilityTests : IDisposable
         Assert.Contains("exit code 137", (await Bundles.GetBundleAsync(result.BackupId!.Value))!.Log);
         Assert.Equal(Web, Assert.Single(await Db.BackupSteps.ToListAsync()).Value);
 
-        Assert.Equal(0, await _scope.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
-        Assert.Equal(4, Count($"start '{Web}'"));
+        // It is tried on until it runs, not only started once more.
+        var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
+        Assert.Equal(1, await recovery.SettleAsync());
+        Assert.Equal(1, await recovery.SettleAsync());
+        Assert.Equal(5, Count($"start '{Web}'"));
+        States(_ => "running|0");
+        Assert.Equal(0, await recovery.SettleAsync());
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_container_that_ends_after_every_start_is_not_started_for_days()
+    {
+        States(_ => "exited|1");
+        Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
+        await Db.SaveChangesAsync();
+        var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
+
+        for (var i = 1; i < BackupRecovery.MaxQuits; i++)
+        {
+            Assert.Equal(1, await recovery.SettleAsync());
+        }
+
+        Assert.Equal(0, await recovery.SettleAsync());
+    }
+
+    [Fact]
+    public async Task Nothing_is_started_into_a_restore_that_runs()
+    {
+        States(_ => "running|0");
+        var journal = _scope.ServiceProvider.GetRequiredService<BackupJournal>();
+        var restore = await journal.OpenAsync(_envId, BackupStepKind.UndoRestore, "shop_db|x");
+        Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
+        await Db.SaveChangesAsync();
+        var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
+
+        Assert.Equal(1, await recovery.SettleAsync());
+        Assert.Equal(0, Count($"start '{Web}'"));
+
+        await journal.DoneAsync(restore);
+        Assert.Equal(0, await recovery.SettleAsync());
+        Assert.Equal(1, Count($"start '{Web}'"));
     }
 
     [Fact]
@@ -454,17 +494,44 @@ public sealed class BackupReliabilityTests : IDisposable
         Assert.Equal(["shop-web-1", "shop-db-1"], pause.Names);
 
         pause.LimitTo(TimeSpan.FromMilliseconds(50));
-        for (var i = 0; i < 200 && Count(" start ") < 2; i++)
+        for (var i = 0; i < 400 && await Db.BackupSteps.AsNoTracking().AnyAsync(); i++)
         {
             await Task.Delay(25);
         }
 
         Assert.NotNull(pause.EndedEarlyUtc);
-        Assert.Equal(2, await Db.BackupSteps.CountAsync()); // the backup still holds them
+        Assert.Empty(await Db.BackupSteps.AsNoTracking().ToListAsync()); // a MatDock that ends now must not start what was stopped on purpose since
         Assert.Null(await pause.StartAsync());
         Assert.Equal(2, Count(" start ")); // not a second time: somebody may have stopped one on purpose since
         Assert.Empty(await Db.BackupSteps.ToListAsync());
         Assert.NotNull(VolumeBackupService.EndedEarly(pause));
+    }
+
+    [Fact]
+    public async Task An_app_that_does_not_start_at_the_limit_is_the_recoverys_at_once()
+    {
+        States(id => id == Web ? "exited|1" : "running|0");
+        var journal = _scope.ServiceProvider.GetRequiredService<BackupJournal>();
+        var settings = _scope.ServiceProvider.GetRequiredService<EnvironmentService>().BuildSettings(_env);
+        var pause = await AppPause.StopAsync(journal, _app.Hosts, settings, "docker", _envId, "shop", ["shop_db"], null, 30, default);
+
+        pause.LimitTo(TimeSpan.FromMilliseconds(20));
+        for (var i = 0; i < 400 && await Db.BackupSteps.AsNoTracking().CountAsync() == 2; i++)
+        {
+            await Task.Delay(25);
+        }
+
+        var left = Assert.Single(await Db.BackupSteps.AsNoTracking().ToListAsync());
+        Assert.Equal(Web, left.Value);
+        Assert.True(BackupJournal.IsLeft(await Db.BackupSteps.AsNoTracking().SingleAsync(s => s.Id == left.Id)));
+        States(_ => "running|0");
+        using (var other = _app.Services.CreateScope())
+        {
+            Assert.Equal(0, await other.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+        }
+
+        Assert.Null(await pause.StartAsync()); // its steps are gone already, which is fine
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
     }
 
     [Fact]

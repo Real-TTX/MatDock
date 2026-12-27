@@ -90,7 +90,7 @@ public sealed partial class VolumeFileService
 
     /// <summary>Runs <c>docker cp</c> out of the container and hands its tar to <paramref name="consume"/> (false = no such file).</summary>
     private async Task<(bool Ok, string Error)> CopyOutAsync(DockerEnvironment env, FileTarget target, string rel, bool folder,
-        Func<Stream, Task<bool>> consume, CancellationToken ct, Func<bool>? stopEarly = null)
+        Func<Stream, Task<bool>> consume, CancellationToken ct, Func<bool>? stopEarly = null, TimeSpan? timeout = null)
     {
         try
         {
@@ -98,7 +98,7 @@ public sealed partial class VolumeFileService
             using (client)
             {
                 using var cmd = client.CreateCommand(ContainerCopyFiles.CopyOut(head, target.Name, VolumeFileCommands.TargetPath(target, rel), folder));
-                cmd.CommandTimeout = TimeSpan.FromSeconds(Math.Max(300, _options.SshTimeoutSeconds));
+                cmd.CommandTimeout = timeout ?? TimeSpan.FromSeconds(Math.Max(300, _options.SshTimeoutSeconds));
                 cmd.BufferOutput = false;
                 var running = cmd.BeginExecute();
                 bool found;

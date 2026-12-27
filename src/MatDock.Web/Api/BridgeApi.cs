@@ -141,7 +141,8 @@ public static class BridgeApi
             var buffer = new byte[32 * 1024];
             var stdout = cmd.OutputStream;
             int read;
-            while ((read = await stdout.ReadAsync(buffer, ct)) > 0)
+            // Not only told to end: the stream of SSH.NET waits for the next byte whatever the token says, for a quiet container until it writes again.
+            while ((read = await stdout.ReadAsync(buffer, ct).AsTask().WaitAsync(ct)) > 0)
             {
                 await BridgeProtocol.WriteFrameAsync(answer, BridgeProtocol.Frame.Stdout, buffer.AsMemory(0, read), ct);
             }
