@@ -67,6 +67,7 @@ public sealed class VolumeRestorer(
 
         var staged = new List<Staged>();
         AppPause? pause = null;
+        IDisposable? exchange = null;
         var replaced = false;
         try
         {
@@ -111,6 +112,7 @@ public sealed class VolumeRestorer(
             ct.ThrowIfCancellationRequested();
 
             // 2. The app still, then old and new change places. From here on it goes through or back, never half.
+            exchange = BackupJournal.Exchange(environment.Id);
             if (plan.StopApp)
             {
                 plan.Log?.Invoke("==> Stopping the app");
@@ -130,7 +132,7 @@ public sealed class VolumeRestorer(
             foreach (var item in inPlace)
             {
                 replaced = true;
-                await using var source = await storage.OpenReadAsync(item.FileName, CancellationToken.None);
+                await using var source = await storage.OpenReadPatientlyAsync(item.FileName);
                 using var meter = new TarMeter();
                 await ImportAsync(client, VolumeCommands.Import(item.Volume, Image, head, clearFirst: plan.Overwrite), source, item, meter, CancellationToken.None);
             }
@@ -167,6 +169,10 @@ public sealed class VolumeRestorer(
                 _ => $"Error: {Innermost(ex).Message}",
             };
             return new RestoreOutcome(false, $"{reason} {await GoBackAsync(environment, staged, pause, replaced)}");
+        }
+        finally
+        {
+            exchange?.Dispose();
         }
     }
 

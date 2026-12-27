@@ -470,7 +470,7 @@ command without a limit, so MatDock held 2 GB, kept a core busy moving them, and
 - "docker start" is not believed: containers are looked at for a few seconds and started again when they ended with an error (`ContainerQuiesce.StartAllAsync`).
   What does not come back is a failed run of its schedule, so it is notified, and stays with `BackupRecovery`, which starts apps before it removes archives and also takes
   steps of the running process that nobody holds any more. It looks as well, 15 times at most for a container that ends after every start, and never starts anything
-  while a restore exchanges data on that host.
+  while a restore exchanges data on that host (`BackupJournal.Exchange`).
 - `StackBackup.Log` keeps the course of a backup: each volume with size and time, each error, how long the app was down (Backups, Details).
 
 **"database is locked" (December 2026).** Entries of the activity log and the result of a backup got lost with SQLite error 5. No transaction held a lock

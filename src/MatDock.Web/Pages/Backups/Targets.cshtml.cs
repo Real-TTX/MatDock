@@ -75,9 +75,16 @@ public class TargetsModel : PageModel
             await using var source = await _targetService.OpenArchiveAsync(storageTarget, safe, HttpContext.RequestAborted);
             await source.CopyToAsync(Response.Body, HttpContext.RequestAborted);
         }
-        catch
+        catch (Exception ex)
         {
-            // headers may already be sent; nothing more we can do but end the response.
+            if (Response.HasStarted || HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                HttpContext.Abort(); // half an archive must not look like a whole one
+                return new EmptyResult();
+            }
+
+            Response.Clear();
+            return new ContentResult { StatusCode = StatusCodes.Status502BadGateway, ContentType = "text/plain; charset=utf-8", Content = $"The archive could not be read: {ex.Message}" };
         }
 
         return new EmptyResult();

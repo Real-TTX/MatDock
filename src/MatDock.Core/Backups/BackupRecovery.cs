@@ -181,14 +181,17 @@ public sealed class BackupRecovery(
                 }
             }
 
-            // A restore that runs right now exchanges data on this host: nothing starts into the middle of it.
-            var own = undo.Select(s => s.Id).ToList();
-            if (whole && containers.Count > 0
-                && !await db.BackupSteps.AsNoTracking().AnyAsync(s => s.EnvironmentId == environmentId && s.Kind == BackupStepKind.UndoRestore && !own.Contains(s.Id), ct))
+            if (whole)
             {
                 var begun = new List<BackupStep>();
                 foreach (var step in containers)
                 {
+                    if (BackupJournal.Exchanging(environmentId))
+                    {
+                        Tell(step, "a restore exchanges data on this host right now");
+                        continue;
+                    }
+
                     var (started, gone, error) = ContainerQuiesce.StartOne(client, head, step.Value);
                     if (started)
                     {
@@ -204,7 +207,7 @@ public sealed class BackupRecovery(
                     }
                 }
 
-                var quit = await ContainerQuiesce.QuitAsync(client, head, begun.Select(s => s.Value).ToList());
+                var quit = await ContainerQuiesce.QuitAsync(client, head, begun.Select(s => s.Value).Distinct().ToList());
                 foreach (var step in begun)
                 {
                     if (!quit.TryGetValue(step.Value, out var exit))
@@ -217,6 +220,7 @@ public sealed class BackupRecovery(
                         // It does start: what ends it is its own trouble, or somebody who wants it to be off.
                         logger.LogWarning("The container {Container} on env {Env} was stopped for a backup and ended again {Count} times after its start (exit code {Exit}): start it by hand.",
                             step.Value, environmentId, MaxQuits, exit);
+                        BackupJournal.GivenUp[step.Id] = $"it stopped again with exit code {exit}";
                         settled.Add(step);
                     }
                     else

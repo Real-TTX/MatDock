@@ -40,6 +40,9 @@ public sealed class SmbBackupStorage : IBackupStorage
     public Task<Stream> OpenReadAsync(string fileName, CancellationToken cancellationToken = default)
         => Task.Run<Stream>(() => new SmbReadStream(new SmbFile(again => Open(fileName, write: false, again), first: ReadFirst, ct: cancellationToken)), cancellationToken).WaitAsync(cancellationToken);
 
+    public Task<Stream> OpenReadPatientlyAsync(string fileName)
+        => Task.Run<Stream>(() => new SmbReadStream(new SmbFile(again => Open(fileName, write: false, again))));
+
     private SmbOpenFile Open(string fileName, bool write, bool again)
     {
         var session = SmbSession.Open(_info, TransferTimeout);

@@ -19,6 +19,33 @@ public sealed class BackupJournal(MatDockDbContext db, IServiceScopeFactory scop
     /// <remarks>Not one that was written down just now: whoever did it may not have it in hand yet.</remarks>
     public static bool IsLeft(BackupStep step) => step.RunId != Run || (!Held.ContainsKey(step.Id) && DateTime.UtcNow - step.CreateDate > TimeSpan.FromMinutes(1));
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> Exchanges = new();
+
+    /// <summary>A restore exchanges data on this host until this is disposed: the recovery starts nothing there meanwhile.</summary>
+    public static IDisposable Exchange(long environmentId)
+    {
+        Exchanges.AddOrUpdate(environmentId, 1, (_, n) => n + 1);
+        return new Exchanged(environmentId);
+    }
+
+    public static bool Exchanging(long environmentId) => Exchanges.TryGetValue(environmentId, out var n) && n > 0;
+
+    private sealed class Exchanged(long environmentId) : IDisposable
+    {
+        private int _over;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _over, 1) == 0)
+            {
+                Exchanges.AddOrUpdate(environmentId, 0, (_, n) => n - 1);
+            }
+        }
+    }
+
+    /// <summary>What the recovery gave up while its backup still ran, by the id of the step: the backup says it at its end.</summary>
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> GivenUp = new();
+
     /// <summary>These are settled together with something else (<see cref="Close"/>), and that is saved.</summary>
     public static void Release(params IReadOnlyCollection<BackupStep> steps)
     {
@@ -102,6 +129,22 @@ public sealed class BackupJournal(MatDockDbContext db, IServiceScopeFactory scop
         catch (Exception ex)
         {
             logger.LogWarning(ex, "The steps of a running backup could not be written down; its end settles them.");
+        }
+    }
+
+    /// <summary>Which of these steps are still there, asked beside the running backup; all of them when that cannot be said.</summary>
+    public async Task<IReadOnlySet<long>> StillOpenAsync(IReadOnlyCollection<BackupStep> steps)
+    {
+        var ids = steps.Select(s => s.Id).ToHashSet();
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<MatDockDbContext>().BackupSteps.Where(s => ids.Contains(s.Id)).Select(s => s.Id).ToListAsync()).ToHashSet();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "The steps of a backup could not be read.");
+            return ids;
         }
     }
 

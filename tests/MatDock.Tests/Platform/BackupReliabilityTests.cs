@@ -421,13 +421,17 @@ public sealed class BackupReliabilityTests : IDisposable
     public async Task A_container_that_ends_after_every_start_is_not_started_for_days()
     {
         States(_ => "exited|1");
-        Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
+        for (var i = 0; i < 2; i++) // left by two backups after each other
+        {
+            Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
+        }
+
         await Db.SaveChangesAsync();
         var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
 
         for (var i = 1; i < BackupRecovery.MaxQuits; i++)
         {
-            Assert.Equal(1, await recovery.SettleAsync());
+            Assert.Equal(2, await recovery.SettleAsync());
         }
 
         Assert.Equal(0, await recovery.SettleAsync());
@@ -437,16 +441,16 @@ public sealed class BackupReliabilityTests : IDisposable
     public async Task Nothing_is_started_into_a_restore_that_runs()
     {
         States(_ => "running|0");
-        var journal = _scope.ServiceProvider.GetRequiredService<BackupJournal>();
-        var restore = await journal.OpenAsync(_envId, BackupStepKind.UndoRestore, "shop_db|x");
         Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
         await Db.SaveChangesAsync();
         var recovery = _scope.ServiceProvider.GetRequiredService<BackupRecovery>();
 
-        Assert.Equal(1, await recovery.SettleAsync());
-        Assert.Equal(0, Count($"start '{Web}'"));
+        using (BackupJournal.Exchange(_envId))
+        {
+            Assert.Equal(1, await recovery.SettleAsync());
+            Assert.Equal(0, Count($"start '{Web}'"));
+        }
 
-        await journal.DoneAsync(restore);
         Assert.Equal(0, await recovery.SettleAsync());
         Assert.Equal(1, Count($"start '{Web}'"));
     }
@@ -507,8 +511,10 @@ public sealed class BackupReliabilityTests : IDisposable
         Assert.NotNull(VolumeBackupService.EndedEarly(pause));
     }
 
-    [Fact]
-    public async Task An_app_that_does_not_start_at_the_limit_is_the_recoverys_at_once()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_app_that_does_not_start_at_the_limit_is_the_recoverys_at_once(bool forGood)
     {
         States(id => id == Web ? "exited|1" : "running|0");
         var journal = _scope.ServiceProvider.GetRequiredService<BackupJournal>();
@@ -524,14 +530,21 @@ public sealed class BackupReliabilityTests : IDisposable
         var left = Assert.Single(await Db.BackupSteps.AsNoTracking().ToListAsync());
         Assert.Equal(Web, left.Value);
         Assert.True(BackupJournal.IsLeft(await Db.BackupSteps.AsNoTracking().SingleAsync(s => s.Id == left.Id)));
-        States(_ => "running|0");
-        using (var other = _app.Services.CreateScope())
+        if (!forGood)
         {
-            Assert.Equal(0, await other.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+            States(_ => "running|0");
         }
 
-        Assert.Null(await pause.StartAsync()); // its steps are gone already, which is fine
-        Assert.Empty(await Db.BackupSteps.ToListAsync());
+        for (var (i, open) = (0, 1); open > 0 && i < BackupRecovery.MaxQuits; i++)
+        {
+            using var other = _app.Services.CreateScope();
+            open = await other.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync();
+        }
+
+        var starts = Count(" start ");
+        Assert.Equal(forGood ? "Could not be started again: shop-web-1 (it stopped again with exit code 1). Start them by hand." : null, await pause.StartAsync());
+        Assert.Equal(starts, Count(" start ")); // it is somebody's again: they may have stopped it on purpose
+        Assert.Empty(await Db.BackupSteps.AsNoTracking().ToListAsync());
     }
 
     [Fact]

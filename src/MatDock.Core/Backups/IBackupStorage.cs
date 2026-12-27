@@ -12,6 +12,11 @@ public interface IBackupStorage
 
     Task<Stream> OpenReadAsync(string fileName, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The same for data that has to come, because what it replaces is gone already: a target that is away for a moment is waited for, not said at once.
+    /// </summary>
+    Task<Stream> OpenReadPatientlyAsync(string fileName) => OpenReadAsync(fileName, CancellationToken.None);
+
     Task DeleteAsync(string fileName, CancellationToken cancellationToken = default);
 
     /// <summary>Lists the archive files present at this storage (best-effort; empty if not listable).</summary>

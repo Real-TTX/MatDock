@@ -224,7 +224,7 @@ public class FilesModel : PageModel
         IsError = !ok;
         return string.IsNullOrEmpty(container)
             ? Redirect($"/Volumes/Files?envId={envId}&volume={Uri.EscapeDataString(volume ?? string.Empty)}&path={Uri.EscapeDataString(path ?? string.Empty)}")
-            : Redirect($"/Containers/Files?envId={envId}&{ContainerQuery(container, Request.HasFormContentType ? Request.Form["containerName"].ToString() : null)}&path={Uri.EscapeDataString(path ?? string.Empty)}");
+            : Redirect($"/Containers/Files?envId={envId}&{ContainerQuery(container, (Request.HasFormContentType ? Request.Form["containerName"] : Request.Query["containerName"]).ToString())}&path={Uri.EscapeDataString(path ?? string.Empty)}");
     }
 
     private static FileTarget T(string? volume, string? container)

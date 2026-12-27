@@ -147,12 +147,34 @@ public sealed class AppPause
         {
             var all = Enumerable.Reverse(_stopped).ToList();
             _stopped.Clear();
-            var failed = await ContainerQuiesce.StartAllAsync(_hosts, _settings, _head, all.Select(s => s.Container.Id).Where(id => !_early.Contains(id)).ToList());
+            var due = all.Where(s => !_early.Contains(s.Container.Id)).ToList();
+            var givenUp = new List<string>();
+            if (EndedEarlyUtc is not null && due.Count > 0)
+            {
+                // The recovery had these since the limit: what it settled is not started once more, somebody may have stopped it on purpose since.
+                var open = await _journal.StillOpenAsync(due.Select(s => s.Step).ToList());
+                foreach (var (container, step) in due.Where(s => !open.Contains(s.Step.Id)))
+                {
+                    if (BackupJournal.GivenUp.TryRemove(step.Id, out var why))
+                    {
+                        givenUp.Add(ContainerQuiesce.Named(container.Name, why));
+                    }
+                }
+
+                due.RemoveAll(s => !open.Contains(s.Step.Id));
+            }
+
+            var failed = await ContainerQuiesce.StartAllAsync(_hosts, _settings, _head, due.Select(s => s.Container.Id).ToList());
             await _journal.DoneAsync(all.Where(s => !failed.ContainsKey(s.Container.Id)).Select(s => s.Step).ToList());
             var left = all.Where(s => failed.ContainsKey(s.Container.Id)).ToList();
             await _journal.LeaveAsync(left.Select(l => l.Step).ToList());
-            return left.Count == 0 ? null
-                : $"Could not be started again yet: {string.Join(", ", left.Select(l => ContainerQuiesce.Named(l.Container.Name, failed[l.Container.Id])))}. MatDock keeps trying.";
+            string?[] problems =
+            [
+                left.Count == 0 ? null
+                    : $"Could not be started again yet: {string.Join(", ", left.Select(l => ContainerQuiesce.Named(l.Container.Name, failed[l.Container.Id])))}. MatDock keeps trying.",
+                givenUp.Count == 0 ? null : $"Could not be started again: {string.Join(", ", givenUp)}. Start them by hand.",
+            ];
+            return problems.All(p => p is null) ? null : string.Join(" ", problems.Where(p => p is not null));
         }
         finally
         {
