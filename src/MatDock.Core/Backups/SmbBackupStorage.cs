@@ -51,7 +51,7 @@ public sealed class SmbBackupStorage : IBackupStorage
                 CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
             if (status != NTStatus.STATUS_SUCCESS)
             {
-                throw new IOException($"The file '{path}' could not be {(write && !again ? "created" : "opened")}: {SmbFile.Describe(status)}.");
+                throw SmbFile.Failure(status, $"The file '{path}' could not be {(write && !again ? "created" : "opened")}: {SmbFile.Describe(status)}.");
             }
 
             return new SmbOpenFile(session.FileStore, handle, ChunkSize(write ? session.Client.MaxWriteSize : session.Client.MaxReadSize), session, session.Client.Disconnect);
@@ -160,7 +160,7 @@ internal sealed class SmbSession : IDisposable
         if (login != NTStatus.STATUS_SUCCESS)
         {
             client.Disconnect();
-            throw new IOException($"SMB login failed ({login}).");
+            throw SmbFile.Failure(login, $"SMB login failed ({login}).");
         }
 
         var fileStore = client.TreeConnect(info.Share, out var status);
@@ -168,7 +168,7 @@ internal sealed class SmbSession : IDisposable
         {
             client.Logoff();
             client.Disconnect();
-            throw new IOException($"SMB share '{info.Share}' not reachable ({status}).");
+            throw SmbFile.Failure(status, $"SMB share '{info.Share}' not reachable ({status}).");
         }
 
         return new SmbSession { Client = client, FileStore = fileStore };

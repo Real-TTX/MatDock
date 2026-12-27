@@ -20,14 +20,22 @@ internal sealed record SmbOpenFile(ISMBFileStore Store, object Handle, int Chunk
 /// </summary>
 /// <param name="open">Opens the file; the argument is true when it is opened again and must keep what is in it.</param>
 /// <param name="waits">How long to wait before each new connection; after the last one the transfer fails. Any step that works starts over.</param>
-internal sealed class SmbFile(Func<bool, SmbOpenFile> open, IReadOnlyList<TimeSpan>? waits = null) : IDisposable
+internal sealed class SmbFile : IDisposable
 {
     /// <summary>About three minutes, plus the time each try waits for its answer.</summary>
     public static readonly IReadOnlyList<TimeSpan> Waits = [.. new[] { 1, 5, 15, 30, 60, 60 }.Select(s => TimeSpan.FromSeconds(s))];
 
-    private readonly IReadOnlyList<TimeSpan> _waits = waits ?? Waits;
+    private readonly Func<bool, SmbOpenFile> _open;
+    private readonly IReadOnlyList<TimeSpan> _waits;
     private readonly CancellationTokenSource _closed = new();
-    private SmbOpenFile? _file = open(false);
+    private SmbOpenFile? _file;
+    private bool _again;
+
+    public SmbFile(Func<bool, SmbOpenFile> open, IReadOnlyList<TimeSpan>? waits = null)
+    {
+        (_open, _waits) = (open, waits ?? Waits);
+        Run("The file could not be opened at the share", (_, _) => NTStatus.STATUS_SUCCESS);
+    }
 
     /// <summary>The most a step may move at once.</summary>
     public int Chunk => _file?.Chunk ?? 65536;
@@ -41,7 +49,8 @@ internal sealed class SmbFile(Func<bool, SmbOpenFile> open, IReadOnlyList<TimeSp
             try
             {
                 ObjectDisposedException.ThrowIf(_closed.IsCancellationRequested, this);
-                _file ??= open(true);
+                _file ??= _open(_again);
+                _again = true;
                 var status = step(_file.Store, _file.Handle);
                 if (status is NTStatus.STATUS_SUCCESS or NTStatus.STATUS_END_OF_FILE)
                 {
@@ -72,8 +81,12 @@ internal sealed class SmbFile(Func<bool, SmbOpenFile> open, IReadOnlyList<TimeSp
     }
 
     /// <summary>What another try would not change.</summary>
-    private static bool IsFinal(NTStatus status) => status is NTStatus.STATUS_DISK_FULL or NTStatus.STATUS_ACCESS_DENIED or NTStatus.STATUS_MEDIA_WRITE_PROTECTED
-        or NTStatus.STATUS_OBJECT_NAME_NOT_FOUND or NTStatus.STATUS_OBJECT_PATH_NOT_FOUND;
+    public static bool IsFinal(NTStatus status) => status is NTStatus.STATUS_DISK_FULL or NTStatus.STATUS_ACCESS_DENIED or NTStatus.STATUS_MEDIA_WRITE_PROTECTED
+        or NTStatus.STATUS_OBJECT_NAME_NOT_FOUND or NTStatus.STATUS_OBJECT_PATH_NOT_FOUND
+        or NTStatus.STATUS_LOGON_FAILURE or NTStatus.STATUS_BAD_NETWORK_NAME;
+
+    /// <summary>The error of a step before the file is open: one that would come again is not tried again.</summary>
+    public static IOException Failure(NTStatus status, string message) => IsFinal(status) ? new SmbRefusedException(message) : new IOException(message);
 
     public static string Describe(NTStatus status) => status switch
     {

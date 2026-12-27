@@ -333,7 +333,7 @@ public sealed class VolumeBackupService
 
     /// <summary>Said when the app was started before its backup was through, or null.</summary>
     public static string? EndedEarly(AppPause? pause) => pause?.EndedEarlyUtc is { } ended
-        ? $"The app was started again after {Math.Round((ended - pause.StoppedUtc).TotalMinutes)} minutes while the backup still ran: the data may not be of one moment."
+        ? $"The app was started again after {BackupLog.Span(ended - pause.StoppedUtc)} while the backup still ran: the data may not be of one moment."
         : null;
 
     /// <summary>Why nothing can be written to a target now, or null: asked before an app is stopped for its backup.</summary>

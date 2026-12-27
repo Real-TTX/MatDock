@@ -136,6 +136,23 @@ public sealed class TransferTests
     }
 
     [Fact]
+    public void A_share_that_is_away_when_the_file_is_opened_gets_time_too_but_a_wrong_password_does_not()
+    {
+        var share = new Share { Away = new Queue<Exception>([new IOException("no answer"), new IOException("no answer")]) };
+        using (var file = new SmbWriteStream(new SmbFile(share.Open, AtOnce)))
+        {
+            file.Write([1, 2], 0, 2);
+        }
+
+        Assert.Equal([1, 2], share.Content.ToArray());
+        Assert.Equal([false, false, false], share.Opened); // it was never there: nothing to keep
+
+        var refused = new Share { Away = new Queue<Exception>([SmbFile.Failure(NTStatus.STATUS_LOGON_FAILURE, "SMB login failed.")]) };
+        Assert.Equal("SMB login failed.", Assert.ThrowsAny<IOException>(() => new SmbFile(refused.Open, AtOnce)).Message);
+        Assert.Single(refused.Opened);
+    }
+
+    [Fact]
     public void A_full_share_is_not_asked_again()
     {
         var share = new Share { Trouble = new Queue<object>([NTStatus.STATUS_DISK_FULL]) };
@@ -151,10 +168,16 @@ public sealed class TransferTests
         public List<bool> Opened { get; } = [];
         public int Dropped { get; private set; }
         public Queue<object> Trouble { get; set; } = new();
+        public Queue<Exception> Away { get; set; } = new();
 
         public SmbOpenFile Open(bool again)
         {
             Opened.Add(again);
+            if (Away.TryDequeue(out var away))
+            {
+                throw away;
+            }
+
             return new SmbOpenFile(this, this, 64, this, () => Dropped++);
         }
 
