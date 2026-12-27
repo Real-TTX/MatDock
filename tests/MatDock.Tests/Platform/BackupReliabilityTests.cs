@@ -438,6 +438,34 @@ public sealed class BackupReliabilityTests : IDisposable
     }
 
     [Fact]
+    public async Task A_restore_that_failed_while_the_recovery_was_on_its_way_goes_back_before_the_app_starts()
+    {
+        Db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow });
+        await Db.SaveChangesAsync();
+        var left = false;
+        _more = c =>
+        {
+            if (!left && c.Contains("version", StringComparison.Ordinal))
+            {
+                left = true;
+                _app.Db(db =>
+                {
+                    db.BackupSteps.Add(new BackupStep { EnvironmentId = _envId, Kind = BackupStepKind.UndoRestore, Value = "shop_db|0123456789ab", CreateDate = DateTime.UtcNow });
+                    return db.SaveChanges();
+                });
+            }
+
+            return c.Contains("{{.State.Status}}", StringComparison.Ordinal) ? $"{Web}00|running|0" : null;
+        };
+
+        Assert.Equal(1, await _scope.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+        Assert.True(left);
+        Assert.Equal(0, Count($"start '{Web}'"));
+        Assert.Equal(0, await _scope.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+        Assert.Equal(1, Count($"start '{Web}'"));
+    }
+
+    [Fact]
     public async Task Nothing_is_started_into_a_restore_that_runs()
     {
         States(_ => "running|0");

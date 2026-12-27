@@ -186,13 +186,19 @@ public sealed class BackupRecovery(
                 var begun = new List<BackupStep>();
                 foreach (var step in containers)
                 {
-                    if (BackupJournal.Exchanging(environmentId))
+                    bool started, gone;
+                    string? error;
+                    lock (BackupJournal.StartGate(environmentId))
                     {
-                        Tell(step, "a restore exchanges data on this host right now");
-                        continue;
+                        if (BackupJournal.Exchanging(environmentId) || HasNewUndo(environmentId, undo))
+                        {
+                            Tell(step, "a restore exchanges data on this host right now");
+                            continue;
+                        }
+
+                        (started, gone, error) = ContainerQuiesce.StartOne(client, head, step.Value);
                     }
 
-                    var (started, gone, error) = ContainerQuiesce.StartOne(client, head, step.Value);
                     if (started)
                     {
                         begun.Add(step);
@@ -237,6 +243,13 @@ public sealed class BackupRecovery(
         }
 
         return settled;
+    }
+
+    /// <summary>A restore gave its way back to the recovery since this pass began: first that, then the apps.</summary>
+    private bool HasNewUndo(long environmentId, List<BackupStep> known)
+    {
+        var ids = known.Select(s => s.Id).ToList();
+        return db.BackupSteps.AsNoTracking().Any(s => s.EnvironmentId == environmentId && s.Kind == BackupStepKind.UndoRestore && s.RunId != BackupJournal.Run && !ids.Contains(s.Id));
     }
 
     /// <summary>An app that does not come back is in the log, once an hour and not at every try.</summary>

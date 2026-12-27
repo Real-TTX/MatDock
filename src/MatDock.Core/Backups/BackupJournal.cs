@@ -22,11 +22,21 @@ public sealed class BackupJournal(MatDockDbContext db, IServiceScopeFactory scop
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> Exchanges = new();
 
     /// <summary>A restore exchanges data on this host until this is disposed: the recovery starts nothing there meanwhile.</summary>
+    /// <remarks>Waits for a start of the recovery that is under way: the restore then finds that container running and stops it.</remarks>
     public static IDisposable Exchange(long environmentId)
     {
-        Exchanges.AddOrUpdate(environmentId, 1, (_, n) => n + 1);
+        lock (StartGate(environmentId))
+        {
+            Exchanges.AddOrUpdate(environmentId, 1, (_, n) => n + 1);
+        }
+
         return new Exchanged(environmentId);
     }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, object> Gates = new();
+
+    /// <summary>Held by the recovery while it asks <see cref="Exchanging"/> and starts a container.</summary>
+    internal static object StartGate(long environmentId) => Gates.GetOrAdd(environmentId, _ => new object());
 
     public static bool Exchanging(long environmentId) => Exchanges.TryGetValue(environmentId, out var n) && n > 0;
 
