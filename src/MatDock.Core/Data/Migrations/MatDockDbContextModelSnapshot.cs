@@ -1271,6 +1271,9 @@ namespace MatDock.Core.Data.Migrations
                     b.Property<int>("Kind")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("Log")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("ManifestFileName")
                         .HasMaxLength(300)
                         .HasColumnType("TEXT");

@@ -1,0 +1,61 @@
+@page
+@using MatDock.Core.Entities
+@model MatDock.Web.Pages.Backups.DetailsModel
+@{
+    var b = Model.Backup;
+    ViewData["Title"] = $"Backup of {b.StackName}";
+    ViewData["Crumb"] = b.StackName;
+    ViewData["Width"] = "narrow";
+    ViewData["Crumbs"] = new List<(string Text, string? Url)> { ("Backups", "/Backups") };
+    var state = b.Status switch
+    {
+        StackBackupStatus.Succeeded => StatusView.Result(true),
+        StackBackupStatus.Failed => StatusView.Result(false),
+        _ => new StatusView("Running", StatusView.Busy),
+    };
+}
+
+<div class="mat-card">
+    <div class="mat-card__body mat-stack">
+        <dl class="mat-kv">
+            <dt>Status</dt><dd><status-pill of="@state" /></dd>
+            <dt>Environment</dt><dd>@b.EnvironmentName</dd>
+            <dt>Target</dt><dd>@(b.BackupTargetName ?? "Local")</dd>
+            <dt>Started</dt><dd>@b.CreateDate.ToUserStamp(seconds: true)</dd>
+            @if (Model.Took is { } took) { <dt>Duration</dt><dd>@took</dd> }
+            <dt>Volumes</dt><dd>@b.VolumeCount</dd>
+            <dt>Size</dt><dd>@Ui.Size(b.SizeBytes)</dd>
+            <dt>App stopped meanwhile</dt><dd>@(b.Consistent ? "Yes" : "No, or not all the time")</dd>
+            @if (!string.IsNullOrEmpty(b.Note)) { <dt>Note</dt><dd>@b.Note</dd> }
+        </dl>
+        @if (Model.Lines.Count > 0)
+        {
+            <div class="mat-table-wrap">
+                <table class="mat-table">
+                    <thead><tr><th>Time</th><th>Step</th></tr></thead>
+                    <tbody>
+                        @foreach (var line in Model.Lines)
+                        {
+                            <tr><td class="mat-nowrap" data-label="Time">@line.Utc.ToUserStamp(seconds: true)</td><td class="mat-table__primary mat-text-break" data-label="Step">@line.Text</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(b.Message))
+        {
+            <p class="mat-text-break">@b.Message</p>
+        }
+        <mat-form-buttons>
+            @if (Model.CanRestore)
+            {
+                <a href="/Backups/Restore?bundle=@b.Id" class="mat-btn mat-btn--primary"><icon name="restore" /><span>Restore</span></a>
+            }
+            @if (Model.Running)
+            {
+                <a href="/Backups/Details?id=@b.Id" class="mat-btn mat-btn--secondary"><icon name="refresh" /><span>Refresh</span></a>
+            }
+            <a href="/Backups" class="mat-btn mat-btn--ghost"><icon name="back" /><span>Back</span></a>
+        </mat-form-buttons>
+    </div>
+</div>

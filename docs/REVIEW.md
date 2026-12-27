@@ -455,6 +455,21 @@ the backup *running*, and a target that was down was reported as *Volumes backed
 Tested with real containers: the counters an app writes into two volumes are equal in one backup, a changed byte and a cut archive change nothing, a volume that
 refuses the exchange brings both back, MatDock killed in a backup and in a restore.
 
+**Backups to a slow or shaky target (December 2026).** A NAS that did not answer for five seconds failed the volume, the app stayed stopped for as long as the
+transfer took, and meanwhile stack pages and logs of that host took 4 to 5 seconds. Measured in a lab with a target of 1 MB/s: SSH.NET buffers the output of a
+command without a limit, so MatDock held 2 GB, kept a core busy moving them, and every page waited on the same connection. Now:
+
+- `IHostSessionFactory.CreateForTransfer`: large data gets an SSH connection of its own and a pipe with a limit (`TransferPipe`, 8 MB), so the host waits for the
+  target. Pages, logs and "docker start" never share a connection with it. Through a bridge the header `X-MatDock-Transfer` asks the other MatDock for the same,
+  and "no time limit" is sent as 24 hours (it was read as one second).
+- `SmbFile`: 60 seconds for an answer, then a new connection that goes on at the same place, six times over about three minutes. A volume that still broke gets one
+  more try at the end of the backup.
+- An app is stopped for 60 minutes at most (`MatDock__BackupMaxStopMinutes`, 0 = no limit); then it starts and the backup goes on, marked as not of one moment.
+- "docker start" is not believed: containers are looked at for a few seconds and started again when they ended with an error (`ContainerQuiesce.StartAllAsync`).
+  What does not come back is a failed run of its schedule, so it is notified, and stays with `BackupRecovery`, which starts apps before it removes archives and also takes
+  steps of the running process that nobody holds any more.
+- `StackBackup.Log` keeps the course of a backup: each volume with size and time, each error, how long the app was down (Backups, Details).
+
 **"database is locked" (December 2026).** Entries of the activity log and the result of a backup got lost with SQLite error 5. No transaction held a lock
 for long: MatDock opens none of its own. EF Core writes a single row as one `INSERT … RETURNING`, whose commit comes with the last step of the statement,
 and Microsoft.Data.Sqlite repeats only the first step. In the old journal mode a commit needs every reader gone, so any page, chart or self-backup reading

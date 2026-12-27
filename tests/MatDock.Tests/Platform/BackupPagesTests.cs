@@ -77,6 +77,28 @@ public sealed class BackupPagesTests : IDisposable
     }
 
     [Fact]
+    public async Task The_details_of_a_backup_show_its_course_and_an_older_one_its_message()
+    {
+        var (withLog, without) = _site.Db(db =>
+        {
+            var failed = new StackBackup { EnvironmentId = _envId, EnvironmentName = "pages-host", StackName = "maps", Status = StackBackupStatus.Failed, Message = "short",
+                Log = "2026-12-27T03:30:00Z Stopped maps-db-1 (2 s).\n2026-12-27T03:31:00Z tiles: failed after 60 s. <the share did not answer in time>\n" };
+            var old = new StackBackup { EnvironmentId = _envId, EnvironmentName = "pages-host", StackName = "maps", Status = StackBackupStatus.Failed, Message = "only this" };
+            db.StackBackups.AddRange(failed, old);
+            db.SaveChanges();
+            return (failed.Id, old.Id);
+        });
+        var browser = await AdminAsync();
+
+        Assert.Contains($"/Backups/Details?id={withLog}", await TextAsync(browser, "/Backups"));
+        var html = await TextAsync(browser, $"/Backups/Details?id={withLog}");
+        Assert.Contains("Stopped maps-db-1 (2 s).", html);
+        Assert.Contains("&lt;the share did not answer in time&gt;", html);
+        Assert.Contains("only this", await TextAsync(browser, $"/Backups/Details?id={without}"));
+        Assert.Equal(HttpStatusCode.NotFound, (await browser.GetAsync("/Backups/Details?id=999999")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_volume_is_downloaded_as_it_is_stored()
     {
         Seed(_envId, "pages-host", "shop_db.tar");

@@ -433,6 +433,12 @@ public sealed class BundleBackupAction : IScheduleAction
                     {
                         failures.Add($"{name}: {result.Message}");
                     }
+
+                    // A good backup, but the app is down: that has to be told like a failure.
+                    if (result is { Ok: true, AppDown: { } down })
+                    {
+                        failures.Add($"{name}: {down}");
+                    }
                 }
             }
 
@@ -455,6 +461,11 @@ public sealed class BundleBackupAction : IScheduleAction
                 else
                 {
                     failures.Add($"{volume}: {result.Message}");
+                }
+
+                if (result is { Success: true, AppDown: { } down })
+                {
+                    failures.Add($"{volume}: {down}");
                 }
             }
         }

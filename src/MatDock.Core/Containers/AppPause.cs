@@ -16,10 +16,16 @@ public sealed class AppPause
     private readonly SshConnectionSettings _settings;
     private readonly string _head;
     private readonly List<(DockerContainer Container, BackupStep Step)> _stopped = [];
+    private readonly HashSet<string> _early = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _over = new();
+    private readonly SemaphoreSlim _starting = new(1, 1);
     private int _failed;
 
     private AppPause(BackupJournal journal, IHostSessionFactory hosts, SshConnectionSettings settings, string head)
         => (_journal, _hosts, _settings, _head) = (journal, hosts, settings, head);
+
+    /// <summary>The containers that were stopped.</summary>
+    public IReadOnlyList<string> Names { get; private set; } = [];
 
     /// <summary>MatDock itself is one of them; it keeps running.</summary>
     public bool SelfKept { get; private set; }
@@ -54,6 +60,7 @@ public sealed class AppPause
         var others = running.Where(c => self is null || !self.Is(c.Id)).ToList();
         var steps = await journal.OpenAsync(environmentId, BackupStepKind.StartContainer, others.Select(c => c.Id));
         pause._stopped.AddRange(others.Zip(steps));
+        pause.Names = others.Select(c => c.Name).ToList();
         foreach (var container in others)
         {
             if (ct.IsCancellationRequested)
@@ -77,51 +84,84 @@ public sealed class AppPause
         return pause;
     }
 
-    /// <summary>Starts everything again that was stopped. Never throws; the names of those that did not start (the recovery keeps trying) come back as a warning.</summary>
+    /// <summary>
+    /// The app is down for this long at most: after that it starts again, whatever the backup still does. Counted from the first stop; zero = no limit.
+    /// Not for a restore, whose data must not be used half.
+    /// </summary>
+    public void LimitTo(TimeSpan limit)
+    {
+        if (limit > TimeSpan.Zero && _stopped.Count > 0)
+        {
+            _ = StartEarlyAsync(limit - (DateTime.UtcNow - StoppedUtc));
+        }
+    }
+
+    /// <summary>When the limit started the app while the backup still ran; from then on its data may have changed.</summary>
+    public DateTime? EndedEarlyUtc { get; private set; }
+
+    public DateTime StoppedUtc { get; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// The journal stays as it is until <see cref="StartAsync"/> (it belongs to the backup, which runs at the same time): a MatDock that ends in between starts
+    /// containers that run already, which does nothing.
+    /// </summary>
+    private async Task StartEarlyAsync(TimeSpan wait)
+    {
+        try
+        {
+            await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, _over.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        await _starting.WaitAsync();
+        try
+        {
+            if (!_over.IsCancellationRequested)
+            {
+                EndedEarlyUtc = DateTime.UtcNow;
+                var ids = Enumerable.Reverse(_stopped).Select(s => s.Container.Id).ToList();
+                var failed = await ContainerQuiesce.StartAllAsync(_hosts, _settings, _head, ids);
+                _early.UnionWith(ids.Where(id => !failed.ContainsKey(id)));
+            }
+        }
+        finally
+        {
+            _starting.Release();
+        }
+    }
+
+    /// <summary>
+    /// Starts everything again that was stopped and looks whether it stays up. Never throws; the names of those that do not run (the recovery keeps trying)
+    /// come back as a warning.
+    /// </summary>
     public async Task<string?> StartAsync()
     {
-        var left = Enumerable.Reverse(_stopped).ToList();
-        _stopped.Clear();
-        for (var attempt = 0; left.Count > 0 && attempt < 3; attempt++)
+        _over.Cancel();
+        await _starting.WaitAsync();
+        try
         {
-            if (attempt > 0)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2 * attempt));
-            }
-
-            try
-            {
-                // A session of its own: the one of a long backup may be gone by now.
-                using var client = _hosts.Create(_settings);
-                await client.ConnectAsync(CancellationToken.None);
-                foreach (var item in left.ToList())
-                {
-                    var (started, gone) = ContainerQuiesce.StartOne(client, _head, item.Container.Id);
-                    if (started || gone)
-                    {
-                        left.Remove(item);
-                        await _journal.DoneAsync(item.Step);
-                    }
-                }
-            }
-            catch (Exception)
-            {
-                // Tried again, in the end by the recovery.
-            }
+            var all = Enumerable.Reverse(_stopped).ToList();
+            _stopped.Clear();
+            var failed = await ContainerQuiesce.StartAllAsync(_hosts, _settings, _head, all.Select(s => s.Container.Id).Where(id => !_early.Contains(id)).ToList());
+            await _journal.DoneAsync(all.Where(s => !failed.ContainsKey(s.Container.Id)).Select(s => s.Step).ToList());
+            var left = all.Where(s => failed.ContainsKey(s.Container.Id)).ToList();
+            await _journal.LeaveAsync(left.Select(l => l.Step).ToList());
+            return left.Count == 0 ? null
+                : $"Could not be started again yet: {string.Join(", ", left.Select(l => ContainerQuiesce.Named(l.Container.Name, failed[l.Container.Id])))}. MatDock keeps trying.";
         }
-
-        if (left.Count == 0)
+        finally
         {
-            return null;
+            _starting.Release();
         }
-
-        await _journal.LeaveAsync(left.Select(l => l.Step).ToList());
-        return $"Could not be started again yet: {string.Join(", ", left.Select(l => l.Container.Name))}. MatDock keeps trying.";
     }
 
     /// <summary>Not to be started now (their data is not whole yet): the recovery does it.</summary>
     public async Task LeaveAsync()
     {
+        _over.Cancel();
         await _journal.LeaveAsync(_stopped.Select(s => s.Step).ToList());
         _stopped.Clear();
     }
@@ -129,6 +169,7 @@ public sealed class AppPause
     /// <summary>The containers were made again by a deploy (or stay stopped on purpose): nothing is started.</summary>
     public async Task LetGoAsync()
     {
+        _over.Cancel();
         await _journal.DoneAsync(_stopped.Select(s => s.Step).ToList());
         _stopped.Clear();
     }

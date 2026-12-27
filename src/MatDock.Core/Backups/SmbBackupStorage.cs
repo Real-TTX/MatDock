@@ -14,6 +14,12 @@ public sealed record SmbConnectionInfo(string Host, string Share, string? Direct
 /// </summary>
 public sealed class SmbBackupStorage : IBackupStorage
 {
+    /// <summary>
+    /// How long the share may take for one answer. The five seconds of SMBLibrary end a backup whenever a NAS wakes a disk or writes its cache down.
+    /// </summary>
+    private static readonly TimeSpan TransferTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(20);
+
     private readonly SmbConnectionInfo _info;
 
     public SmbBackupStorage(SmbConnectionInfo info)
@@ -22,46 +28,33 @@ public sealed class SmbBackupStorage : IBackupStorage
     }
 
     public Task<Stream> OpenWriteAsync(string fileName, CancellationToken cancellationToken = default)
-    {
-        var session = SmbSession.Open(_info);
-        try
-        {
-            session.EnsureDirectory(_info.Directory);
-            var path = BuildPath(_info.Directory, fileName);
-            var status = session.FileStore.CreateFile(out var handle, out _, path,
-                AccessMask.GENERIC_WRITE | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Normal,
-                ShareAccess.Read, CreateDisposition.FILE_OVERWRITE_IF,
-                CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
-            if (status != NTStatus.STATUS_SUCCESS)
-            {
-                throw new IOException($"SMB: file '{path}' could not be created ({status}).");
-            }
-
-            return Task.FromResult<Stream>(new SmbWriteStream(session, handle, ChunkSize(session.Client.MaxWriteSize)));
-        }
-        catch
-        {
-            session.Dispose();
-            throw;
-        }
-    }
+        => Task.FromResult<Stream>(new SmbWriteStream(new SmbFile(again => Open(fileName, write: true, again))));
 
     public Task<Stream> OpenReadAsync(string fileName, CancellationToken cancellationToken = default)
+        => Task.FromResult<Stream>(new SmbReadStream(new SmbFile(again => Open(fileName, write: false, again))));
+
+    private SmbOpenFile Open(string fileName, bool write, bool again)
     {
-        var session = SmbSession.Open(_info);
+        var session = SmbSession.Open(_info, TransferTimeout);
         try
         {
+            if (write && !again)
+            {
+                session.EnsureDirectory(_info.Directory);
+            }
+
+            // Shared for writing too: after a break the share may still hold the file open for the old connection.
             var path = BuildPath(_info.Directory, fileName);
             var status = session.FileStore.CreateFile(out var handle, out _, path,
-                AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Normal,
-                ShareAccess.Read, CreateDisposition.FILE_OPEN,
+                (write ? AccessMask.GENERIC_WRITE : AccessMask.GENERIC_READ) | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Normal,
+                ShareAccess.Read | ShareAccess.Write, write && !again ? CreateDisposition.FILE_OVERWRITE_IF : CreateDisposition.FILE_OPEN,
                 CreateOptions.FILE_NON_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
             if (status != NTStatus.STATUS_SUCCESS)
             {
-                throw new IOException($"SMB: file '{path}' could not be opened ({status}).");
+                throw new IOException($"The file '{path}' could not be {(write && !again ? "created" : "opened")}: {SmbFile.Describe(status)}.");
             }
 
-            return Task.FromResult<Stream>(new SmbReadStream(session, handle, ChunkSize(session.Client.MaxReadSize)));
+            return new SmbOpenFile(session.FileStore, handle, ChunkSize(write ? session.Client.MaxWriteSize : session.Client.MaxReadSize), session, session.Client.Disconnect);
         }
         catch
         {
@@ -72,14 +65,19 @@ public sealed class SmbBackupStorage : IBackupStorage
 
     public Task DeleteAsync(string fileName, CancellationToken cancellationToken = default)
     {
-        using var session = SmbSession.Open(_info);
+        using var session = SmbSession.Open(_info, AnswerTimeout);
         var path = BuildPath(_info.Directory, fileName);
         var status = session.FileStore.CreateFile(out var handle, out _, path,
-            AccessMask.DELETE, SMBLibrary.FileAttributes.Normal, ShareAccess.Read,
+            AccessMask.DELETE, SMBLibrary.FileAttributes.Normal, ShareAccess.Read | ShareAccess.Write | ShareAccess.Delete,
             CreateDisposition.FILE_OPEN, CreateOptions.FILE_DELETE_ON_CLOSE, null);
         if (status == NTStatus.STATUS_SUCCESS)
         {
             session.FileStore.CloseFile(handle); // FILE_DELETE_ON_CLOSE removes it
+        }
+        else if (status is not (NTStatus.STATUS_OBJECT_NAME_NOT_FOUND or NTStatus.STATUS_OBJECT_PATH_NOT_FOUND))
+        {
+            // Said, so that a half archive is not taken for removed: the recovery tries again.
+            throw new IOException($"The file '{path}' could not be removed: {SmbFile.Describe(status)}.");
         }
 
         return Task.CompletedTask;
@@ -89,7 +87,7 @@ public sealed class SmbBackupStorage : IBackupStorage
     {
         try
         {
-            using var session = SmbSession.Open(_info);
+            using var session = SmbSession.Open(_info, AnswerTimeout);
             var dir = (_info.Directory ?? string.Empty).Replace('/', '\\').Trim('\\');
             var status = session.FileStore.CreateFile(out var handle, out _, dir,
                 AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, SMBLibrary.FileAttributes.Directory,
@@ -126,7 +124,7 @@ public sealed class SmbBackupStorage : IBackupStorage
 
     public Task TestAsync(CancellationToken cancellationToken = default)
     {
-        using var session = SmbSession.Open(_info);
+        using var session = SmbSession.Open(_info, AnswerTimeout);
         session.EnsureDirectory(_info.Directory);
         return Task.CompletedTask;
     }
@@ -149,9 +147,9 @@ internal sealed class SmbSession : IDisposable
     public required SMB2Client Client { get; init; }
     public required ISMBFileStore FileStore { get; init; }
 
-    public static SmbSession Open(SmbConnectionInfo info)
+    public static SmbSession Open(SmbConnectionInfo info, TimeSpan answer)
     {
-        var client = new SMB2Client();
+        var client = new SMB2Client((int)answer.TotalMilliseconds);
         var address = ResolveHost(info.Host);
         if (!client.Connect(address, SMBTransportType.DirectTCPTransport))
         {
@@ -218,138 +216,5 @@ internal sealed class SmbSession : IDisposable
         try { FileStore.Disconnect(); } catch { /* best effort */ }
         try { Client.Logoff(); } catch { /* best effort */ }
         try { Client.Disconnect(); } catch { /* best effort */ }
-    }
-}
-
-/// <summary>Write-only stream over an SMB file handle.</summary>
-internal sealed class SmbWriteStream : Stream
-{
-    private readonly SmbSession _session;
-    private readonly object _handle;
-    private readonly int _chunk;
-    private long _offset;
-
-    public SmbWriteStream(SmbSession session, object handle, int chunk)
-    {
-        _session = session;
-        _handle = handle;
-        _chunk = chunk;
-    }
-
-    public override bool CanWrite => true;
-    public override bool CanRead => false;
-    public override bool CanSeek => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => _offset; set => throw new NotSupportedException(); }
-
-    public override void Write(byte[] buffer, int offset, int count)
-    {
-        var done = 0;
-        while (done < count)
-        {
-            var size = Math.Min(count - done, _chunk);
-            var slice = new byte[size];
-            Array.Copy(buffer, offset + done, slice, 0, size);
-            var status = _session.FileStore.WriteFile(out var written, _handle, _offset, slice);
-            if (status != NTStatus.STATUS_SUCCESS)
-            {
-                throw new IOException($"SMB WriteFile failed ({status}).");
-            }
-            if (written <= 0)
-            {
-                throw new IOException("SMB WriteFile wrote 0 bytes.");
-            }
-
-            _offset += written;
-            done += written;
-        }
-    }
-
-    public override void Flush() { }
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            try { _session.FileStore.CloseFile(_handle); } catch { /* best effort */ }
-            _session.Dispose();
-        }
-
-        base.Dispose(disposing);
-    }
-}
-
-/// <summary>Read-only stream over an SMB file handle.</summary>
-internal sealed class SmbReadStream : Stream
-{
-    private readonly SmbSession _session;
-    private readonly object _handle;
-    private readonly int _chunk;
-    private long _offset;
-    private byte[] _leftover = Array.Empty<byte>();
-    private int _leftoverPos;
-
-    public SmbReadStream(SmbSession session, object handle, int chunk)
-    {
-        _session = session;
-        _handle = handle;
-        _chunk = chunk;
-    }
-
-    public override bool CanRead => true;
-    public override bool CanWrite => false;
-    public override bool CanSeek => false;
-    public override long Length => throw new NotSupportedException();
-    public override long Position { get => _offset; set => throw new NotSupportedException(); }
-
-    public override int Read(byte[] buffer, int offset, int count)
-    {
-        if (_leftoverPos < _leftover.Length)
-        {
-            var n = Math.Min(count, _leftover.Length - _leftoverPos);
-            Array.Copy(_leftover, _leftoverPos, buffer, offset, n);
-            _leftoverPos += n;
-            return n;
-        }
-
-        var status = _session.FileStore.ReadFile(out var data, _handle, _offset, _chunk);
-        if (status == NTStatus.STATUS_END_OF_FILE || data is null || data.Length == 0)
-        {
-            return 0;
-        }
-        if (status != NTStatus.STATUS_SUCCESS)
-        {
-            throw new IOException($"SMB ReadFile failed ({status}).");
-        }
-
-        _offset += data.Length;
-        var copied = Math.Min(count, data.Length);
-        Array.Copy(data, 0, buffer, offset, copied);
-        if (copied < data.Length)
-        {
-            _leftover = data;
-            _leftoverPos = copied;
-        }
-
-        return copied;
-    }
-
-    public override void Flush() { }
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-        {
-            try { _session.FileStore.CloseFile(_handle); } catch { /* best effort */ }
-            _session.Dispose();
-        }
-
-        base.Dispose(disposing);
     }
 }

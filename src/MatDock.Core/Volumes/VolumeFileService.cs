@@ -212,7 +212,7 @@ public sealed partial class VolumeFileService
 
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(VolumeFileCommands.ReadAll(head, _options.HelperImage, target, rel));
@@ -256,7 +256,7 @@ public sealed partial class VolumeFileService
 
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(VolumeFileCommands.Write(head, _options.HelperImage, target, rel));
@@ -415,11 +415,11 @@ public sealed partial class VolumeFileService
         }
     }
 
-    private async Task<(string Head, IHostSession Client)> ConnectAsync(DockerEnvironment env, CancellationToken ct)
+    private async Task<(string Head, IHostSession Client)> ConnectAsync(DockerEnvironment env, CancellationToken ct, bool transfer = false)
     {
         var settings = _environmentService.BuildSettings(env);
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
-        var client = _hostSessionFactory.Create(settings);
+        var client = transfer ? _hostSessionFactory.CreateForTransfer(settings) : _hostSessionFactory.Create(settings);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, settings.TimeoutSeconds)));
         await client.ConnectAsync(cts.Token);

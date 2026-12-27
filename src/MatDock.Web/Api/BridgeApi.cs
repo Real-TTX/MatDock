@@ -103,7 +103,7 @@ public static class BridgeApi
         }
 
         var seconds = int.TryParse(http.Request.Headers[BridgeProtocol.TimeoutHeader], NumberStyles.None, CultureInfo.InvariantCulture, out var s) ? s : 600;
-        var timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 1, 24 * 3600));
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 1, BridgeProtocol.MaxTimeoutSeconds));
 
         http.Response.ContentType = "application/octet-stream";
         http.Response.Headers.CacheControl = "no-store";
@@ -112,7 +112,8 @@ public static class BridgeApi
 
         try
         {
-            using var session = hosts.Create(environments.BuildSettings(env));
+            var settings = environments.BuildSettings(env);
+            using var session = http.Request.Headers.ContainsKey(BridgeProtocol.TransferHeader) ? hosts.CreateForTransfer(settings) : hosts.Create(settings);
             await session.ConnectAsync(ct);
             using var cmd = session.CreateCommand(command);
             cmd.CommandTimeout = timeout;

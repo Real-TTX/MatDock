@@ -34,6 +34,16 @@ public static class BridgeProtocol
     /// <summary>How long the command may take, in seconds (the other side ends it then).</summary>
     public const string TimeoutHeader = "X-MatDock-Timeout";
 
+    /// <summary>Set for large data: the other MatDock takes a connection of its own for it (<see cref="IHostSessionFactory.CreateForTransfer"/>).</summary>
+    public const string TransferHeader = "X-MatDock-Transfer";
+
+    /// <summary>The longest a command through a bridge may take (seconds).</summary>
+    public const int MaxTimeoutSeconds = 24 * 3600;
+
+    /// <summary>What <see cref="TimeoutHeader"/> says; no limit (a backup, as long as data moves) is the longest there is, never one second.</summary>
+    public static int TimeoutSeconds(TimeSpan timeout)
+        => timeout <= TimeSpan.Zero ? MaxTimeoutSeconds : (int)Math.Clamp(timeout.TotalSeconds, 1, MaxTimeoutSeconds);
+
     /// <summary>How many bridges the request has passed already: a chain of more than <see cref="MaxHops"/> is refused (and a loop with it).</summary>
     public const string HopsHeader = "X-MatDock-Hops";
 
@@ -280,12 +290,12 @@ public static class BridgeHttp
 }
 
 /// <summary>A session through a bridge: nothing to open, every command is one request.</summary>
-internal sealed class BridgeHostSession(SshConnectionSettings settings) : IHostSession
+internal sealed class BridgeHostSession(SshConnectionSettings settings, bool transfer = false) : IHostSession
 {
     public Task ConnectAsync(CancellationToken ct)
         => BridgeProtocol.Problem(settings.Host) is { } problem ? Task.FromException(new IOException(problem)) : Task.CompletedTask;
 
-    public IHostCommand CreateCommand(string command) => new BridgeHostCommand(settings, command);
+    public IHostCommand CreateCommand(string command) => new BridgeHostCommand(settings, command, transfer);
 
     public void Dispose()
     {
@@ -296,7 +306,7 @@ internal sealed class BridgeHostSession(SshConnectionSettings settings) : IHostS
 /// One command through a bridge. Like a local command: <see cref="BeginExecute"/> sends it, <see cref="CreateInputStream"/> is its stdin (closed = the end
 /// of the body), <see cref="OutputStream"/> its stdout as it comes. Without stdin the body ends when the output is read or the command awaited.
 /// </summary>
-internal sealed class BridgeHostCommand(SshConnectionSettings settings, string command) : IHostCommand
+internal sealed class BridgeHostCommand(SshConnectionSettings settings, string command, bool transfer = false) : IHostCommand
 {
     private readonly Pipe _stdin = new();
     private readonly MemoryStream _buffered = new();
@@ -391,7 +401,12 @@ internal sealed class BridgeHostCommand(SshConnectionSettings settings, string c
         {
             using var request = BridgeHttp.Request(HttpMethod.Post, BridgeHttp.Address(settings, BridgeProtocol.ExecPath), settings);
             request.Headers.TryAddWithoutValidation(BridgeProtocol.TimeoutHeader,
-                ((int)Math.Max(1, CommandTimeout.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                BridgeProtocol.TimeoutSeconds(CommandTimeout).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (transfer)
+            {
+                request.Headers.TryAddWithoutValidation(BridgeProtocol.TransferHeader, "1");
+            }
+
             request.Content = new CommandContent(command, _stdin.Reader);
             using var response = await BridgeHttp.Client(settings.HostKeyFingerprint).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)

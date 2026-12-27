@@ -151,7 +151,7 @@ public sealed class ImageService
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
         try
         {
-            using var session = await ConnectAsync(settings, ct);
+            using var session = await ConnectAsync(settings, ct, transfer: true);
             using var cmd = session.CreateCommand(ImageCommands.Save(reference, head));
             var timeout = TimeSpan.FromSeconds(Math.Max(300, _options.MigrationTimeoutSeconds));
             cmd.CommandTimeout = timeout;
@@ -179,7 +179,7 @@ public sealed class ImageService
         var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
         try
         {
-            using var session = await ConnectAsync(settings, ct);
+            using var session = await ConnectAsync(settings, ct, transfer: true);
             using var cmd = session.CreateCommand(ImageCommands.Load(head));
             cmd.CommandTimeout = TimeSpan.FromSeconds(Math.Max(300, _options.MigrationTimeoutSeconds));
             // The input stream only after BeginExecute opened the channel.
@@ -200,9 +200,9 @@ public sealed class ImageService
         }
     }
 
-    private async Task<IHostSession> ConnectAsync(Ssh.SshConnectionSettings settings, CancellationToken ct)
+    private async Task<IHostSession> ConnectAsync(Ssh.SshConnectionSettings settings, CancellationToken ct, bool transfer = false)
     {
-        var session = _sessions.Create(settings);
+        var session = transfer ? _sessions.CreateForTransfer(settings) : _sessions.Create(settings);
         using var connect = CancellationTokenSource.CreateLinkedTokenSource(ct);
         connect.CancelAfter(TimeSpan.FromSeconds(Math.Max(5, settings.TimeoutSeconds)));
         await session.ConnectAsync(connect.Token);

@@ -175,6 +175,7 @@ public sealed class VolumeBackupService
             var settings = _environmentService.BuildSettings(environment);
             var head = VolumeCommands.DockerHead(settings.UseSudo, settings.DockerHost);
 
+            // Given back before the transfer, which takes hours and a connection of its own.
             using var client = _hostSessionFactory.Create(settings);
             await client.ConnectAsync(ct);
 
@@ -204,7 +205,10 @@ public sealed class VolumeBackupService
 
                 pause = await AppPause.StopAsync(_journal, _hostSessionFactory, settings, head, environment.Id, project: null, [volumeName],
                     _self is null ? null : await _self.TargetAsync(environment.Id, settings, ct), _options.SshTimeoutSeconds, ct);
+                pause.LimitTo(StopLimit);
             }
+
+            client.Dispose();
 
             // Named, so a transfer that is aborted (a stall, target error) can remove it: closing the SSH channel does not stop the
             // container, and a helper left running keeps the volume (often a share) open.
@@ -215,7 +219,9 @@ public sealed class VolumeBackupService
             var exportEnded = false;
             try
             {
-                using var exportCmd = client.CreateCommand(VolumeCommands.Export(volumeName, _options.HelperImage, head, helper));
+                using var transfer = _hostSessionFactory.CreateForTransfer(settings);
+                await transfer.ConnectAsync(ct);
+                using var exportCmd = transfer.CreateCommand(VolumeCommands.Export(volumeName, _options.HelperImage, head, helper));
                 exportCmd.CommandTimeout = Timeout.InfiniteTimeSpan; // as long as data moves (stall)
                 exportCmd.BufferOutput = false; // stream the tar stdout live instead of buffering it in memory
                 var async = exportCmd.BeginExecute();
@@ -236,17 +242,14 @@ public sealed class VolumeBackupService
             }
             finally
             {
-                if (!exportEnded)
-                {
-                    RemoveHelper(client, head, helper, volumeName);
-                }
-
-                await _journal.DoneAsync(helperStep);
+                // One that is not gone yet is left to the recovery.
+                await (exportEnded || await RemoveHelperAsync(settings, head, helper, volumeName) ? _journal.DoneAsync(helperStep) : _journal.LeaveAsync(helperStep));
             }
 
             // Always restart whatever we stopped, as soon as the data is read.
             var problem = pause?.Problem is { } p ? p + " - snapshot may be inconsistent." : null;
             var notStarted = pause is null ? null : await pause.StartAsync();
+            problem ??= EndedEarly(pause);
             pause = null;
 
             var backup = new VolumeBackup
@@ -268,6 +271,7 @@ public sealed class VolumeBackupService
             try
             {
                 await _db.SaveChangesAsync(ct);
+                BackupJournal.Release(archive);
             }
             catch
             {
@@ -278,17 +282,22 @@ public sealed class VolumeBackupService
             }
 
             var warning = string.Join(" ", new[] { problem, notStarted }.Where(w => w is not null));
-            return BackupResult.Ok(meter.Length, backup.Id, warning.Length == 0 ? null : warning, fileName, backup.Sha256);
+            return BackupResult.Ok(meter.Length, backup.Id, warning.Length == 0 ? null : warning, fileName, backup.Sha256, notStarted);
         }
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "Backup of {Volume} on env {Env} failed.", volumeName, environment.Id);
+            // The app first: cleaning up at a target that does not answer takes its time.
+            var notStarted = pause is null ? null : await pause.StartAsync();
+            pause = null;
             if (archive is not null)
             {
                 await (await TryDeleteAsync(storage, fileName) ? _journal.DoneAsync(archive) : _journal.LeaveAsync(archive));
             }
 
-            return BackupResult.Fail(ex is OperationCanceledException ? "The backup was stopped." : $"Error: {Innermost(ex).Message}");
+            var stopped = ex is OperationCanceledException && ct.IsCancellationRequested;
+            var message = stopped ? "The backup was stopped." : $"Error: {Innermost(ex).Message}";
+            return new BackupResult { Message = notStarted is null ? message : $"{message} ⚠ {notStarted}", AppDown = notStarted, Broken = !stopped };
         }
         finally
         {
@@ -318,6 +327,14 @@ public sealed class VolumeBackupService
         return own.Count == 0 ? null : await AppPause.StopAsync(_journal, _hostSessionFactory, settings, head, environment.Id, project, own,
             _self is null ? null : await _self.TargetAsync(environment.Id, settings, ct), _options.SshTimeoutSeconds, ct);
     }
+
+    /// <summary>How long a backup may keep an app down (<see cref="MatDockOptions.BackupMaxStopMinutes"/>).</summary>
+    public TimeSpan StopLimit => TimeSpan.FromMinutes(Math.Max(0, _options.BackupMaxStopMinutes));
+
+    /// <summary>Said when the app was started before its backup was through, or null.</summary>
+    public static string? EndedEarly(AppPause? pause) => pause?.EndedEarlyUtc is { } ended
+        ? $"The app was started again after {Math.Round((ended - pause.StoppedUtc).TotalMinutes)} minutes while the backup still ran: the data may not be of one moment."
+        : null;
 
     /// <summary>Why nothing can be written to a target now, or null: asked before an app is stopped for its backup.</summary>
     public async Task<string?> TargetProblemAsync(BackupTarget? target, CancellationToken ct = default)
@@ -413,16 +430,20 @@ public sealed class VolumeBackupService
         return (cmd.ExitStatus ?? -1, stdout ?? string.Empty, cmd.Error ?? string.Empty);
     }
 
-    /// <summary>Best effort: stops and removes the export helper of an aborted backup so it does not keep running on the host.</summary>
-    private void RemoveHelper(IHostSession client, string head, string helper, string volumeName)
+    /// <summary>Stops and removes the export helper of an aborted backup so it does not keep running on the host; false when the host did not take it.</summary>
+    private async Task<bool> RemoveHelperAsync(SshConnectionSettings settings, string head, string helper, string volumeName)
     {
         try
         {
+            using var client = _hostSessionFactory.Create(settings);
+            await client.ConnectAsync(CancellationToken.None);
             RunCommand(client, VolumeCommands.RemoveHelper(helper, head));
+            return true;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not remove the backup helper {Helper} of volume {Volume}; it may still be running on the host.", helper, volumeName);
+            return false;
         }
     }
 

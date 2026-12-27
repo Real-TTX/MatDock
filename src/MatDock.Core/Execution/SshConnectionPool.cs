@@ -46,6 +46,14 @@ public sealed class SshConnectionPool : IDisposable
     public IHostSession Create(SshConnectionSettings settings)
         => settings.HostKeyFingerprint is null ? new SshHostSession(_factory.Create(settings)) : new PooledSession(this, Key(settings), settings);
 
+    /// <summary>A session on a connection nobody else uses, for large data (<see cref="IHostSessionFactory.CreateForTransfer"/>).</summary>
+    public IHostSession CreateOwn(SshConnectionSettings settings)
+    {
+        var client = _factory.Create(settings);
+        client.KeepAliveInterval = TimeSpan.FromSeconds(30);
+        return new SshHostSession(client, transfer: true);
+    }
+
     /// <summary>The connection a pool entry stands for: the endpoint, the user, the secrets (hashed: changed credentials open a new one), the host key.</summary>
     internal static string Key(SshConnectionSettings s)
         => string.Join('|', s.Host, s.Port, s.Username, s.AuthType, s.HostKeyFingerprint,

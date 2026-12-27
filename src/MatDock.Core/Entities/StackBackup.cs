@@ -42,6 +42,9 @@ public class StackBackup : AuditableEntity
     /// <summary>Summary of the run (or the error of a failed one).</summary>
     public string? Message { get; set; }
 
+    /// <summary>What happened, step by step: a line each, its UTC time (ISO 8601), a space and the text (<see cref="Backups.BackupLog"/>).</summary>
+    public string? Log { get; set; }
+
     /// <summary>The ScheduledTask (BundleBackup action) that created this backup; retention only prunes its own bundles.</summary>
     public long? ScheduledTaskId { get; set; }
 }

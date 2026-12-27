@@ -1,4 +1,5 @@
 using MatDock.Core.Execution;
+using MatDock.Core.Ssh;
 
 namespace MatDock.Core.Containers;
 
@@ -105,12 +106,113 @@ public static class ContainerQuiesce
     public static bool Stop(IHostSession client, string dockerHead, string id)
         => Run(client, ContainerCommands.Action(dockerHead, ContainerAction.Stop, id), StopTimeoutSeconds).ExitStatus == 0;
 
-    /// <summary>Starts one container: whether it runs again, and whether it is gone (removed or made again since: nothing left to start). Never throws.</summary>
-    public static (bool Started, bool Gone) StartOne(IHostSession client, string dockerHead, string id)
+    /// <summary>
+    /// Starts one container: whether Docker started it, whether it is gone (removed or made again since: nothing left to start), and what Docker said when
+    /// neither. Never throws.
+    /// </summary>
+    public static (bool Started, bool Gone, string? Error) StartOne(IHostSession client, string dockerHead, string id)
     {
         var result = Run(client, ContainerCommands.Action(dockerHead, ContainerAction.Start, id), 120);
-        return (result.ExitStatus == 0, result.StdErr.Contains("No such container", StringComparison.OrdinalIgnoreCase));
+        var error = result.StdErr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+        return (result.ExitStatus == 0, result.StdErr.Contains("No such container", StringComparison.OrdinalIgnoreCase),
+            result.ExitStatus == 0 ? null : string.IsNullOrEmpty(error) ? "Docker did not answer" : error.TrimEnd('.'));
     }
+
+    /// <summary>How often a container is started before it is left to the recovery, and how long one is watched after its start.</summary>
+    private const int StartTries = 3;
+    private const int Looks = 3;
+    internal static TimeSpan BetweenLooks { get; set; } = TimeSpan.FromSeconds(3);
+    internal static TimeSpan BetweenTries { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Starts containers in this order and looks whether they stay up: "docker start" is content with one that ends a second later because its database was not
+    /// there yet. Tries again, each time on a new session (the one of a long backup may be gone). Returns the ids that do not run and why; one that is gone
+    /// is none of them. Never throws.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, string>> StartAllAsync(IHostSessionFactory hosts, SshConnectionSettings settings, string dockerHead, IReadOnlyList<string> ids)
+    {
+        var left = ids.Where(ContainerCommands.IsValidId).ToDictionary(id => id, _ => "Docker did not answer", StringComparer.Ordinal);
+        for (var attempt = 0; left.Count > 0 && attempt < StartTries; attempt++)
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(BetweenTries * attempt);
+            }
+
+            try
+            {
+                using var client = hosts.Create(settings);
+                await client.ConnectAsync(CancellationToken.None);
+                var begun = new List<string>();
+                foreach (var id in ids.Where(left.ContainsKey))
+                {
+                    var (started, gone, error) = StartOne(client, dockerHead, id);
+                    if (started)
+                    {
+                        begun.Add(id);
+                    }
+
+                    if (started || gone)
+                    {
+                        left.Remove(id);
+                    }
+                    else
+                    {
+                        left[id] = error!;
+                    }
+                }
+
+                foreach (var (id, exit) in await QuitAsync(client, dockerHead, begun))
+                {
+                    left[id] = $"it stopped again with exit code {exit}";
+                }
+            }
+            catch (Exception ex)
+            {
+                foreach (var id in left.Keys.ToList())
+                {
+                    left[id] = ex.Message.TrimEnd('.');
+                }
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>Those that ended with an error soon after their start. One that Docker keeps restarting is its restart policy's business, one that ended well did its job.</summary>
+    private static async Task<IReadOnlyDictionary<string, string>> QuitAsync(IHostSession client, string dockerHead, IReadOnlyList<string> ids)
+    {
+        var quit = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var look = 0; ids.Count > 0 && look < Looks; look++)
+        {
+            if (look > 0)
+            {
+                await Task.Delay(BetweenLooks);
+            }
+
+            var states = Run(client, ContainerCommands.States(dockerHead, ids), 60).StdOut
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l => l.Split('|')).Where(f => f.Length == 3).ToList();
+            if (states.Count == 0)
+            {
+                break; // Docker does not say: started is all that is known
+            }
+
+            quit = ids.Select(id => (Id: id, State: states.FirstOrDefault(f => f[0].StartsWith(id, StringComparison.Ordinal))))
+                .Where(c => c.State is not null && c.State[1] is "exited" or "dead" && c.State![2] != "0")
+                .ToDictionary(c => c.Id, c => c.State![2], StringComparer.Ordinal);
+        }
+
+        return quit;
+    }
+
+    /// <summary><see cref="StartAllAsync"/> as one sentence about those that do not run, or null.</summary>
+    public static async Task<string?> StartAgainAsync(IHostSessionFactory hosts, SshConnectionSettings settings, string dockerHead, IReadOnlyList<string> ids)
+    {
+        var failed = await StartAllAsync(hosts, settings, dockerHead, ids);
+        return failed.Count == 0 ? null : $"Could not be started again: {string.Join(", ", failed.Select(f => Named(f.Key, f.Value)))}. Start them by hand.";
+    }
+
+    internal static string Named(string container, string why) => $"{container} ({why})";
 
     /// <summary>
     /// Stops the running containers mounting <paramref name="volume"/>, except MatDock's own (<paramref name="keepRunning"/>, <see cref="SelfContainer.Id"/>):
@@ -146,18 +248,6 @@ public static class ContainerQuiesce
         }
 
         return new QuiesceResult(stopped, running.Count, ListFailed: false, selfKept);
-    }
-
-    /// <summary>Restarts the previously-stopped containers. Never throws.</summary>
-    public static void Start(IHostSession client, string dockerHead, IEnumerable<string> ids, int timeoutSeconds)
-    {
-        foreach (var id in ids)
-        {
-            if (ContainerCommands.IsValidId(id))
-            {
-                Run(client, ContainerCommands.Action(dockerHead, ContainerAction.Start, id), timeoutSeconds);
-            }
-        }
     }
 
     // Best-effort: an SSH/timeout failure must never propagate out of a quiesce step (it runs in finally

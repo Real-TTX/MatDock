@@ -13,7 +13,11 @@ namespace MatDock.Core.Backups;
 
 /// <summary>Outcome of a stack bundle backup: success, a summary and the id of its <see cref="StackBackup"/> record
 /// (null when the request was rejected before a record existed).</summary>
-public sealed record StackBackupResult(bool Ok, string Message, long? BackupId);
+public sealed record StackBackupResult(bool Ok, string Message, long? BackupId)
+{
+    /// <summary>What was stopped for the backup and does not run again yet, or null: to be said even when the backup is good.</summary>
+    public string? AppDown { get; init; }
+}
 
 /// <summary>A full stack/app backup manifest (stored as a .mdbundle.json file next to its volume archives).</summary>
 public sealed class BundleManifest
@@ -148,9 +152,10 @@ public sealed class BundleBackupService
 
         bool ok;
         string message;
+        string? appDown = null;
         try
         {
-            (ok, message) = await RunBundleAsync(record, env, projectName, target, stopContainers, ct);
+            (ok, message, appDown) = await RunBundleAsync(record, env, projectName, target, stopContainers, ct);
         }
         catch (Exception ex)
         {
@@ -160,6 +165,7 @@ public sealed class BundleBackupService
 
         record.Status = ok ? StackBackupStatus.Succeeded : StackBackupStatus.Failed;
         record.Message = Truncate(message, 1000);
+        BackupLog.Add(record, ok ? "Done." : $"Failed: {message}");
         try
         {
             // Persist the outcome even when the caller was cancelled meanwhile.
@@ -170,15 +176,29 @@ public sealed class BundleBackupService
             _logger.LogWarning(ex, "Saving the outcome of bundle {Id} failed.", record.Id);
         }
 
-        return new StackBackupResult(ok, message, record.Id);
+        return new StackBackupResult(ok, message, record.Id) { AppDown = appDown };
     }
 
-    private async Task<(bool Ok, string Message)> RunBundleAsync(StackBackup record, DockerEnvironment env, string projectName, BackupTarget? target, bool stopContainers, CancellationToken ct)
+    /// <summary>A line for the course of the backup, saved at once so that a running one can be watched. Never throws.</summary>
+    private async Task LogAsync(StackBackup record, string text)
+    {
+        BackupLog.Add(record, text);
+        try
+        {
+            await _db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "The course of bundle {Id} could not be saved.", record.Id);
+        }
+    }
+
+    private async Task<(bool Ok, string Message, string? AppDown)> RunBundleAsync(StackBackup record, DockerEnvironment env, string projectName, BackupTarget? target, bool stopContainers, CancellationToken ct)
     {
         var containers = await _containerService.ListByProjectAsync(env, projectName, ct);
         if (containers.Count == 0)
         {
-            return (false, "No containers found for this stack.");
+            return (false, "No containers found for this stack.", null);
         }
 
         var services = new List<BundleService>();
@@ -202,13 +222,13 @@ public sealed class BundleBackupService
 
         if (await _journal.BusyAsync(env.Id, volumeSet, ct) is { } busy)
         {
-            return (false, busy);
+            return (false, busy, null);
         }
 
         // Before anything is stopped or read: a target that does not answer costs the app nothing.
         if (await _volumeBackupService.TargetProblemAsync(target, ct) is { } unreachable)
         {
-            return (false, $"{unreachable} Nothing was backed up.");
+            return (false, $"{unreachable} Nothing was backed up.", null);
         }
 
         // Prefer the real stored compose (and .env) of a managed inline stack; otherwise reconstruct a best-effort one.
@@ -233,55 +253,89 @@ public sealed class BundleBackupService
         var volumes = new List<BundleVolume>();
         int ok = 0;
         var missing = new List<string>();
+        var again = new List<string>();
         var skipped = new List<string>();
         var warnings = new List<string>();
-        string? firstError = null;
+        var errors = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? appDown = null;
 
         // The app as a whole and once, not volume by volume: its database and its files are of the same moment.
         var pause = stopContainers ? await _volumeBackupService.PauseAsync(env, projectName, volumeSet, ct) : null;
         record.Consistent = stopContainers && (pause is null || pause.Complete);
         try
         {
+            if (pause is { Names.Count: > 0 })
+            {
+                pause.LimitTo(_volumeBackupService.StopLimit);
+                await LogAsync(record, $"Stopped {string.Join(", ", pause.Names)} ({BackupLog.Span(DateTime.UtcNow - pause.StoppedUtc)}).");
+            }
+
             if (pause?.Problem is { } problem)
             {
                 warnings.Add($"{problem}: the data may not be of one moment.");
+                await LogAsync(record, warnings[^1]);
             }
 
             foreach (var vol in volumeSet)
             {
                 ct.ThrowIfCancellationRequested();
-                var res = await _volumeBackupService.BackupAsync(env, vol, target, scheduleId: null, ct: ct, stopContainers: false,
-                    stackBackupId: record.Id, skipDataElsewhere: true);
-                if (res.Skipped)
+                await LogAsync(record, $"{vol}: started.");
+                if (await TakeAsync(vol))
                 {
-                    skipped.Add(vol);
+                    again.Add(vol);
                 }
-                else if (res.Success)
+            }
+
+            // Once more for those that broke on the way: a NAS that had a bad minute costs the night's backup nothing.
+            if (again.Count > 0)
+            {
+                if (await _volumeBackupService.TargetProblemAsync(target, ct) is { } gone)
                 {
-                    volumes.Add(new BundleVolume { Name = vol, File = res.FileName ?? string.Empty, SizeBytes = res.BytesTransferred, Sha256 = res.Sha256 });
-                    ok++;
+                    await LogAsync(record, $"{gone} No second try.");
                 }
                 else
                 {
-                    missing.Add(vol);
-                    firstError ??= $"{vol}: {res.Message}";
+                    foreach (var vol in again)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await LogAsync(record, $"{vol}: tried once more.");
+                        await TakeAsync(vol);
+                    }
                 }
             }
         }
         finally
         {
-            if (pause is not null && await pause.StartAsync() is { } notStarted)
+            if (pause is not null)
             {
-                warnings.Add(notStarted);
+                appDown = await pause.StartAsync();
+                if (VolumeBackupService.EndedEarly(pause) is { } early)
+                {
+                    record.Consistent = false;
+                    warnings.Add(early);
+                    await LogAsync(record, early);
+                }
+                else if (appDown is null && pause.Names.Count > 0)
+                {
+                    await LogAsync(record, $"Started the app again after {BackupLog.Span(DateTime.UtcNow - pause.StoppedUtc)}.");
+                }
+
+                if (appDown is not null)
+                {
+                    warnings.Add(appDown);
+                    await LogAsync(record, appDown);
+                }
             }
         }
 
         var warning = warnings.Count == 0 ? string.Empty : " ⚠ " + string.Join(" ", warnings);
+        missing.AddRange(volumeSet.Where(errors.ContainsKey));
+        var why = string.Join(" ", missing.GroupBy(v => errors[v]).Select(g => $"{string.Join(", ", g)}: {g.Key}"));
         record.VolumeCount = ok;
         record.SizeBytes = volumes.Sum(v => v.SizeBytes);
         if (ok == 0 && missing.Count > 0)
         {
-            return (false, $"Nothing was backed up. {firstError}{warning}");
+            return (false, $"Nothing was backed up. {why}{warning}", appDown);
         }
 
         var manifest = new BundleManifest
@@ -316,7 +370,7 @@ public sealed class BundleBackupService
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "Bundle manifest write for {Project} failed.", projectName);
-            return (false, $"The backup is not complete: {ok} volume(s) were written, then the target '{target?.Name ?? "Local"}' failed: {ex.Message}{warning}");
+            return (false, $"The backup is not complete: {ok} volume(s) were written, then the target '{target?.Name ?? "Local"}' failed: {ex.Message}{warning}", appDown);
         }
 
         record.ManifestFileName = manifestName;
@@ -326,11 +380,38 @@ public sealed class BundleBackupService
         var skipNote = skipped.Count > 0 ? $" Left out (data on a share or host folder): {string.Join(", ", skipped)}." : string.Empty;
         if (missing.Count > 0)
         {
-            return (false, $"{ok} of {ok + missing.Count} volume(s) backed up, missing: {string.Join(", ", missing)}. {firstError}{warning}");
+            return (false, $"{ok} of {ok + missing.Count} volume(s) backed up, missing: {string.Join(", ", missing)}. {why}{warning}", appDown);
         }
 
         var summary = $"Bundle '{manifestName}': {ok}/{ok} volume(s), compose ({composeSource}){envNote}, {services.Count} service(s).{skipNote}{warning}";
-        return (true, summary);
+        return (true, summary, appDown);
+
+        // One volume; true when it broke on the way and is worth another try.
+        async Task<bool> TakeAsync(string volume)
+        {
+            var from = DateTime.UtcNow;
+            var res = await _volumeBackupService.BackupAsync(env, volume, target, scheduleId: null, ct: ct, stopContainers: false,
+                stackBackupId: record.Id, skipDataElsewhere: true);
+            errors.Remove(volume);
+            if (res.Skipped)
+            {
+                skipped.Add(volume);
+                await LogAsync(record, res.Message);
+            }
+            else if (res.Success)
+            {
+                volumes.Add(new BundleVolume { Name = volume, File = res.FileName ?? string.Empty, SizeBytes = res.BytesTransferred, Sha256 = res.Sha256 });
+                ok++;
+                await LogAsync(record, $"{volume}: {VolumeMigrationResult.FormatBytes(res.BytesTransferred)} in {BackupLog.Span(DateTime.UtcNow - from)}.");
+            }
+            else
+            {
+                errors[volume] = res.Message;
+                await LogAsync(record, $"{volume}: failed after {BackupLog.Span(DateTime.UtcNow - from)}. {res.Message}");
+            }
+
+            return !res.Skipped && !res.Success && res.Broken;
+        }
     }
 
     /// <summary>What a bundle at a target says about itself, or why it cannot be read.</summary>

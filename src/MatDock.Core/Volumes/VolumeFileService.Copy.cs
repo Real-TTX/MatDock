@@ -94,7 +94,7 @@ public sealed partial class VolumeFileService
     {
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(ContainerCopyFiles.CopyOut(head, target.Name, VolumeFileCommands.TargetPath(target, rel), folder));
@@ -154,7 +154,7 @@ public sealed partial class VolumeFileService
         var folder = rel.Contains('/') ? rel[..rel.LastIndexOf('/')] : string.Empty;
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(ContainerCopyFiles.CopyIn(head, target.Name, "/" + folder));

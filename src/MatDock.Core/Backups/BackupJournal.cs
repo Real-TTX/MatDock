@@ -11,6 +11,22 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
     /// <summary>This process: steps of another one were left behind.</summary>
     public static readonly string Run = Guid.NewGuid().ToString("N");
 
+    /// <summary>The steps a backup or restore of this process still holds. One of this process that is not here has nobody any more who would settle it.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, byte> Held = new();
+
+    /// <summary>Nobody works on this step any more: the recovery settles it.</summary>
+    /// <remarks>Not one that was written down just now: whoever did it may not have it in hand yet.</remarks>
+    public static bool IsLeft(BackupStep step) => step.RunId != Run || (!Held.ContainsKey(step.Id) && DateTime.UtcNow - step.CreateDate > TimeSpan.FromMinutes(1));
+
+    /// <summary>These are settled together with something else (<see cref="Close"/>), and that is saved.</summary>
+    public static void Release(params IReadOnlyCollection<BackupStep> steps)
+    {
+        foreach (var step in steps)
+        {
+            Held.TryRemove(step.Id, out _);
+        }
+    }
+
     /// <summary>Writes steps down before they are taken. Throws when it cannot: then the step must not be taken.</summary>
     public async Task<List<BackupStep>> OpenAsync(long environmentId, BackupStepKind kind, IEnumerable<string> values, long? targetId = null)
     {
@@ -22,6 +38,7 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
         {
             db.BackupSteps.AddRange(steps);
             await db.SaveChangesAsync(CancellationToken.None);
+            steps.ForEach(s => Held.TryAdd(s.Id, 0));
         }
 
         return steps;
@@ -61,7 +78,7 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
     /// <summary>Marks steps as over; the caller saves them together with what they led to.</summary>
     public void Close(IEnumerable<BackupStep> steps) => db.BackupSteps.RemoveRange(steps);
 
-    /// <summary>The steps are over. Never throws: a row that stays is settled at the next start, which does no harm.</summary>
+    /// <summary>The steps are over. Never throws: a row that stays is settled by the recovery, which does no harm.</summary>
     public Task DoneAsync(params IReadOnlyCollection<BackupStep> steps) => SaveAsync(steps, s => db.BackupSteps.Remove(s));
 
     /// <summary>The steps could not be taken back now: the recovery tries again.</summary>
@@ -96,7 +113,11 @@ public sealed class BackupJournal(MatDockDbContext db, ILogger<BackupJournal> lo
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "The steps of a backup could not be written down; they are settled at the next start.");
+            logger.LogWarning(ex, "The steps of a backup could not be written down; the recovery settles them.");
+        }
+        finally
+        {
+            Release(steps);
         }
     }
 }

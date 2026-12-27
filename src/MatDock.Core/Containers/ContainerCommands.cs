@@ -54,6 +54,11 @@ public static partial class ContainerCommands
             + "{{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.depends_on\"}}' "
             + string.Join(' ', ids.Select(i => "'" + Checked(i) + "'"));
 
+    /// <summary>Whether containers run and how they ended, <c>id|status|exit code</c> per line.</summary>
+    public static string States(string dockerHead, IEnumerable<string> ids)
+        => VolumeCommands.PathPrefix + dockerHead + " inspect --type container --format '{{.Id}}|{{.State.Status}}|{{.State.ExitCode}}' "
+            + string.Join(' ', ids.Select(i => "'" + Checked(i) + "'"));
+
     /// <summary>The restart policies of containers, <c>id|policy</c> per line.</summary>
     public static string RestartPolicies(string dockerHead, IEnumerable<string> ids)
         => VolumeCommands.PathPrefix + dockerHead + " inspect --type container --format '{{.Id}}|{{.HostConfig.RestartPolicy.Name}}' "

@@ -10,6 +10,7 @@
     var AT_END = 40;                  // px from the end that still count as "at the end"
     var RETRY = [1, 2, 5, 10];        // seconds until the next try
     var AT_ONCE = 2000;               // ms: a stream that is over sooner is one of a container that does not run
+    var QUIET = 8000;                 // ms: a stream that brings nothing for this long has no lines
     var STEADY = 5000;                // ms: a stream that holds this long after a break is back
     // "web-1  | 2026-12-25T22:35:01.123456789Z text": the service (stacks only), the time of Docker, the line.
     var LINE = /^([\w.-]+\s*\| ?)?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) ?/;
@@ -148,6 +149,7 @@
         var ws = new WebSocket(url);
         ws.binaryType = "arraybuffer";
         state.ws = ws;
+        if (!state.lines.length) { waiting(); }
         ws.onopen = function () { if (ws === state.ws && !state.tries) { show("live", "Live"); } };
         ws.onmessage = function (e) {
             if (ws !== state.ws) { return; }
@@ -158,6 +160,7 @@
             // A container that has just stopped may be restarting, so it gets its tries first.
             if (e.reason === "ended" && (state.tries ? state.tries >= RETRY.length : Date.now() - opened < AT_ONCE)) {
                 state.tries = 0;
+                emptyEl.textContent = "No lines yet.";
                 show("ended", "Ended");
                 return;
             }
@@ -167,6 +170,13 @@
         };
         // After a break the button says "Live" once the stream has held for a moment, or brought something.
         if (state.tries) { state.timer = setTimeout(alive, STEADY); }
+    }
+
+    /* Nothing is there yet: that it has no lines is said only after the stream was open for a while. */
+    function waiting() {
+        clearTimeout(state.quiet);
+        emptyEl.textContent = "Loading…";
+        state.quiet = setTimeout(function () { emptyEl.textContent = "No lines yet."; }, QUIET);
     }
 
     function alive() {

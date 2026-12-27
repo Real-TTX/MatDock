@@ -54,8 +54,8 @@ public sealed class VolumeMigrationService
             var sourceHead = VolumeCommands.DockerHead(request.Source.UseSudo, request.Source.DockerHost);
             var targetHead = VolumeCommands.DockerHead(request.Target.UseSudo, request.Target.DockerHost);
 
-            using var source = _hostSessionFactory.Create(request.Source);
-            using var target = _hostSessionFactory.Create(request.Target);
+            using var source = _hostSessionFactory.CreateForTransfer(request.Source);
+            using var target = _hostSessionFactory.CreateForTransfer(request.Target);
             await source.ConnectAsync(cts.Token);
             await target.ConnectAsync(cts.Token);
             steps.Add("Connected to source and target.");
@@ -158,7 +158,10 @@ public sealed class VolumeMigrationService
                 }
 
                 // Always restart the source containers we stopped, even on failure.
-                Containers.ContainerQuiesce.Start(source, sourceHead, quiesce.StoppedIds, _options.SshTimeoutSeconds);
+                if (await Containers.ContainerQuiesce.StartAgainAsync(_hostSessionFactory, request.Source, sourceHead, quiesce.StoppedIds) is { } notStarted)
+                {
+                    steps.Add($"⚠ {notStarted}");
+                }
             }
 
             steps.Add($"{VolumeMigrationResult.FormatBytes(bytes)} transferred.");

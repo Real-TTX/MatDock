@@ -19,6 +19,12 @@ public interface IHostSessionFactory
     /// pool of their own.
     /// </summary>
     IHostSession CreateForTunnel(SshConnectionSettings settings) => Create(settings);
+
+    /// <summary>
+    /// A session for large data (an archive of a volume, a file, an image): never on a connection that pages and logs share, and the host waits when the
+    /// reader is slower. By default the same as <see cref="Create"/>.
+    /// </summary>
+    IHostSession CreateForTransfer(SshConnectionSettings settings) => Create(settings);
 }
 
 public interface IHostSession : IDisposable

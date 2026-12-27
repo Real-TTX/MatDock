@@ -376,6 +376,113 @@ public sealed class BackupReliabilityTests : IDisposable
         BackupStep Step(BackupStepKind kind, string value) => new() { RunId = "another", EnvironmentId = _envId, Kind = kind, Value = value, CreateDate = DateTime.UtcNow };
     }
 
+    /// <summary>What Docker says about the state of the containers after a start.</summary>
+    private void States(Func<string, string> of) => _more = c => c.Contains("{{.State.Status}}", StringComparison.Ordinal)
+        ? string.Join("\n", new[] { Web, Database }.Where(id => c.Contains(id, StringComparison.Ordinal)).Select(id => $"{id}00|{of(id)}")) : null;
+
+    [Fact]
+    public async Task A_container_that_ends_right_after_its_start_is_started_again()
+    {
+        States(id => id == Web && Count($"start '{Web}'") < 2 ? "exited|1" : "running|0");
+
+        var result = await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Null(result.AppDown);
+        Assert.Equal(2, Count($"start '{Web}'"));
+        Assert.Equal(1, Count($"start '{Database}'"));
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+    }
+
+    [Fact]
+    public async Task An_app_that_does_not_come_back_is_said_with_its_reason_and_left_to_the_recovery()
+    {
+        States(id => id == Web ? "exited|137" : "running|0");
+
+        var result = await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Equal("Could not be started again yet: shop-web-1 (it stopped again with exit code 137). MatDock keeps trying.", result.AppDown);
+        Assert.Contains(result.AppDown!, result.Message);
+        Assert.Contains("exit code 137", (await Bundles.GetBundleAsync(result.BackupId!.Value))!.Log);
+        Assert.Equal(Web, Assert.Single(await Db.BackupSteps.ToListAsync()).Value);
+
+        Assert.Equal(0, await _scope.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+        Assert.Equal(4, Count($"start '{Web}'"));
+    }
+
+    [Fact]
+    public async Task A_volume_that_broke_on_the_way_is_tried_once_more_and_the_course_is_kept()
+    {
+        var tars = 0;
+        _app.Hosts.Fails = c => c.Contains(" -cf - ", StringComparison.Ordinal) && ++tars == 1;
+
+        var result = await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Equal(3, tars);
+        var backup = (await Bundles.GetBundleAsync(result.BackupId!.Value))!;
+        Assert.Equal(2, backup.VolumeCount);
+        var course = BackupLog.Read(backup.Log).Select(l => l.Text).ToList();
+        Assert.StartsWith("Stopped shop-web-1, shop-db-1", course[0]);
+        Assert.Contains(course, l => l.Contains("failed after", StringComparison.Ordinal) && l.Contains("could not be read", StringComparison.Ordinal));
+        Assert.Contains(course, l => l.EndsWith("tried once more.", StringComparison.Ordinal));
+        Assert.Contains(course, l => l.StartsWith("Started the app again", StringComparison.Ordinal));
+        Assert.Equal("Done.", course[^1]);
+        // The app was down once, for both tries.
+        Assert.Equal(1, Count($"start '{Web}'"));
+    }
+
+    [Fact]
+    public async Task Every_volume_that_failed_says_why()
+    {
+        _app.Hosts.Fails = c => c.Contains(" -cf - ", StringComparison.Ordinal) && c.Contains("shop_db", StringComparison.Ordinal);
+
+        var result = await Bundles.CreateBundleAsync(_env, "shop", null, stopContainers: true);
+
+        Assert.False(result.Ok);
+        Assert.StartsWith("1 of 2 volume(s) backed up, missing: shop_db. shop_db: Error: the volume could not be read", result.Message);
+        Assert.Equal(2, Count(" start "));
+    }
+
+    [Fact]
+    public async Task An_app_is_started_again_after_its_limit_although_the_backup_still_runs()
+    {
+        var journal = _scope.ServiceProvider.GetRequiredService<BackupJournal>();
+        var settings = _scope.ServiceProvider.GetRequiredService<EnvironmentService>().BuildSettings(_env);
+        var pause = await AppPause.StopAsync(journal, _app.Hosts, settings, "docker", _envId, "shop", ["shop_db"], null, 30, default);
+        Assert.Equal(["shop-web-1", "shop-db-1"], pause.Names);
+
+        pause.LimitTo(TimeSpan.FromMilliseconds(50));
+        for (var i = 0; i < 200 && Count(" start ") < 2; i++)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.NotNull(pause.EndedEarlyUtc);
+        Assert.Equal(2, await Db.BackupSteps.CountAsync()); // the backup still holds them
+        Assert.Null(await pause.StartAsync());
+        Assert.Equal(2, Count(" start ")); // not a second time: somebody may have stopped one on purpose since
+        Assert.Empty(await Db.BackupSteps.ToListAsync());
+        Assert.NotNull(VolumeBackupService.EndedEarly(pause));
+    }
+
+    [Fact]
+    public async Task A_step_of_this_process_that_nobody_holds_is_settled_and_one_that_is_held_is_not()
+    {
+        var held = await _scope.ServiceProvider.GetRequiredService<BackupJournal>().OpenAsync(_envId, BackupStepKind.StartContainer, Database);
+        held.CreateDate = DateTime.UtcNow.AddHours(-1);
+        Db.BackupSteps.Add(new BackupStep { RunId = BackupJournal.Run, EnvironmentId = _envId, Kind = BackupStepKind.StartContainer, Value = Web, CreateDate = DateTime.UtcNow.AddMinutes(-5) });
+        await Db.SaveChangesAsync();
+        Ran.Clear();
+
+        Assert.Equal(0, await _scope.ServiceProvider.GetRequiredService<BackupRecovery>().SettleAsync());
+
+        Assert.Equal(1, Count($"start '{Web}'"));
+        Assert.Equal(0, Count($"start '{Database}'"));
+        Assert.Equal(held.Id, Assert.Single(await Db.BackupSteps.ToListAsync()).Id);
+    }
+
     [Fact]
     public async Task Too_little_room_for_a_restore_is_said_before_anything_changes()
     {

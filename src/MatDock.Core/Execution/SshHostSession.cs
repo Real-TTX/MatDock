@@ -1,49 +1,70 @@
+using System.Runtime.CompilerServices;
 using Renci.SshNet;
 
 namespace MatDock.Core.Execution;
 
-/// <summary>SSH-backed <see cref="IHostSession"/>: a thin wrapper over an SSH.NET <see cref="SshClient"/>.</summary>
-internal sealed class SshHostSession : IHostSession
+/// <summary>SSH-backed <see cref="IHostSession"/>: a thin wrapper over an SSH.NET <see cref="SshClient"/>, a connection of its own.</summary>
+/// <param name="client">The connection; it is closed with the session.</param>
+/// <param name="transfer">For large data (<see cref="IHostSessionFactory.CreateForTransfer"/>): the host waits when the reader is slower.</param>
+internal sealed class SshHostSession(SshClient client, bool transfer = false) : IHostSession
 {
-    private readonly SshClient _client;
+    public Task ConnectAsync(CancellationToken ct) => client.ConnectAsync(ct);
 
-    public SshHostSession(SshClient client) => _client = client;
+    public IHostCommand CreateCommand(string command) => new SshHostCommand(client.CreateCommand(command), transfer);
 
-    public Task ConnectAsync(CancellationToken ct) => _client.ConnectAsync(ct);
-
-    public IHostCommand CreateCommand(string command) => new SshHostCommand(_client.CreateCommand(command));
-
-    public void Dispose() => _client.Dispose();
+    public void Dispose() => client.Dispose();
 }
 
-internal sealed class SshHostCommand : IHostCommand
+internal sealed class SshHostCommand(SshCommand cmd, bool transfer = false) : IHostCommand
 {
-    private readonly SshCommand _cmd;
+    private TransferPipe? _pipe;
 
-    public SshHostCommand(SshCommand cmd) => _cmd = cmd;
+    public TimeSpan CommandTimeout { get => cmd.CommandTimeout; set => cmd.CommandTimeout = value; }
 
-    public TimeSpan CommandTimeout { get => _cmd.CommandTimeout; set => _cmd.CommandTimeout = value; }
+    public int? ExitStatus => cmd.ExitStatus;
 
-    public int? ExitStatus => _cmd.ExitStatus;
+    public string Error => cmd.Error ?? string.Empty;
 
-    public string Error => _cmd.Error ?? string.Empty;
+    public string Result => cmd.Result ?? string.Empty;
 
-    public string Result => _cmd.Result ?? string.Empty;
+    public Stream OutputStream => cmd.OutputStream;
 
-    public Stream OutputStream => _cmd.OutputStream;
-
-    // SSH.NET buffers channel data via the session message pump, so Result works regardless; no-op here.
+    // SSH.NET buffers channel data via the session message pump, so Result works regardless. False on a transfer connection: a pipe with a limit.
     public bool BufferOutput { get; set; } = true;
 
-    public string Execute() => _cmd.Execute() ?? string.Empty;
+    public string Execute() => cmd.Execute() ?? string.Empty;
 
-    public Task ExecuteAsync(CancellationToken ct) => _cmd.ExecuteAsync(ct);
+    public Task ExecuteAsync(CancellationToken ct) => cmd.ExecuteAsync(ct);
 
-    public IAsyncResult BeginExecute() => _cmd.BeginExecute();
+    public IAsyncResult BeginExecute()
+    {
+        // Only on a connection of its own: a full pipe holds its receiving thread, and with it every other command there.
+        if (transfer && !BufferOutput && _pipe is null)
+        {
+            _pipe = new TransferPipe();
+            SetOutputStream(cmd, _pipe);
+        }
 
-    public Stream CreateInputStream() => _cmd.CreateInputStream();
+        return cmd.BeginExecute();
+    }
 
-    public void EndExecute(IAsyncResult asyncResult) => _cmd.EndExecute(asyncResult);
+    public Stream CreateInputStream() => cmd.CreateInputStream();
 
-    public void Dispose() => _cmd.Dispose();
+    public void EndExecute(IAsyncResult asyncResult)
+    {
+        // What was not read until here never is: the command must not wait for it.
+        _pipe?.Abandon();
+        cmd.EndExecute(asyncResult);
+    }
+
+    public void Dispose()
+    {
+        // Before the command: closing its channel waits for the thread that a full pipe holds.
+        _pipe?.Abandon();
+        cmd.Dispose();
+    }
+
+    /// <summary>SSH.NET writes into <see cref="SshCommand.OutputStream"/> as the data arrives, but lets nobody choose the stream (a test watches that this fits).</summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_OutputStream")]
+    private static extern void SetOutputStream(SshCommand command, Stream value);
 }

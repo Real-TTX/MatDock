@@ -37,6 +37,11 @@ public sealed class HostSessionFactory : IHostSessionFactory, IDisposable
     public IHostSession CreateForTunnel(SshConnectionSettings settings)
         => settings.IsBridge ? new BridgeHostSession(settings) : CreateDirect(settings, _tunnels);
 
+    public IHostSession CreateForTransfer(SshConnectionSettings settings)
+        => settings.IsBridge ? new BridgeHostSession(settings, transfer: true)
+            : settings.IsTcp || settings.IsLocal ? CreateDirect(settings, _ssh)
+            : _ssh.CreateOwn(settings);
+
     private IHostSession CreateDirect(SshConnectionSettings settings, SshConnectionPool ssh)
         => settings.IsTcp
             ? LocalHostSession.ForDockerApi(_localStacksPath, settings)

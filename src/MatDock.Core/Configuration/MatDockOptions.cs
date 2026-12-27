@@ -24,6 +24,12 @@ public sealed class MatDockOptions
     /// <summary>A backup or restore may take as long as it needs; it fails when no data moved for this long (seconds).</summary>
     public int BackupStallSeconds { get; set; } = 900;
 
+    /// <summary>
+    /// How long a backup may keep an app stopped (minutes; 0 = until it is through). After that the app is started again and the backup goes on: a slow
+    /// target must never keep an app down for a night.
+    /// </summary>
+    public int BackupMaxStopMinutes { get; set; } = 60;
+
     /// <summary>Tiny helper image used on the remote hosts to tar/untar volume contents.</summary>
     public string HelperImage { get; set; } = "busybox";
 

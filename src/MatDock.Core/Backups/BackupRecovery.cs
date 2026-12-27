@@ -45,25 +45,26 @@ public sealed class BackupRecovery(
     /// <summary>Takes back what is left open. Returns how many steps are still open afterwards.</summary>
     public async Task<int> SettleAsync(CancellationToken ct = default)
     {
-        var left = await db.BackupSteps.Where(s => s.RunId != BackupJournal.Run).OrderBy(s => s.Id).ToListAsync(ct);
+        var left = (await db.BackupSteps.OrderBy(s => s.Id).ToListAsync(ct)).Where(BackupJournal.IsLeft).ToList();
         if (left.Count == 0)
         {
             return 0;
         }
 
-        foreach (var step in left.Where(s => s.Kind == BackupStepKind.RemoveArchive).ToList())
+        // The apps first: a half archive at a target that does not answer can wait, somebody's app cannot.
+        foreach (var group in left.Where(s => s.Kind != BackupStepKind.RemoveArchive).GroupBy(s => s.EnvironmentId).ToList())
         {
-            if (await RemoveArchiveAsync(step, ct))
+            ct.ThrowIfCancellationRequested();
+            foreach (var step in await SettleHostAsync(group.Key, [.. group], ct))
             {
                 await CloseAsync(step);
                 left.Remove(step);
             }
         }
 
-        foreach (var group in left.Where(s => s.Kind != BackupStepKind.RemoveArchive).GroupBy(s => s.EnvironmentId).ToList())
+        foreach (var step in left.Where(s => s.Kind == BackupStepKind.RemoveArchive).ToList())
         {
-            ct.ThrowIfCancellationRequested();
-            foreach (var step in await SettleHostAsync(group.Key, [.. group], ct))
+            if (await RemoveArchiveAsync(step, ct))
             {
                 await CloseAsync(step);
                 left.Remove(step);
@@ -173,11 +174,15 @@ public sealed class BackupRecovery(
             {
                 foreach (var step in containers)
                 {
-                    var (started, gone) = ContainerQuiesce.StartOne(client, head, step.Value);
+                    var (started, gone, error) = ContainerQuiesce.StartOne(client, head, step.Value);
                     if (started || gone)
                     {
                         logger.LogInformation("Started the container {Container} again after an interrupted backup.", step.Value);
                         settled.Add(step);
+                    }
+                    else
+                    {
+                        Tell(step, error);
                     }
                 }
             }
@@ -185,10 +190,23 @@ public sealed class BackupRecovery(
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogDebug(ex, "An interrupted backup on env {Env} could not be settled yet.", environmentId);
+            steps.Where(s => s.Kind == BackupStepKind.StartContainer).ToList().ForEach(s => Tell(s, ex.Message));
         }
 
         return settled;
     }
+
+    /// <summary>An app that does not come back is in the log, once an hour and not at every try.</summary>
+    private void Tell(BackupStep step, string? why)
+    {
+        if (!Told.TryGetValue(step.Id, out var last) || DateTime.UtcNow - last > TimeSpan.FromHours(1))
+        {
+            Told[step.Id] = DateTime.UtcNow;
+            logger.LogWarning("The container {Container} on env {Env} was stopped for a backup and does not start again yet: {Reason}", step.Value, step.EnvironmentId, why);
+        }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, DateTime> Told = new();
 
     private static int Run(IHostSession client, string command, int seconds)
     {

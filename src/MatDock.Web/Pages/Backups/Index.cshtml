@@ -4,9 +4,13 @@
 @{
     ViewData["Title"] = "Backups";
 
-    async Task Actions(string name, string when, string restore, string download, string deleteHandler, long id, bool complete, string goes)
+    async Task Actions(string name, string when, string restore, string download, string deleteHandler, long id, bool complete, string goes, string? details = null)
     {
         <div class="mat-table__actions">
+            @if (details is not null)
+            {
+                <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@details" data-tip="Details" aria-label="Details of the backup of @name of @when"><icon name="info" /></a>
+            }
             @if (complete)
             {
                 <a class="mat-btn mat-btn--ghost mat-btn--icon mat-btn--sm" href="@restore" data-tip="Restore" aria-label="Restore @name"><icon name="restore" /></a>
@@ -101,9 +105,9 @@
                                             <span class="md-group-row__alone">@b.StackName</span>
                                         }
                                         <small class="mat-muted">@b.EnvironmentName, @kind@(string.IsNullOrEmpty(b.Note) ? "" : $", {b.Note}")</small>
-                                        @if (b.Status == StackBackupStatus.Failed && !string.IsNullOrEmpty(b.Message))
+                                        @if (!string.IsNullOrEmpty(b.Message) && (b.Status == StackBackupStatus.Failed || b.Message.Contains('⚠')))
                                         {
-                                            <small class="mat-text-break">@b.Message</small>
+                                            <small class="mat-text-break">@(b.Status == StackBackupStatus.Failed ? b.Message : b.Message[b.Message.IndexOf('⚠')..])</small>
                                         }
                                     </td>
                                     <td class="mat-nowrap" data-label="When">@Ui.Ago(b.CreateDate)</td>
@@ -112,7 +116,7 @@
                                     <td class="md-pick-table__state" data-label="Status"><status-pill of="@state" /></td>
                                     <td class="mat-table__cell-actions">
                                         @{ await Actions(b.StackName, b.CreateDate.ToUserStamp(), $"/Backups/Restore?bundle={b.Id}", $"/Backups?handler=DownloadBundle&id={b.Id}", "DeleteBundle", b.Id, b.Status == StackBackupStatus.Succeeded,
-                                               entry.Volumes.Count == 0 ? $"It is of {b.CreateDate.ToUserStamp()}." : $"It is of {b.CreateDate.ToUserStamp()}. The archives of its {Ui.Count(entry.Volumes.Count, "volume")} go too."); }
+                                               entry.Volumes.Count == 0 ? $"It is of {b.CreateDate.ToUserStamp()}." : $"It is of {b.CreateDate.ToUserStamp()}. The archives of its {Ui.Count(entry.Volumes.Count, "volume")} go too.", $"/Backups/Details?id={b.Id}"); }
                                     </td>
                                 </tr>
                                 @foreach (var v in entry.Volumes)

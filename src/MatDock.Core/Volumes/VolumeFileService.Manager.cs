@@ -41,7 +41,7 @@ public sealed partial class VolumeFileService
 
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(VolumeFileCommands.Append(head, _options.HelperImage, target, rel));
@@ -73,7 +73,7 @@ public sealed partial class VolumeFileService
 
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(VolumeFileCommands.Archive(head, _options.HelperImage, volume, folder, names));
@@ -210,7 +210,7 @@ public sealed partial class VolumeFileService
     {
         try
         {
-            var (head, client) = await ConnectAsync(env, ct);
+            var (head, client) = await ConnectAsync(env, ct, transfer: true);
             using (client)
             {
                 using var cmd = client.CreateCommand(build(head));

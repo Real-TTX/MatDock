@@ -1,4 +1,5 @@
 @page
+@inject Microsoft.Extensions.Options.IOptions<MatDock.Core.Configuration.MatDockOptions> Options
 @using MatDock.Core.Entities
 @model MatDock.Web.Pages.Schedules.EditModel
 @{
@@ -136,7 +137,9 @@
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="Backup,BundleBackup">
                 <label class="mat-check">
                     <input asp-for="Input.StopContainers" type="checkbox" />
-                    <span>Stop the containers meanwhile</span>
+                    <span class="mat-check__text">Stop the containers meanwhile
+                        @if (Options.Value.BackupMaxStopMinutes is > 0 and var minutes) { <small>For @minutes minutes at most, then the app starts again and the backup goes on.</small> }
+                    </span>
                 </label>
             </div>
             <div class="mat-stack" data-show-if="#Input_Action" data-show-value="SelfBackup">
